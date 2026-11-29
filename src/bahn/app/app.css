@@ -179,7 +179,15 @@
 .bn-call-dot { position: relative; align-self: stretch; }
 .bn-call-dot::before { content: ''; position: absolute; left: 6px; top: 0; bottom: 0; width: 4px; background: var(--c); }
 .bn-call-dot::after { content: ''; position: absolute; left: 2px; top: 50%; width: 12px; height: 12px; margin-top: -6px; box-sizing: border-box; border-radius: 50%; background: var(--ink-1); border: 3px solid var(--c); }
+/* Fortschritt: gefahren kräftig, der Rest blass */
+.bn-call-dot.bn-progress::before, .bn-calls-more.bn-progress::before { display: none; }
+.bn-rail { position: absolute; width: 4px; background: linear-gradient(to bottom, var(--text-1) var(--done), color-mix(in srgb, var(--c) 45%, transparent) var(--done)); }
+.bn-rail-top { left: 6px; top: 0; height: 50%; }
+.bn-rail-bottom { left: 6px; top: 50%; height: 50%; }
+.bn-rail-middle { left: 64px; top: 0; height: 100%; }
+.bn-call-dot.bn-passed::after { border-color: var(--text-1); }
 .bn-call-name { min-width: 0; padding: 6px 0; color: var(--text-2); overflow-wrap: anywhere; }
+.bn-call-platform { font-size: var(--fs-label); color: var(--text-3); white-space: nowrap; }
 .bn-call-strong .bn-call-name { color: var(--text-1); font-weight: 700; }
 .bn-ride .bn-calls > .bn-call:first-child .bn-call-dot::before, .bn-calls-trip > li:first-child .bn-call-dot::before { top: 50%; }
 .bn-ride .bn-calls > .bn-call:last-child .bn-call-dot::before, .bn-calls-trip > li:last-child .bn-call-dot::before { bottom: 50%; }

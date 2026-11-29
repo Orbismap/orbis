@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon } from '../ui/icons';
-import { LineBadge, PlatformSign } from '../ui/Badges';
+import { LineBadge, PlatformSign, platformText } from '../ui/Badges';
 import { Header, IconButton } from '../ui/parts';
 import { Screen } from '../ui/Sheet';
 import { useScene } from '../ui/scene';
@@ -14,6 +14,7 @@ import { openStop, push, replaceTop } from '../state/nav';
 import { findTrip, saveTrip } from '../state/trips';
 import type { SavedTrip } from '../data/savedTrips';
 import { useNow } from '../state/hooks';
+import { position, rails, type Rail } from '../data/progress';
 import { NoteButtons } from '../ui/Notes';
 import { Lifts } from './Lifts';
 
@@ -25,7 +26,7 @@ export function JourneyDetail({ journey: j, saved, children }: { journey: Journe
   const [focus, setFocus] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const known = saved ?? findTrip(j);
-  const now = useNow();
+  const now = useNow(10_000);
   const keep = () => {
     const result = known ?? saveTrip(j);
     if (result === 'full') setSaveError('Du hast schon 30 Verbindungen gespeichert. Entferne zuerst eine in der Merkliste.');
@@ -109,7 +110,7 @@ export function JourneyDetail({ journey: j, saved, children }: { journey: Journe
               {before && before.mode !== 'fuss' && l.mode !== 'fuss' && <Transfer arrival={before.to} departure={l.from} />}
               {l.mode === 'fuss'
                 ? <WalkCard leg={l} change={change} active={focus === i} onShow={() => show(i)} />
-                : <RideCard leg={l} active={focus === i} onShow={() => show(i)} />}
+                : <RideCard leg={l} now={now >= j.departure.actual ? now : undefined} active={focus === i} onShow={() => show(i)} />}
             </li>
           );
         })}
@@ -130,7 +131,7 @@ function Transfer({ arrival, departure }: { arrival: Call; departure: Call }) {
 }
 
 /** Ein Halt: Zeit (mit neuer Zeit bei Verspätung), antippbarer Name, Gleis. */
-export function CallRow({ call, mode, strong = false }: { call: Call; mode: Leg['mode']; strong?: boolean }) {
+export function CallRow({ call, mode, strong = false, rail }: { call: Call; mode: Leg['mode']; strong?: boolean; /** gesetzt, sobald die Reise läuft */ rail?: Rail }) {
   const state = delayState(call.time);
   const stop = stopOfCall(call);
   return (
@@ -139,15 +140,28 @@ export function CallRow({ call, mode, strong = false }: { call: Call; mode: Leg[
         <span class={state === 'late' ? 'bn-struck' : ''}>{clock(call.time.planned)}</span>
         {state === 'late' && <span class="bn-late">{clock(call.time.actual)}</span>}
       </span>
-      <span class="bn-call-dot" aria-hidden="true" />
+      <span class={`bn-call-dot ${rail ? 'bn-progress' : ''} ${rail?.passed ? 'bn-passed' : ''}`}>
+        {rail?.top !== undefined && <RailPiece done={rail.top} at="top" />}
+        {rail?.bottom !== undefined && <RailPiece done={rail.bottom} at="bottom" />}
+      </span>
       <span class="bn-call-name">{call.name}</span>
-      {mode !== 'fuss' && <PlatformSign platform={call.platform} changed={call.platformChanged} mode={mode} />}
+      {mode !== 'fuss' && (strong
+        ? <PlatformSign platform={call.platform} changed={call.platformChanged} mode={mode} />
+        // an Zwischenhalten nur klein
+        : call.platform && <small class={`bn-call-platform ${call.platformChanged ? 'bn-late' : ''}`}>{platformText(call.platform, mode)}{call.platformChanged ? ' neu' : ''}</small>)}
     </button>
   );
 }
 
-function RideCard({ leg, active, onShow }: { leg: Leg; active: boolean; onShow: () => void }) {
+/** Ein Stück der Linie, bis `done` (0 bis 1) als gefahren eingefärbt. */
+function RailPiece({ done, at }: { done: number; at: 'top' | 'bottom' | 'middle' }) {
+  return <span class={`bn-rail bn-rail-${at}`} style={{ '--done': `${done * 100}%` }} aria-hidden="true" />;
+}
+
+function RideCard({ leg, now, active, onShow }: { leg: Leg; /** gesetzt, sobald die Reise läuft */ now?: number; active: boolean; onShow: () => void }) {
   const [open, setOpen] = useState(false);
+  const calls = [leg.from, ...leg.via, leg.to];
+  const line = now !== undefined && !leg.cancelled ? rails(position(calls, now), calls.length, !open) : undefined;
   return (
     <div class={`bn-ride ${active ? 'bn-active' : ''} ${leg.cancelled ? 'bn-cx' : ''}`} style={{ '--c': `var(--m-${leg.mode})` }}>
       <button type="button" class="bn-ride-head" aria-pressed={active} onClick={onShow}>
@@ -160,14 +174,18 @@ function RideCard({ leg, active, onShow }: { leg: Leg; active: boolean; onShow: 
       {leg.notes && <NoteButtons notes={leg.notes} />}
       {leg.bookingRequired && <p class="bn-warning">Nur mit Anmeldung (Rufbus).</p>}
       <div class="bn-calls">
-        <CallRow call={leg.from} mode={leg.mode} strong />
+        <CallRow call={leg.from} mode={leg.mode} strong rail={line?.rows[0]} />
         {leg.via.length > 0 && (
-          <button type="button" class="bn-calls-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" class={`bn-calls-more ${line ? 'bn-progress' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+            {line && (open
+              // ausgeklappt gehört der Knopf zum Stück zwischen Start und erstem Zwischenhalt
+              ? <RailPiece done={line.rows[1]!.top! > 0 ? 1 : line.rows[0]!.bottom === 1 ? 0.5 : 0} at="middle" />
+              : <RailPiece done={line.middle!} at="middle" />)}
             {leg.via.length} {leg.via.length > 1 ? 'Zwischenhalte' : 'Zwischenhalt'}<Icon name="chevron" size={16} class={open ? 'bn-flip' : ''} />
           </button>
         )}
-        {open && leg.via.map((v, i) => <CallRow key={i} call={v} mode={leg.mode} />)}
-        <CallRow call={leg.to} mode={leg.mode} strong />
+        {open && leg.via.map((v, i) => <CallRow key={i} call={v} mode={leg.mode} rail={line?.rows[i + 1]} />)}
+        <CallRow call={leg.to} mode={leg.mode} strong rail={line?.rows[line.rows.length - 1]} />
       </div>
       {leg.tripId && (
         <button type="button" class="bn-btn bn-btn-text" onClick={() => push({ kind: 'trip', tripId: leg.tripId!, line: leg.line, mode: leg.mode, headsign: leg.headsign, at: leg.from.stopId })}>

@@ -10,7 +10,8 @@ import { journeyOf } from '../data/transitous';
 import type { Leg } from '../data/types';
 import { sources } from '../state/sources';
 import type { Screen as NavScreen } from '../state/nav';
-import { useAsync } from '../state/hooks';
+import { useAsync, useNow } from '../state/hooks';
+import { position, rails } from '../data/progress';
 import { CallRow } from './JourneyDetail';
 
 type Props = Extract<NavScreen, { kind: 'trip' }>;
@@ -43,6 +44,10 @@ export function TripScreen({ tripId, line, mode, headsign, at }: Props) {
   useEffect(() => { here.current?.scrollIntoView({ block: 'start' }); }, [!!leg]);
 
   const calls = leg ? [leg.from, ...leg.via, leg.to] : [];
+  const now = useNow(10_000);
+  // nur während der Fahrt (und danach): vorher bleibt die Linie, wie sie ist
+  const pos = leg && !leg.cancelled ? position(calls, now) : 0;
+  const progress = pos > 0 ? rails(pos, calls.length, false) : undefined;
 
   return (
     <Screen
@@ -58,7 +63,7 @@ export function TripScreen({ tripId, line, mode, headsign, at }: Props) {
             const current = !!at && c.stopId === at;
             return (
               <li key={i} class={current ? 'bn-here' : ''} ref={current ? here : undefined}>
-                <CallRow call={c} mode={leg.mode} strong={current || i === 0 || i === calls.length - 1} />
+                <CallRow call={c} mode={leg.mode} strong={current || i === 0 || i === calls.length - 1} rail={progress?.rows[i]} />
               </li>
             );
           })}
