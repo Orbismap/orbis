@@ -12,11 +12,14 @@ export function LineBadge({ mode, line, vehicle }: { mode: ModeGroup; line: stri
   );
 }
 
+/** Busse haben Steige, Züge Gleise. */
+export const platformText = (platform: string, mode?: ModeGroup): string =>
+  `${!/^\d/.test(platform) && (mode === 'bus' || mode === 'tram' || mode === 'fernbus') ? 'Stg.' : 'Gl.'} ${platform}`;
+
 /** Blaues Gleisschild. Bei Gleiswechsel rot mit Ausrufezeichen. */
 export function PlatformSign({ platform, changed = false, mode }: { platform?: string; changed?: boolean; mode?: ModeGroup }) {
   if (!platform) return null;
-  // Busse haben Steige, Züge Gleise.
-  const label = /^\d/.test(platform) || mode === 'fern' || mode === 'regio' || mode === 'sbahn' ? `Gl. ${platform}` : mode === 'bus' || mode === 'tram' || mode === 'fernbus' ? `Stg. ${platform}` : `Gl. ${platform}`;
+  const label = platformText(platform, mode);
   return (
     <span class={`bn-gl ${changed ? 'bn-gl-chg' : ''}`} title={changed ? 'Gleiswechsel' : undefined}>
       {changed && (
