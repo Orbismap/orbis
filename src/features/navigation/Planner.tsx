@@ -103,7 +103,7 @@ export function tradeoff(r: NavRoute, fastest: NavRoute): string {
   return parts.join(' · ');
 }
 
-/** The route and its alternatives, with "Start" and, for trying it out, "Simulieren". */
+/** The route and its alternatives, with "Start". (The simulated drive has no button; it is for tests, through `__orbis.navigation.beginDrive(true)`.) */
 export function Preview() {
   const st = navRoutes.value;
   const dest = navDest.value;
@@ -151,9 +151,6 @@ export function Preview() {
       <div class="nv-actions">
         <button type="button" class="nv-go" disabled={routes.length === 0} onClick={() => beginDrive(false)}>
           <Icon name="navigate" size={18} /> Start
-        </button>
-        <button type="button" class="nv-sim" disabled={routes.length === 0} onClick={() => beginDrive(true)}>
-          Fahrt simulieren
         </button>
       </div>
     </section>

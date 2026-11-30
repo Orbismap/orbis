@@ -235,8 +235,7 @@
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 52px; border: 0; border-radius: 26px;
   background: #1a73e8; color: #fff; font-size: 18px; font-weight: 600;
 }
-.nv-go:disabled, .nv-sim:disabled { opacity: 0.45; cursor: default; }
-.nv-sim { flex: none; height: 52px; padding: 0 18px; border: 0; border-radius: 26px; background: var(--nv-seg); color: var(--nv-text); font-size: 15px; font-weight: 600; }
+.nv-go:disabled { opacity: 0.45; cursor: default; }
 .nv-arrived { align-items: center; text-align: center; }
 .nv-arrived p { margin: 0; color: var(--nv-sub); }
 .nv-arrived .nv-go { align-self: stretch; flex: none; }

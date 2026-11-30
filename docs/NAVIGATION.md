@@ -19,9 +19,10 @@ Wer aus der Routenplanung startet, landet nach „Beenden“ wieder dort; als Ap
 
 ## Ablauf (Phasen in `src/state/navigation.ts`)
 
-`search` („Wohin?“) → `preview` (Route und Alternativen, „Start“ / „Fahrt simulieren“) → `driving` → `arrived`.
+`search` („Wohin?“) → `preview` (Route und Alternativen, „Start“) → `driving` → `arrived`.
 Das Fahren läuft über **Positionsmeldungen** (`onFix`): echte GPS-Meldungen (`watchPosition`) oder die **Simulation**
-(4 Meldungen pro Sekunde entlang der Route, 1×/2×/4×). Beide durchlaufen denselben Code: auf die Route einrasten, Fortschritt,
+(4 Meldungen pro Sekunde entlang der Route, 1×/2×/4×). Die Simulation hat **keinen Knopf**: Sie dient Tests und Demos über
+`__orbis.navigation.beginDrive(true)` (nur im Dev-Server oder mit `?smoke`). Beide durchlaufen denselben Code: auf die Route einrasten, Fortschritt,
 Abseits-Erkennung, Ansagen, Warnungen.
 
 | Datei | Aufgabe |
