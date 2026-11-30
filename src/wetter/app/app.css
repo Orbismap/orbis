@@ -11,9 +11,30 @@
     padding-top: calc(env(safe-area-inset-top) + var(--hud-edge) + var(--hud-mini-h) + var(--s-2));
   }
 
-  .hero { padding: var(--s-3) var(--s-4) var(--s-4); }
-  .hero h1 { font-size: 1.5rem; }
-  .hero-temp { font-size: 4.5rem; }
+  /* Compact hero: place and details on the left, the temperature beside them, so the forecast starts high up.
+     `.wx-app` outranks the centred defaults in base.css, which loads later. */
+  .wx-app .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'eyebrow temp'
+      'title temp'
+      'feel temp'
+      'hl temp'
+      'source source';
+    align-items: center;
+    column-gap: var(--s-3);
+    padding: var(--s-1) var(--s-5) var(--s-3);
+    text-align: left;
+  }
+  .wx-app .hero .eyebrow { grid-area: eyebrow; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0.06em; }
+  .wx-app .hero-title { grid-area: title; display: flex; align-items: center; min-width: 0; }
+  .wx-app .hero h1 { min-width: 0; font-size: 1.5rem; line-height: 1.2; overflow-wrap: anywhere; }
+  .wx-app .fav-star { position: static; transform: none; flex: none; margin-left: var(--s-1); width: var(--hit-touch); height: 32px; }
+  .wx-app .hero-temp { grid-area: temp; font-size: 4rem; }
+  .wx-app .hero-feel { grid-area: feel; margin-top: 0; font-size: var(--fs-small); }
+  .wx-app .hero-hl { grid-area: hl; }
+  .wx-app .hero-source { grid-area: source; }
 }
 
 @media (max-width: 719px) {
