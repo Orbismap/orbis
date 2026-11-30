@@ -5,7 +5,7 @@ für Züge und Busse.
 
 - Einstieg: `src/entry.ts` wählt per Hostname `bahn.*` oder lokal `?mode=bahn` (`pnpm dev`, dann `/?mode=bahn`).
 - Code: `src/bahn/` (`app/` Oberfläche, `data/` Domänenmodell und Anbieter-Schnittstelle, `styles/` Tokens).
-- PWA: `public/bahn/manifest.webmanifest`, bisher nur SVG-Icon, Service Worker für den Offline-Betrieb (`docs/WETTER-HOSTING.md`, Abschnitt Offline), Domain `bahn.maltee.dev` in `wrangler.jsonc`.
+- PWA: `public/bahn/manifest.webmanifest`, Service Worker für den Offline-Betrieb (`docs/WETTER-HOSTING.md`, Abschnitt Offline), Domain `bahn.maltee.dev` in `wrangler.jsonc`.
 - Stand: leere Hülle mit vier Reitern (Verbindung, Abfahrten, Karte, Merkliste) und `TransitProvider`-Schnittstelle.
 
 ## Datenquellen (aus dem alten Orbis, `src/api/connections.ts`, `dbdelays.ts`, `transit.ts`)

@@ -48,7 +48,7 @@ function worker(config: { version: string; required: string[]; optional: string[
   return { net, stores, lifecycle, get };
 }
 
-const v1 = { version: '1', required: ['/', '/assets/app.js'], optional: ['/bahn/favicon.svg'] };
+const v1 = { version: '1', required: ['/', '/assets/app.js'], optional: ['/bahn/favicon.png'] };
 const TILE = 'https://tiles.example/1/2/3.pbf';
 const status = (r: Response | string) => (typeof r === 'string' ? r : r.type === 'error' ? 'error' : r.status);
 
@@ -105,7 +105,7 @@ describe('service worker', () => {
     sw.net.answers.set(`${ORIGIN}/assets/app.js`, 404);
     await expect(sw.lifecycle('install')).rejects.toThrow('404');
     sw.net.answers.set(`${ORIGIN}/assets/app.js`, 200);
-    sw.net.answers.set(`${ORIGIN}/bahn/favicon.svg`, 404);
+    sw.net.answers.set(`${ORIGIN}/bahn/favicon.png`, 404);
     await expect(sw.lifecycle('install')).resolves.toBeUndefined();
   });
 });

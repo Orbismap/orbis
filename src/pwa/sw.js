@@ -145,7 +145,7 @@ self.addEventListener('push', (event) => {
       body: message.body || '',
       tag: message.tag || 'orbis',
       renotify: true,
-      icon: '/apple-touch-icon.png',
+      icon: '/bahn/icons/apple-touch-icon.png',
       data: { trip: String(message.tag || '').startsWith('trip-') ? message.tag.slice(5) : null },
     }),
   );

@@ -14,15 +14,15 @@ export function appMode(): AppMode {
   return APPS.find((app) => hostname.startsWith(`${app}.`)) ?? 'map';
 }
 
-/** Same index.html for all apps – each brings its own title, manifest and icons. */
-function shell(app: Exclude<AppMode, 'map'>, title: string, icon: { href: string; type: string; touch?: string }) {
+/** Same index.html for all apps – each brings its own title, manifest and icons (`public/<app>/`, built by `pnpm brand`). */
+function shell(app: Exclude<AppMode, 'map'>, title: string) {
   document.title = title;
   document.documentElement.style.background = '#0a0f18';
   const head = document.head;
   head.querySelector('link[rel="manifest"]')?.setAttribute('href', `./${app}/manifest.webmanifest`);
-  head.querySelector('link[rel="icon"]')?.setAttribute('href', icon.href);
-  head.querySelector('link[rel="icon"]')?.setAttribute('type', icon.type);
-  if (icon.touch) head.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', icon.touch);
+  head.querySelector('link[rel="icon"]')?.setAttribute('href', `./${app}/favicon.png`);
+  head.querySelector('link[rel="icon"]')?.setAttribute('type', 'image/png');
+  head.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', `./${app}/icons/apple-touch-icon.png`);
   head.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0a0f18');
 }
 
@@ -30,13 +30,13 @@ function shell(app: Exclude<AppMode, 'map'>, title: string, icon: { href: string
 document.documentElement.dataset.app = appMode();
 
 if (appMode() === 'wetter') {
-  shell('wetter', 'Orbis Wetter', { href: './wetter/favicon.png', type: 'image/png', touch: './wetter/icons/icon-192.png' });
+  shell('wetter', 'Orbis Wetter');
   void import('./wetter/main');
 } else if (appMode() === 'bahn') {
-  shell('bahn', 'Orbis Bahn', { href: './bahn/favicon.svg', type: 'image/svg+xml' });
+  shell('bahn', 'Orbis Bahn');
   void import('./bahn/main');
 } else if (appMode() === 'find') {
-  shell('find', 'Orbis Find', { href: './find/favicon.svg', type: 'image/svg+xml' });
+  shell('find', 'Orbis Find');
   void import('./find/main');
 } else {
   void import('./main');
