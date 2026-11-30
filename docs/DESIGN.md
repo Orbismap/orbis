@@ -44,18 +44,25 @@ aktiven Ebenen und der bernsteinfarbenen Jetzt-Linie. Alles andere bleibt still.
 ## Marke
 
 Idee: jeder Punkt der Welt, einer leuchtet, das ist jetzt und hier. Eine Kugel aus einzelnen Punkten (Fibonacci-Verteilung,
-leicht gekippt), ein Punkt in Bernstein. Eine Geometrie, vier Fassungen (`src/ui/brand/orbis-dots.ts`, Skript
-`pnpm brand` erzeugt daraus Favicon, App-Symbole und PNGs):
+leicht gekippt), ein Punkt in Bernstein. Eine Geometrie, vier Fassungen (`src/ui/brand/orbis-dots.ts`):
 
 - **Logo** (ab 33 px): 70 große Punkte. **Klein** (17 bis 32 px): 34 Punkte. **Winzig** (bis 16 px, Favicon): 12 Punkte.
   `<OrbisMark size>` wählt automatisch; Mindestgröße 12 px.
 - **Bewegung** (`<OrbisSpinner>`): 260 feine Punkte, dreht sich mit etwa 0,15 rad/s, der Leuchtpunkt wandert mit.
   Nur für globale Lade- und Startzustände (Start-Splash), nie als Dauerzierde. Pausiert im Hintergrund-Tab, steht
   bei „Bewegung reduzieren“ still.
-- **Farben**: Punkte `--limb`, Leuchtpunkt `--now`. App-Symbol: Kachel `#0b1220`, Radius 27/120, Punkte `#4f8dff`,
-  Leuchtpunkt `#ffb547`. Hell: Kachel `#eef3fb`, Punkte `#2f5fc0`. Einfarbig (`mono`): `currentColor`, Leuchtpunkt
-  größer.
-- Maskable-Symbol: Kachel randlos, Zeichen in der sicheren Zone (80 %).
+- **Farben**: Punkte `--limb`, Leuchtpunkt `--now`. Hell: Punkte `#2f5fc0`. Einfarbig (`mono`): `currentColor`,
+  Leuchtpunkt größer.
+
+### App-Symbole
+
+`pnpm brand` erzeugt alle Favicons und App-Symbole nach `public/`.
+
+- **Karten**: die Wortmarke „or/bis“ (`src/ui/brand/orbis-logo-path.ts`), `#f2f6ff` auf der Kachel `#0b1220`
+  (Radius 27/120).
+- **Wetter, Bus & Bahn, Find**: Fluent Emoji in 3D (Microsoft, MIT-Lizenz): `sun_behind_cloud`, `station`, `compass`.
+  Vorlagen in `scripts/brand/<app>.png`. Favicon und Symbole freigestellt.
+- Maskable- und Apple-Touch-Symbole: Kachel randlos, Zeichen in der sicheren Zone.
 
 ## Farben
 
