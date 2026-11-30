@@ -517,3 +517,8 @@
 @container (max-width: 200px) {
   .detail.sun .sun-times { font-size: 0.625rem; }
 }
+
+/* Cells on 320 px phones: long titles ("Sonnenuntergang") must not break inside the word. */
+@container (max-width: 130px) {
+  .detail .card-title { letter-spacing: 0.03em; }
+}

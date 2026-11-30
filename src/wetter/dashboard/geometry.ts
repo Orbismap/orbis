@@ -8,7 +8,7 @@ const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(ma
 /** Compute pixel metrics from a preset. Cells fill the canvas width exactly. */
 export function cellMetrics(preset: GridPreset): CellMetrics {
   const cellW = (preset.width - (preset.cols - 1) * preset.gap) / preset.cols;
-  const cellH = cellW / preset.aspect;
+  const cellH = preset.cellHeight ?? cellW / preset.aspect;
   return {
     cols: preset.cols,
     rows: preset.rows,
