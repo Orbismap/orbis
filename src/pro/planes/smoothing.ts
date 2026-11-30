@@ -105,7 +105,12 @@ export class PlaneTracker {
    * A new list of reports (all aircraft currently in the data). `now`: performance.now ms, `epoch`: Date.now ms at the
    * same moment (a report's time `t` is epoch).
    */
-  feed(samples: readonly TrackSample[], now: number, epoch: number): void {
+  feed(samples: readonly TrackSample[], now: number, epoch: number, replace = false): void {
+    // `replace`: the list is the new truth (a filter changed): what is not in it goes at once, not after GONE_MS
+    if (replace) {
+      const ids = new Set(samples.map((s) => s.id));
+      for (const id of this.planes.keys()) if (!ids.has(id)) this.planes.delete(id);
+    }
     for (const s of samples) {
       const track = s.track ?? this.planes.get(s.id)?.track ?? 0;
       const age = Math.max(0, Math.min(MAX_EXTRAPOLATE_S * 1000, epoch - s.t));

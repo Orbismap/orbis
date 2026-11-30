@@ -25,7 +25,7 @@ interface TrackPart<T> extends StagePart {
   /** the object with the highlighted model */
   selected: string | null;
   setActive(on: boolean): void;
-  feed(items: readonly T[]): void;
+  feed(items: readonly T[], replace?: boolean): void;
   positionOf(id: string): [number, number, number] | null;
 }
 
@@ -121,8 +121,8 @@ export const extension: OrbisExtension = {
         else { release?.(); release = null; }
       };
 
-      const unsubscribe = channel.subscribe((items) => {
-        part.feed(items);
+      const unsubscribe = channel.subscribe((items, replace) => {
+        part.feed(items, replace);
         evaluate();
         tryPending();
       });

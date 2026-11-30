@@ -241,8 +241,11 @@ export interface CardAction {
 export interface TracksChannel<T = TrackSample> {
   /** True while at least one extension listens. Publishing is free otherwise. */
   readonly listening: boolean;
-  /** Calls `fn` with the latest list now (if any) and after every publish. Returns the unsubscribe function. */
-  subscribe(fn: (items: readonly T[]) => void): () => void;
+  /**
+   * Calls `fn` with the latest list now (if any) and after every publish. Returns the unsubscribe function.
+   * `replace`: the list is the new truth (the filter changed): objects missing from it are gone at once, not after a grace time.
+   */
+  subscribe(fn: (items: readonly T[], replace?: boolean) => void): () => void;
   /** Id of the object whose card the inspector shows, or null. */
   readonly selectedId: ReadonlySignal<string | null>;
   /** Opens the real card of the layer for this object (null: clears the selection). */

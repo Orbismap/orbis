@@ -1,14 +1,13 @@
-// Ships from AIS. Worldwide: aisstream.io through the proxy's /ais WebSocket relay (the worker holds the key; subscribes to
-// the view from zoom 3, throttled to one map update per second, reconnect with back-off, at most 8000 ships), merged with
+// Ships from AIS. Worldwide: aisstream.io through the proxy's /ais WebSocket, where all visitors share one connection with a
+// daily limit (subscribes to the view from zoom 3, one map update per second at most, at most 8000 ships), merged with
 // Digitraffic Marine (Fintraffic) for the Baltic and BarentsWatch (Kystverket) for Norway: a snapshot of the central loop of
-// Orbismap/data in orbis-live (the API needs an OAuth client, so the browser never asks it directly). The visitor's own aisstream key (settings) is the fallback when the
-// relay is unavailable. Selected ship: destination and ETA from AIS static data, trail of the positions seen in this
+// Orbismap/data in orbis-live (the API needs an OAuth client, so the browser never asks it directly). Selected ship: destination and ETA from AIS static data, trail of the positions seen in this
 // session, photo from Wikimedia Commons when one can be matched by IMO number or name.
 import { computed, effect, signal } from '@preact/signals';
 import type { ExpressionSpecification, FilterSpecification } from 'maplibre-gl';
 import { formatNumber } from '../../core/format';
 import { MINUTE } from '../../core/time';
-import { AisClient } from '../../data/parsers/aisclient';
+import { AisClient, type AisState } from '../../data/parsers/aisclient';
 import { AisBook, etaText, parseAisMessage, shipDirection, subscriptionBoxes } from '../../data/parsers/aisstream';
 import { KN, SHIP_CLASSES, shipClass, shipTypeName, type ShipProps, type ShipVessel } from '../../data/parsers/ais';
 import type { NorwayAis } from '../../data/parsers/barentswatch';
@@ -85,7 +84,6 @@ export default defineLayer({
     { name: 'Wikidata + Wikimedia Commons (Fotos über die IMO-Nummer, wenn vorhanden)', url: 'https://www.wikidata.org/', license: 'je Foto, Urheber und Lizenz in der Karte' },
     { name: 'World Port Index (NGA) / UN/LOCODE (Zielhafen aus dem AIS-Zieltext)', url: 'https://msi.nga.mil/Publications/WPI', license: 'gemeinfrei bzw. CC BY 4.0' },
   ],
-  keys: [{ id: 'aisstream', required: false }],
   options: [
     { id: 'moving', label: 'Nur fahrende Schiffe', type: 'toggle', default: false },
     {
@@ -114,18 +112,19 @@ export default defineLayer({
     // --- worldwide stream ---
     const book = new AisBook(8000);
     const streamTracks = signal<TrackObject[]>([]);
-    const link = signal<{ state: 'relay' | 'key' | 'down' | 'idle'; note?: string }>({ state: 'idle' });
+    const link = signal<{ state: AisState; note?: string }>({ state: 'idle' });
     let dirty = false;
     const client = new AisClient({
       onMessage(text) {
         const m = parseAisMessage(text);
+        // anything but an error: the connection works (again)
+        if (m?.kind !== 'error' && link.peek().state === 'down') link.value = { state: 'live' };
         if (!m) return;
-        if (m.kind === 'error') { link.value = { state: 'down', note: `aisstream.io: ${m.text}` }; return; }
+        if (m.kind === 'error') { link.value = { state: 'down', note: m.text }; return; }
         book.apply(m);
         dirty = true;
       },
-      onState: (state, note) => { link.value = { state, note }; },
-      getKey: () => ctx.key('aisstream').peek(),
+      onState: (state) => { link.value = { state }; },
     });
     const zoom = signal(ml.getZoom());
     const subscribe = () => {
@@ -145,8 +144,6 @@ export default defineLayer({
       book.prune();
       streamTracks.value = book.tracks();
     }, 1000);
-    // a new key is a reason to retry the connection right away
-    const stopKey = effect(() => { ctx.key('aisstream').value; if (ml && zoom.peek() >= AIS_MIN_ZOOM && link.peek().state === 'down') subscribe(); });
 
     // Digitraffic: class/name from master data; positions also feed the trails
     const baltic = computed<TrackObject[] | undefined>(() => {
@@ -382,10 +379,9 @@ export default defineLayer({
       const z = zoom.value;
       const n = count.value;
       const note = z < AIS_MIN_ZOOM ? 'Weltweite AIS-Daten ab Zoom 3, hier nur Ostsee und Norwegen'
-        : s.state === 'relay' ? 'Weltweit live über den Daten-Proxy (aisstream.io)'
-        : s.state === 'key' ? 'Weltweit live mit deinem aisstream.io-Schlüssel'
+        : s.state === 'live' ? 'Weltweit live über den Daten-Proxy (aisstream.io)'
         : s.state === 'down' ? `${s.note ?? 'AIS-Stream nicht erreichbar'}; Ostsee und Norwegen weiter verfügbar` : 'Verbinde mit dem AIS-Stream …';
-      if (n === undefined) { ctx.status(loc.state.value === 'error' && s.state !== 'relay' && s.state !== 'key' ? { state: 'error', note: loc.error.value } : { state: 'loading' }); return; }
+      if (n === undefined) { ctx.status(loc.state.value === 'error' && s.state !== 'live' ? { state: 'error', note: loc.error.value } : { state: 'loading' }); return; }
       ctx.status({ state: n === 0 ? 'empty' : 'ready', count: n, updatedAt: loc.updatedAt.value, note });
     });
 
@@ -407,8 +403,8 @@ export default defineLayer({
         clearInterval(flush);
         clearInterval(trailTimer);
         ml.off('moveend', onMove);
-        client.close();
-        stopKey(); stopTrail(); stopSel(); stopUpdate(); stopTrailDraw(); stopStatus(); stopArea(); stopPublish(); stopSelectedId(); stopActions(); offSelect(); shipsChannel.reset();
+        client.destroy();
+        stopTrail(); stopSel(); stopUpdate(); stopTrailDraw(); stopStatus(); stopArea(); stopPublish(); stopSelectedId(); stopActions(); offSelect(); shipsChannel.reset();
         handle.destroy();
         ctx.map.remove({ layers: [`${ctx.id}.route-port`, `${ctx.id}.route`, `${ctx.id}.trail`, `${ctx.id}.area-line`, `${ctx.id}.area-fill`], sources: [tsrc, asrc] });
       },

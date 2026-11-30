@@ -7,10 +7,19 @@ export class HttpError extends Error {
     message: string,
     public readonly status?: number,
     public readonly url?: string,
+    /** Wait the source asks for (Retry-After), ms. */
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'HttpError';
   }
+}
+
+/** Retry-After (seconds or an HTTP date) as milliseconds from `now`. */
+export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
+  if (!v?.trim()) return undefined;
+  const ms = /^\d+$/.test(v.trim()) ? Number(v) * 1000 : Date.parse(v) - now;
+  return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
 }
 
 export type RawFormat = 'json' | 'text' | 'arraybuffer';
@@ -66,7 +75,7 @@ export async function fetchRaw<T = unknown>(url: string, opts: FetchOptions = {}
       if (signal?.aborted || (e as Error)?.name === 'AbortError') throw new HttpError('abort', 'aborted', undefined, url);
       throw new HttpError('network', (e as Error)?.message ?? 'network', undefined, url);
     }
-    if (!res.ok) throw new HttpError('http', `HTTP ${res.status}`, res.status, url);
+    if (!res.ok) throw new HttpError('http', `HTTP ${res.status}`, res.status, url, parseRetryAfter(res.headers.get('retry-after')));
     const lm = res.headers.get('last-modified');
     const lastModified = lm ? Date.parse(lm) : NaN;
     let data: unknown;

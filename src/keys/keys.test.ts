@@ -17,7 +17,7 @@ describe('key registry', () => {
     expect(errs).toHaveLength(2);
   });
   it('loads the example definitions and groups them', () => {
-    expect(getKeyDef('aisstream')?.group).toBe('verkehr');
+    expect(getKeyDef('trafiklab')?.group).toBe('verkehr');
     expect(allKeys().length).toBeGreaterThan(0);
     expect(keysByGroup()[0]!.keys.length).toBeGreaterThan(0);
   });
@@ -25,21 +25,24 @@ describe('key registry', () => {
 
 describe('key storage', () => {
   it('stores, trims, removes and reacts', () => {
-    const s = keySignal('aisstream');
+    const s = keySignal('trafiklab');
     expect(s.value).toBeUndefined();
-    setKey('aisstream', '  abc123  ');
+    setKey('trafiklab', '  abc123  ');
     expect(s.value).toBe('abc123');
-    expect(hasKey('aisstream')).toBe(true);
-    setKey('aisstream', '');
+    expect(hasKey('trafiklab')).toBe(true);
+    setKey('trafiklab', '');
     expect(s.value).toBeUndefined();
-    expect(settings.value.keys.aisstream).toBeUndefined();
+    expect(settings.value.keys.trafiklab).toBeUndefined();
   });
   it('never ends up in the URL state', () => {
-    setKey('aisstream', 'GEHEIM-SCHLUESSEL-123');
+    setKey('trafiklab', 'GEHEIM-SCHLUESSEL-123');
     const url = serializeHash(currentUrlState());
     expect(url).not.toContain('GEHEIM');
     expect(JSON.stringify(currentUrlState())).not.toContain('GEHEIM');
-    setKey('aisstream', undefined);
+    setKey('trafiklab', undefined);
+  });
+  it('drops keys no source uses any more', () => {
+    expect(validateSettings({ keys: { aisstream: 'abc', windy: 'def' } })!.keys).toEqual({ windy: 'def' });
   });
   it('validates the confirmed warnings of persisted settings', () => {
     expect(validateSettings({ confirmedWarnings: ['layer:a', 3] })!.confirmedWarnings).toEqual(['layer:a']);

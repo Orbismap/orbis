@@ -61,10 +61,38 @@ describe('aircraft (readsb)', () => {
     const small = coverCircles([8, 49, 10, 51]);
     expect(small).toHaveLength(1);
     expect(small[0]!.nm).toBeLessThanOrEqual(250);
-    const big = coverCircles([-10, 35, 30, 60], 250, 6);
+    const big = coverCircles([-10, 35, 30, 60], 6);
     expect(big.length).toBeGreaterThan(1);
     expect(big.length).toBeLessThanOrEqual(6);
     for (const c of big) expect(c.nm).toBeLessThanOrEqual(250);
+  });
+  it('asks for the same circle when neighbouring views differ a little', () => {
+    const key = (b: [number, number, number, number]) => coverCircles(b).map((c) => `${c.lat.toFixed(3)},${c.lng.toFixed(3)},${c.nm}`).join();
+    expect(key([8.31, 49.91, 8.91, 50.21])).toBe(key([8.32, 49.92, 8.92, 50.22]));
+    // the same place, seen across the date line or not
+    expect(key([181, 10, 182, 11])).toBe(key([-179, 10, -178, 11]));
+  });
+  it('leaves no gap in the view', () => {
+    const km = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+      const r = Math.PI / 180;
+      const h = Math.sin(((lat2 - lat1) * r) / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(((lng2 - lng1) * r) / 2) ** 2;
+      return 12742 * Math.asin(Math.sqrt(h));
+    };
+    for (const lat of [-72, -50, -33.3, -1, 0, 12.7, 34, 50.05, 61, 74]) {
+      for (const lng of [-179.5, -60.2, 0, 8.6, 139.7, 178]) {
+        for (const size of [0.05, 0.4, 2, 5, 9]) {
+          const [w, s, e, n] = [lng - size, lat - size / 2, lng + size, lat + size / 2];
+          // no cap: here only the grid itself is checked
+          const circles = coverCircles([w, s, e, n], Infinity);
+          for (let i = 0; i <= 6; i++) {
+            for (let j = 0; j <= 6; j++) {
+              const [y, x] = [s + ((n - s) * j) / 6, w + ((e - w) * i) / 6];
+              expect(circles.some((c) => km(y, x, c.lat, c.lng) <= c.nm * 1.852), `${y},${x} in ${[w, s, e, n]}`).toBe(true);
+            }
+          }
+        }
+      }
+    }
   });
 });
 

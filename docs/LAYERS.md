@@ -120,10 +120,10 @@ Ebene daran hängen:
 ```ts
 export default defineLayer({
   id: 'schiffe', /* … */
-  keys: [{ id: 'aisstream', required: true }],      // required: false = „Boost“, die Ebene läuft auch ohne
+  keys: [{ id: 'trafiklab', required: true }],      // required: false = „Boost“, die Ebene läuft auch ohne
   sensitive: { title: 'Hinweis', text: 'Die Ebene zeigt Kameras an öffentlichen Orten.' }, // optional, einmal bestätigen
   mount(ctx) {
-    const key = ctx.key('aisstream');                // ReadonlySignal<string | undefined>, reaktiv
+    const key = ctx.key('trafiklab');                // ReadonlySignal<string | undefined>, reaktiv
     // bei required: true läuft mount nur mit Schlüssel; bei optional: key.value prüfen und die bessere Quelle wählen
   },
 });

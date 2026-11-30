@@ -1,4 +1,4 @@
-// readsb / tar1090 JSON (adsb.lol `/v2/point`, adsb.fi `/api/v3`) -> track objects for the aircraft layer.
+// readsb / tar1090 JSON (adsb.lol `/v2/point`) -> track objects for the aircraft layer.
 import type { TrackObject } from '../../render/tracks';
 
 export const FT = 0.3048;
@@ -144,35 +144,54 @@ export function aircraftReadsb(raw: unknown): TrackObject[] {
   return out;
 }
 
-/** Centres and radius (nautical miles) of circles covering a bounding box; the API takes at most 250 nm per request. */
-export function coverCircles(bounds: [number, number, number, number], maxNm = 250, maxN = 6): { lat: number; lng: number; nm: number }[] {
+/** Radii (nautical miles) a circle may have, smallest first; the API takes at most 250 nm per request. */
+const CIRCLE_NM = [10, 20, 40, 80, 160, 250];
+/** Centres move in steps of a quarter of a cell. */
+const GRID_STEPS = 4;
+const KM_PER_NM = 1.852;
+const KM_PER_DEG = 111.2;
+
+/**
+ * Circles covering a bounding box. Their centres lie on a grid that is fixed on the globe and their radii come from a short
+ * list, so visitors looking at the same area ask for the same URLs and share the answers cached by the proxy.
+ * One circle of the smallest radius that covers the box, else several of 250 nm (at most `maxN`, those nearest to the centre).
+ */
+export function coverCircles(bounds: [number, number, number, number], maxN = 6): { lat: number; lng: number; nm: number }[] {
   const [w, s, e0, n] = bounds;
-  const e = e0 < w ? e0 + 360 : e0;
-  const kmPerNm = 1.852;
-  const cLat = (s + n) / 2;
-  const heightKm = (n - s) * 111.2;
-  const widthKm = (e - w) * 111.2 * Math.max(0.2, Math.cos((cLat * Math.PI) / 180));
-  // circle covering a square cell of side `a`: radius a/√2
-  const maxKm = maxNm * kmPerNm;
-  const cell = (maxKm * Math.SQRT2) * 0.95;
-  const nx = Math.max(1, Math.ceil(widthKm / cell));
-  const ny = Math.max(1, Math.ceil(heightKm / cell));
-  const out: { lat: number; lng: number; nm: number }[] = [];
-  const cellW = (e - w) / nx;
-  const cellH = (n - s) / ny;
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      const lat = s + cellH * (j + 0.5);
-      const lng = w + cellW * (i + 0.5);
-      const hw = (cellW * 111.2 * Math.cos((lat * Math.PI) / 180)) / 2;
-      const hh = (cellH * 111.2) / 2;
-      const nm = Math.min(maxNm, Math.max(5, Math.ceil(Math.hypot(hw, hh) / kmPerNm)));
-      out.push({ lat: Math.max(-89.9, Math.min(89.9, lat)), lng: ((((lng + 180) % 360) + 360) % 360) - 180, nm });
+  const e = Math.min(e0 < w ? e0 + 360 : e0, w + 360);
+  let out: { lat: number; lng: number; nm: number; at: number }[] = [];
+  for (const nm of CIRCLE_NM) {
+    // square cells (side a) that fit into the circle (radius a/√2, 5 % spare)
+    const cellKm = nm * KM_PER_NM * Math.SQRT2 * 0.95;
+    const cellH = cellKm / KM_PER_DEG;
+    const stepH = cellH / GRID_STEPS;
+    const south = Math.floor(s / stepH) * stepH;
+    const ny = Math.max(1, Math.ceil((n - south) / cellH - 1e-9));
+    out = [];
+    for (let j = 0; j < ny; j++) {
+      const lo = south + j * cellH;
+      const hi = lo + cellH;
+      // a cell is widest at its edge towards the equator; a whole number of steps goes around the globe
+      const wide = lo <= 0 && hi >= 0 ? 0 : Math.min(Math.abs(lo), Math.abs(hi));
+      const steps = Math.ceil((360 * KM_PER_DEG * Math.max(0.2, Math.cos((wide * Math.PI) / 180)) * GRID_STEPS) / cellKm);
+      const stepW = 360 / steps;
+      const cellW = stepW * GRID_STEPS;
+      const west = Math.floor(w / stepW) * stepW;
+      const nx = Math.max(1, Math.ceil((e - west) / cellW - 1e-9));
+      const lat = Math.max(-89.9, Math.min(89.9, (lo + hi) / 2));
+      for (let i = 0; i < nx; i++) {
+        const at = west + (i + 0.5) * cellW;
+        out.push({ lat, lng: ((((at + 180) % 360) + 360) % 360) - 180, nm, at });
+      }
     }
+    if (out.length === 1) break;
   }
-  if (out.length <= maxN) return out;
-  // too many cells: keep those nearest to the view centre
-  const cLng = (w + e) / 2;
-  const d = (c: { lat: number; lng: number }) => Math.hypot(c.lat - cLat, (c.lng - cLng) * Math.cos((cLat * Math.PI) / 180));
-  return out.sort((a, b) => d(a) - d(b)).slice(0, maxN);
+  if (out.length > maxN) {
+    // too many cells: keep those nearest to the view centre
+    const cLat = (s + n) / 2;
+    const cLng = (w + e) / 2;
+    const d = (c: { lat: number; at: number }) => Math.hypot(c.lat - cLat, (c.at - cLng) * Math.cos((cLat * Math.PI) / 180));
+    out = out.sort((a, b) => d(a) - d(b)).slice(0, maxN);
+  }
+  return out.map(({ lat, lng, nm }) => ({ lat, lng, nm }));
 }

@@ -1,6 +1,6 @@
 // Aircraft. Below zoom 5 the worldwide overview (OpenSky `states/all`, one central fetch every 90 s uploaded to the bucket
 // orbis-live as aircraft/opensky-states.json, read every 75 s, plus the military list of adsb.lol); from zoom 5 the
-// detailed regional view (readsb circles from adsb.lol, every 10 s). Positions are dead-reckoned between polls by
+// detailed regional view (readsb circles from adsb.lol, every 15 s). Positions are dead-reckoned between polls by
 // trackLayer. Selecting an aircraft loads route (adsbdb), aircraft record (adsbdb) and a photo
 // (planespotters.net) and draws the dashed great-circle line origin -> aircraft -> destination.
 //
@@ -92,7 +92,6 @@ export default defineLayer({
   sources: [
     { name: 'OpenSky Network (Weltübersicht)', url: 'https://opensky-network.org/', license: 'frei für Forschung und Nichtkommerzielles, Quellenangabe' },
     { name: 'adsb.lol (Ausschnitt, Militär)', url: 'https://adsb.lol/', license: 'ODbL 1.0' },
-    { name: 'adsb.fi (Rückfall)', url: 'https://adsb.fi/', license: 'ODbL 1.0' },
     { name: 'adsbdb (Route, Typ)', url: 'https://www.adsbdb.com/', license: 'Community-Daten, kein Flugplan' },
     { name: 'Planespotters.net (Fotos)', url: 'https://www.planespotters.net/', license: 'Fotos bei den Fotografen, Namensnennung und Link' },
     { name: '3D-Modelle (FlightGear, Flightradar24 und andere)', url: 'https://orbis-assets.maltee.dev/models/aircraft/CREDITS-v2.json', license: 'GPL 2.0, GPL 3.0, CC BY 4.0, CC BY-NC-SA 4.0, je Modell' },
@@ -176,7 +175,9 @@ export default defineLayer({
       const wide = zoom.value < DETAIL_SHOW_ZOOM || detail.res.data.value === undefined;
       const list = wide ? world.value : detail.res.data.value;
       const note = wide
-        ? oskDown.value ? (fallback.data.value ? 'Weltübersicht von OpenSky nicht verfügbar oder veraltet: Näherung aus Abfragen um große Drehkreuze' : 'Weltübersicht von OpenSky nicht verfügbar oder veraltet') : milRes.error.value
+        ? oskDown.value ? (fallback.data.value ? 'Weltübersicht von OpenSky nicht verfügbar oder veraltet: Näherung aus Abfragen um große Drehkreuze' : 'Weltübersicht von OpenSky nicht verfügbar oder veraltet')
+          // zoomed in, but the detailed view has nothing: say why (e.g. the limit of the source)
+          : (zoom.value >= DETAIL_SHOW_ZOOM ? detail.res.error.value : undefined) ?? milRes.error.value
         : detail.res.error.value;
       if (list === undefined) {
         const failed = wide ? oskDown.value && fallback.state.value === 'error' : detail.res.state.value === 'error';
@@ -263,7 +264,15 @@ export default defineLayer({
       }
       return out;
     };
-    const stopPublish = effect(() => { detail.res.data.value; world.value; ctx.options.value; tracksChannel.publish(samples); });
+    // a change of the options is a new truth: aircraft the filter hides leave the 3D view at once, not after the grace time of a missed poll
+    let lastOptions: unknown;
+    const stopPublish = effect(() => {
+      detail.res.data.value; world.value;
+      const o = ctx.options.value;
+      const replace = lastOptions !== undefined && o !== lastOptions;
+      lastOptions = o;
+      tracksChannel.publish(samples, replace);
+    });
     const stopSelectedId = effect(() => { tracksChannel.setSelectedId(selHex.value); });
     // an extension changed its card buttons: rebuild the card (version.peek: the effect must not read what it writes)
     const stopActions = effect(() => { tracksChannel.actionsVersion.value; version.value = version.peek() + 1; });
