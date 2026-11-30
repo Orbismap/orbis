@@ -178,8 +178,17 @@
 .find-sheet :focus-visible { outline: 2px solid var(--limb); outline-offset: 2px; }
 
 /* setting the compass right */
-.find-eight { display: block; width: min(220px, 70%); margin: 0 auto; color: var(--limb); }
-.find-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
+.find-cal-lead { text-align: center; font-size: 1.0625rem; font-weight: 600; }
+.find-eight { display: block; width: min(340px, 100%, 52dvh); margin: 0 auto; }
+.find-eight-path { fill: none; stroke: var(--limb); stroke-width: 1.6; stroke-dasharray: 3 3.5; opacity: 0.65; }
+.find-eight-run { fill: none; stroke: var(--limb); stroke-width: 3; stroke-linecap: round; }
+.find-eight-finger { fill: #4b9ecb; }
+.find-eight-nail { fill: #fff; opacity: 0.45; }
+.find-eight-side { fill: #8c9bb0; stroke: #8c9bb0; stroke-width: 1.4; stroke-linejoin: round; }
+.find-eight-front { fill: #e2e8f0; stroke: #e2e8f0; stroke-linejoin: round; }
+.find-eight-back { fill: #66768e; stroke: #8c9bb0; stroke-width: 1.2; stroke-linejoin: round; }
+.find-eight-screen { fill: #111c2e; }
+.find-eight-shine { fill: #fff; opacity: 0.07; }
 .find-compass { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 16px; background: var(--ink-2); }
 .find-compass svg { flex: none; width: 72px; height: 72px; }
 

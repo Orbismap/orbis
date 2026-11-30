@@ -5,8 +5,7 @@ import { Icon } from '@/ui/icons/Icon';
 import { directionName, isPoor } from '../data/attitude';
 import { compass, compassAccuracy, findNorthAnew, heading, startCompass } from '../state/sensors';
 import { calibrating } from '../state/ui';
-
-const EIGHT = 'M100 50C125 10 180 10 180 50S125 90 100 50S20 10 20 50S75 90 100 50Z';
+import { CalibrateFigure } from './CalibrateFigure';
 
 export function Calibrate() {
   // on iOS the app's own north is looked for again, now and after the movement
@@ -25,20 +24,8 @@ export function Calibrate() {
           <h1 id="find-cal-title">Kompass kalibrieren</h1>
           <button type="button" class="find-close" aria-label="Schließen" onClick={() => (calibrating.value = false)}><Icon name="close" size={20} /></button>
         </header>
-        <svg class="find-eight" viewBox="0 0 200 100" aria-hidden="true">
-          <path id="find-eight-path" d={EIGHT} fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="6 6" opacity="0.6" />
-          <rect x="-8" y="-14" width="16" height="28" rx="4" fill="currentColor">
-            <animateMotion dur="3s" repeatCount="indefinite">
-              <mpath href="#find-eight-path" />
-            </animateMotion>
-          </rect>
-        </svg>
-        <ol class="find-steps">
-          <li>Geh weg von Metall und Magneten, etwa Auto, Fahrradrahmen oder Magnethülle.</li>
-          <li>Bewege das Handy drei- bis sechsmal in einer großen 8 und drehe es dabei.</li>
-          <li>Halte es danach flach vor dich.</li>
-          <li>Prüfe die Richtung unten, zum Beispiel entlang einer Straße, deren Verlauf du kennst.</li>
-        </ol>
+        <p class="find-cal-lead">Bewege dein Handy dreimal in einer großen 8 und drehe es dabei, so:</p>
+        <CalibrateFigure />
         <div class="find-compass">
           <svg viewBox="-36 -36 72 72" aria-hidden="true">
             <circle r="34" fill="none" stroke="var(--ink-3)" stroke-width="2" />
@@ -58,6 +45,7 @@ export function Calibrate() {
           </div>
         </div>
         {compass.value === 'ask' && <button type="button" class="find-button find-quiet" onClick={() => void startCompass()}>Kompass einschalten</button>}
+        <p class="find-text">Halte das Handy danach flach vor dich und prüfe die Richtung, zum Beispiel entlang einer Straße, deren Verlauf du kennst. Metall und Magnete stören, etwa Auto, Fahrradrahmen oder Magnethülle.</p>
         <p class="find-text">Stimmt die Richtung noch nicht, prüfe in den Einstellungen des Handys, ob die Kompass-Kalibrierung bzw. Standortgenauigkeit eingeschaltet ist, und wiederhole die Bewegung.</p>
         <button type="button" class="find-button" onClick={() => (calibrating.value = false)}>Fertig</button>
       </div>
