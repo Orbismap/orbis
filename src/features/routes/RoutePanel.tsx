@@ -13,6 +13,7 @@ import { toast } from '../../ui/toast';
 import { usePlaces } from '../search/Search';
 import { flyToPoint } from '../shared/map';
 import { formatDistance, formatDuration, MODES, type RouteMode } from './osrm';
+import { startFromPlanner } from '../../state/navigation';
 import { routeCameras } from './cameras';
 import { SavedRouteCard } from './SavedRouteCard';
 import './routes.css';
@@ -182,6 +183,9 @@ function Result() {
           {saved ? 'Gesichert' : 'Sichern'}
         </Button>
       </section>
+      <Button variant="primary" icon="navigate" block onClick={startFromPlanner}>
+        Navigation starten
+      </Button>
       <CameraRow />
       <button type="button" class="rt-steps-toggle" aria-expanded={stepsOpen} aria-controls="rt-steps" onClick={() => setStepsOpen(!stepsOpen)}>
         <Icon name={stepsOpen ? 'chevron-down' : 'chevron-right'} size={14} />

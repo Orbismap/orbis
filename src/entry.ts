@@ -1,16 +1,18 @@
 /**
  * One build, several apps. The hostname (or `?mode=wetter|bahn|find|map` for local work) decides which one boots:
  *   wetter.maltee.dev → weather dashboard      maps.maltee.dev → Orbis Map      bahn.* → Bus & Bahn      find.* → Orbis Find
+ *   maps.maltee.dev/?mode=navi → Orbis Navigation (inside Karten, no host of its own)
  * Each app is a dynamic import, so the other apps' global CSS and stores are never loaded.
  */
 const APPS = ['wetter', 'bahn', 'find'] as const;
-export type AppMode = (typeof APPS)[number] | 'map';
+/** `navi` is Orbis Navigation: it runs inside Karten (same build, same map, `?mode=navi`) with the navigation HUD in place of the Karten HUD. */
+export type AppMode = (typeof APPS)[number] | 'map' | 'navi';
 
 export function appMode(): AppMode {
   const { hostname, search } = window.location;
   const forced = new URLSearchParams(search).get('mode');
   const known = APPS.find((app) => app === forced);
-  if (known || forced === 'map') return known ?? 'map';
+  if (known || forced === 'map' || forced === 'navi') return known ?? forced as AppMode;
   return APPS.find((app) => hostname.startsWith(`${app}.`)) ?? 'map';
 }
 
@@ -39,5 +41,6 @@ if (appMode() === 'wetter') {
   shell('find', 'Orbis Find');
   void import('./find/main');
 } else {
+  if (appMode() === 'navi') document.title = 'Orbis Navigation';
   void import('./main');
 }

@@ -7,7 +7,7 @@ describe('Orbis apps', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('lists the apps of the menu', () => {
-    expect(PROJECTS.map((p) => p.id)).toEqual(['map', 'wetter', 'bahn', 'find']);
+    expect(PROJECTS.map((p) => p.id)).toEqual(['map', 'navi', 'wetter', 'bahn', 'find']);
   });
 
   it('swaps the subdomain on the real hosts', () => {
@@ -19,6 +19,16 @@ describe('Orbis apps', () => {
     expect(projectUrl('bahn')).toBe('https://bahn.maltee.dev/');
     at('https://bahn.maltee.dev/');
     expect(projectUrl('map')).toBe('https://maps.maltee.dev/');
+  });
+
+  it('opens Navigation inside Karten: the Karten host with the mode set', () => {
+    at('https://find.maltee.dev/');
+    expect(projectUrl('navi')).toBe('https://maps.maltee.dev/?mode=navi');
+    at('https://maps.maltee.dev/?x=1');
+    expect(projectUrl('navi')).toBe('https://maps.maltee.dev/?mode=navi');
+    expect(projectUrl('map')).toBe('https://maps.maltee.dev/');
+    at('http://localhost:5173/?mode=find');
+    expect(projectUrl('navi')).toBe('http://localhost:5173/?mode=navi');
   });
 
   it('uses the mode parameter elsewhere', () => {
