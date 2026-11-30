@@ -1,4 +1,4 @@
-// aisstream.io messages (via the proxy's /ais relay or directly with the user's key) -> ship book. Pure and testable:
+// aisstream.io messages (via the proxy's /ais WebSocket) -> ship book. Pure and testable:
 // message parsing, the book (latest position, static data, short trail per MMSI), ETA text and subscription boxes.
 // Position reports carry Sog (kn), Cog (deg), TrueHeading (511 = n/a); ShipStaticData carries name, type, destination,
 // ETA (UTC, no year), draught, dimensions, IMO and call sign.

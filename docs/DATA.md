@@ -67,7 +67,7 @@ Fehler, die Wetter-Ebenen fallen dann auf eine andere Quelle zurück.
 
 ## CORS-Proxy
 
-Quellen ohne CORS-Header (adsb.lol, adsb.fi, Overpass, NOAA NDBC/CO-OPS) laufen über den Worker von Orbismap/data:
+Quellen ohne CORS-Header (adsb.lol, Overpass, NOAA NDBC/CO-OPS) laufen über den Worker von Orbismap/data:
 `https://orbis.malte9799.workers.dev/?url=<kodierte URL>`. Der Worker erlaubt die Ursprünge maltee.dev, malte9799.github.io,
 localhost:5173 und localhost:4173 und hat eine Host-Whitelist. In `data/endpoints.ts`: `PROXY` (Umgebungsvariable
 `VITE_PROXY_URL`, Standard der Worker) und `proxied(url)`. Der Rauchtest startet `vite preview` deshalb auf Port 4173

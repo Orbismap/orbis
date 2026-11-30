@@ -4,18 +4,33 @@
 // latest position of every aircraft seen in detail, which beats the (older) worldwide overview when zooming out.
 import { signal } from '@preact/signals';
 import type { Map as MlMap } from 'maplibre-gl';
+import { formatTime } from '../../core/format';
+import { MINUTE } from '../../core/time';
 import { proxied } from '../endpoints';
-import { describeError, fetchRaw } from '../http';
+import { describeError, fetchRaw, HttpError } from '../http';
 import type { Resource } from '../resource';
 import type { TrackObject } from '../../render/tracks';
 import { aircraftReadsb, coverCircles } from './readsb';
 
 const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
 // the public readsb endpoints send no CORS headers: go through the proxy (VITE_ADSB_URL overrides, used as is)
-export const ADSB_SOURCES = env.VITE_ADSB_URL?.trim()
-  ? [env.VITE_ADSB_URL.trim()]
-  : ['https://api.adsb.lol/v2/point/{lat}/{lon}/{nm}', 'https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{nm}'];
-const viaProxy = (tpl: string) => (env.VITE_ADSB_URL?.trim() ? tpl : proxied(tpl));
+// No second source: adsb.fi is for personal use only, and switching sources must not get around the limit of the first.
+const OWN_URL = env.VITE_ADSB_URL?.trim();
+const ADSB_URL = OWN_URL || 'https://api.adsb.lol/v2/point/{lat}/{lon}/{nm}';
+
+/** Detailed positions are asked for this often; with the proxy's cache (12 s) they stay below the 30 s they are extrapolated. */
+export const DETAIL_POLL_MS = 15_000;
+
+/** After a 429 nobody asks until then (epoch ms); shared by all feeds. */
+let pausedUntil = 0;
+const PAUSE_MIN_MS = MINUTE;
+const PAUSE_DEFAULT_MS = 5 * MINUTE;
+// the daily limit counts per IP and the proxy's IP changes: look again after half an hour, whatever the source asks for
+const PAUSE_MAX_MS = 30 * MINUTE;
+/** How long to pause after a 429 that asks for `retryAfter` (ms). */
+export const pauseFor = (retryAfter: number | undefined): number => Math.min(PAUSE_MAX_MS, Math.max(PAUSE_MIN_MS, retryAfter ?? PAUSE_DEFAULT_MS));
+/** During a pause, positions older than this go, so that the overview (newer by then) takes over. */
+const PAUSE_KEEP_MS = 2 * MINUTE;
 
 export interface CircleFeedOptions {
   ml: MlMap;
@@ -40,23 +55,25 @@ export function circleFeed(o: CircleFeedOptions): Resource<TrackObject[]> {
   let ctl: AbortController | undefined;
   let working = false;
   let disposed = false;
-  let sourceIdx = 0;
+  /** circles of the last complete answer: moving the map within them needs no new request while they are fresh */
+  let loaded = new Set<string>();
 
   async function fetchCircle(c: { lat: number; lng: number; nm: number }, signal: AbortSignal): Promise<TrackObject[]> {
-    let lastErr: unknown;
-    for (let k = 0; k < ADSB_SOURCES.length; k++) {
-      const tpl = ADSB_SOURCES[(sourceIdx + k) % ADSB_SOURCES.length]!;
-      const url = viaProxy(tpl.replace('{lat}', c.lat.toFixed(3)).replace('{lon}', c.lng.toFixed(3)).replace('{nm}', String(c.nm)));
-      try {
-        const res = await fetchRaw<unknown>(url, { format: 'json', timeout: 30_000, signal });
-        sourceIdx = (sourceIdx + k) % ADSB_SOURCES.length;
-        return aircraftReadsb(res.data);
-      } catch (e) {
-        if (signal.aborted) throw e;
-        lastErr = e;
-      }
+    const url = ADSB_URL.replace('{lat}', c.lat.toFixed(3)).replace('{lon}', c.lng.toFixed(3)).replace('{nm}', String(c.nm));
+    try {
+      return aircraftReadsb((await fetchRaw<unknown>(OWN_URL ? url : proxied(url), { format: 'json', timeout: 30_000, signal })).data);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 429) pausedUntil = Math.max(pausedUntil, Date.now() + pauseFor(e.retryAfter));
+      throw e;
     }
-    throw lastErr;
+  }
+
+  /** The limit of the source is reached: say so and let go of positions that are too old. */
+  function pause() {
+    const at = updatedAt.peek();
+    if (at === undefined || Date.now() - at > PAUSE_KEEP_MS) data.value = undefined;
+    error.value = `Anfragelimit von adsb.lol erreicht, nächster Versuch um ${formatTime(pausedUntil)}`;
+    state.value = data.peek() ? 'ready' : 'error';
   }
 
   const inRange = () => {
@@ -64,8 +81,12 @@ export function circleFeed(o: CircleFeedOptions): Resource<TrackObject[]> {
     return z >= o.minZoom - 0.05 && (o.maxZoom === undefined || z < o.maxZoom) && (o.active?.() ?? true);
   };
 
-  async function load() {
+  const circleKey = (c: { lat: number; lng: number; nm: number }) => `${c.lat.toFixed(3)},${c.lng.toFixed(3)},${c.nm}`;
+
+  /** `moved`: only the view changed, positions younger than `pollMs` will do. */
+  async function load(moved = false) {
     if (disposed || working || !inRange()) return;
+    if (Date.now() < pausedUntil) { pause(); return; }
     working = true;
     ctl?.abort();
     ctl = new AbortController();
@@ -74,8 +95,10 @@ export function circleFeed(o: CircleFeedOptions): Resource<TrackObject[]> {
       const b = ml.getBounds();
       const circles = o.hubs
         ? o.hubs.filter((h) => h.lat >= b.getSouth() - 2 && h.lat <= b.getNorth() + 2 && h.lng >= b.getWest() - 2 && h.lng <= b.getEast() + 2).slice(0, o.maxCircles)
-        : coverCircles([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], 250, o.maxCircles);
+        : coverCircles([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], o.maxCircles);
       if (!circles.length) throw new Error('keine Ballungsräume im Ausschnitt');
+      const fresh = Date.now() - (updatedAt.peek() ?? 0) < o.pollMs;
+      if (moved && fresh && data.peek() && circles.every((c) => loaded.has(circleKey(c)))) return;
       if (state.peek() !== 'ready') state.value = 'loading';
       const parts = await Promise.all(circles.map((c) => fetchCircle(c, sig).catch((e) => { if (circles.length === 1 || sig.aborted) throw e; return null; })));
       const ok = parts.filter((p): p is TrackObject[] => p !== null);
@@ -83,11 +106,13 @@ export function circleFeed(o: CircleFeedOptions): Resource<TrackObject[]> {
       const byId = new Map<string, TrackObject>();
       for (const p of ok) for (const t of p) byId.set(t.id, t);
       data.value = [...byId.values()];
+      loaded = ok.length === circles.length ? new Set(circles.map(circleKey)) : new Set();
       error.value = undefined;
       state.value = 'ready';
       updatedAt.value = Date.now();
     } catch (e) {
-      if (!sig.aborted && !disposed) {
+      if (!sig.aborted && !disposed && Date.now() < pausedUntil) pause();
+      else if (!sig.aborted && !disposed) {
         const blocked = e instanceof Error && /Failed to fetch|NetworkError|network|nicht erreichbar/i.test(e.message);
         error.value = blocked ? 'Quelle sendet kein CORS (VITE_ADSB_URL setzen)' : describeError(e);
         state.value = data.peek() ? 'ready' : 'error';
@@ -107,10 +132,10 @@ export function circleFeed(o: CircleFeedOptions): Resource<TrackObject[]> {
   };
   const onMove = () => {
     clearTimeout(debounce);
-    debounce = setTimeout(() => { void load(); }, 500);
+    debounce = setTimeout(() => { void load(true); }, 500);
   };
   ml.on('moveend', onMove);
-  const onVisible = () => { if (!document.hidden) void load(); };
+  const onVisible = () => { if (!document.hidden) void load(true); };
   document.addEventListener('visibilitychange', onVisible);
   void load().then(schedule);
 
@@ -134,11 +159,11 @@ export const DETAIL_SHOW_ZOOM = 5;
 
 const shared = new WeakMap<MlMap, { res: Resource<TrackObject[]>; users: number }>();
 
-/** Ref-counted detailed view (circles of up to 250 nm around the view, every 10 s). Call the returned `release` when done. */
+/** Ref-counted detailed view (circles of up to 250 nm around the view, every 15 s). Call the returned `release` when done. */
 export function acquireDetail(ml: MlMap): { res: Resource<TrackObject[]>; release(): void } {
   let s = shared.get(ml);
   if (!s) {
-    const res = circleFeed({ ml, minZoom: DETAIL_LOAD_ZOOM, maxCircles: 6, pollMs: 10_000 });
+    const res = circleFeed({ ml, minZoom: DETAIL_LOAD_ZOOM, maxCircles: 6, pollMs: DETAIL_POLL_MS });
     s = { res, users: 0 };
     shared.set(ml, s);
   }

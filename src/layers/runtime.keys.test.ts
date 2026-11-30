@@ -23,7 +23,7 @@ describe('runtime gates: keys and content warnings', () => {
     calls.length = 0;
     for (const k of Object.keys(fakes)) delete fakes[k];
     Object.assign(fakes, {
-      schiffe: mk('schiffe', { keys: [{ id: 'aisstream', required: true }] }),
+      schiffe: mk('schiffe', { keys: [{ id: 'trafiklab', required: true }] }),
       kameras: mk('kameras', { keys: [{ id: 'camkey', required: false }] }),
       heikel: mk('heikel', { sensitive: { title: 'Hinweis', text: 'Inhalt kann verstören.' } }),
     });
@@ -40,20 +40,20 @@ describe('runtime gates: keys and content warnings', () => {
     const stop = startRuntime(engine() as never);
     await tick();
     expect(calls).not.toContain('mount:schiffe');
-    expect(session.layerStatus.value.schiffe).toMatchObject({ state: 'empty', note: 'Schlüssel nötig', needsKey: 'aisstream' });
+    expect(session.layerStatus.value.schiffe).toMatchObject({ state: 'empty', note: 'Schlüssel nötig', needsKey: 'trafiklab' });
     // optional key: mounts, boost is only a hint
     expect(calls).toContain('mount:kameras');
 
-    keys.setKey('aisstream', 'abcdefghijklmnop');
+    keys.setKey('trafiklab', 'abcdefghijklmnop');
     await tick();
     expect(calls).toContain('mount:schiffe');
     expect(session.layerStatus.value.schiffe?.needsKey).toBeUndefined();
 
     // removing the key unmounts it again and restores the hint
-    keys.setKey('aisstream', undefined);
+    keys.setKey('trafiklab', undefined);
     await tick();
     expect(calls).toContain('destroy:schiffe');
-    expect(session.layerStatus.value.schiffe?.needsKey).toBe('aisstream');
+    expect(session.layerStatus.value.schiffe?.needsKey).toBe('trafiklab');
     stop();
   });
 

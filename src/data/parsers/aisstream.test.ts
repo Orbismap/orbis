@@ -41,6 +41,7 @@ describe('aisstream', () => {
   });
   it('derives the relay url', () => {
     expect(relayUrl('https://orbis.malte9799.workers.dev/')).toBe('wss://orbis.malte9799.workers.dev/ais');
+    expect(relayUrl('http://127.0.0.1:8799/')).toBe('ws://127.0.0.1:8799/ais');
   });
   it('accepts a Commons photo only when the title names the ship and the licence is free', () => {
     const page = (title: string, lic: string) => ({ title, index: 1, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/x.jpg', descriptionurl: 'https://commons.wikimedia.org/wiki/' + title, extmetadata: { LicenseShortName: { value: lic }, Artist: { value: '<a href="x">S.J. de Waard</a>' } } }] });

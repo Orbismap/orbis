@@ -21,6 +21,9 @@ export interface Settings {
 }
 
 const VERSION = 1;
+/** Keys no source uses any more: dropped when the settings are loaded (the settings page no longer lists them). */
+const REMOVED_KEYS = new Set(['aisstream']);
+
 export const DEFAULT_SETTINGS: Settings = { units: { ...DEFAULT_UNITS }, theme: 'dark', motion: 'auto', keys: {}, confirmedWarnings: [], pro: true, debug: false };
 
 const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(v as T) ? (v as T) : fallback);
@@ -30,7 +33,7 @@ export function validateSettings(raw: unknown): Settings | undefined {
   const r = raw as Partial<Settings>;
   const u = (r.units ?? {}) as Partial<UnitPrefs>;
   const keys: Record<string, string> = {};
-  if (r.keys && typeof r.keys === 'object') for (const [k, v] of Object.entries(r.keys)) if (typeof v === 'string') keys[k] = v;
+  if (r.keys && typeof r.keys === 'object') for (const [k, v] of Object.entries(r.keys)) if (typeof v === 'string' && !REMOVED_KEYS.has(k)) keys[k] = v;
   return {
     units: {
       temperature: pick(u.temperature, ['c', 'f'], 'c'),
