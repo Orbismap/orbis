@@ -1085,7 +1085,7 @@ async function saveToRoot(rootDir){
   }
 
   let registry = { models:{}, types:{}, classes:{}, vehicleTypes:{} };
-  try{ registry = JSON.parse(await readText(catDir, 'registry.json')); }catch(e){}
+  try{ registry = JSON.parse(await readText(catDir, metaFile('registry', catDir))); }catch(e){}
   registry.models = registry.models || {};
   registry.types = registry.types || {};
   registry.classes = registry.classes || {};
@@ -1115,10 +1115,10 @@ async function saveToRoot(rootDir){
     registry.vehicleTypes[vt] = registry.vehicleTypes[vt] || [];
     if(!registry.vehicleTypes[vt].includes(id)) registry.vehicleTypes[vt].push(id);
   }
-  await writeFile(catDir, 'registry.json', new TextEncoder().encode(JSON.stringify(registry, null, 2) + '\n'));
+  await writeFile(catDir, metaFile('registry', catDir), new TextEncoder().encode(JSON.stringify(registry, null, 2) + '\n'));
 
   let credits = [];
-  try{ credits = JSON.parse(await readText(catDir, 'CREDITS.json')); }catch(e){}
+  try{ credits = JSON.parse(await readText(catDir, metaFile('CREDITS', catDir))); }catch(e){}
   credits = credits.filter(c => c.file !== targetName);
   credits.push({
     file: targetName,
@@ -1127,7 +1127,7 @@ async function saveToRoot(rootDir){
     license: $('license').value.trim() || 'unknown',
     source: $('source').value.trim() || ''
   });
-  await writeFile(catDir, 'CREDITS.json', new TextEncoder().encode(JSON.stringify(credits, null, 2) + '\n'));
+  await writeFile(catDir, metaFile('CREDITS', catDir), new TextEncoder().encode(JSON.stringify(credits, null, 2) + '\n'));
 
   return { id, subdir, targetName, existed, registryCount: Object.keys(registry.models).length, bytes: state.exportBytes, srcBytes: state.fileBytes };
 }
@@ -1243,8 +1243,8 @@ async function refreshLibrary(){
       let catDir;
       try{ catDir = await modelsDir.getDirectoryHandle(subdir); }catch(e){ continue; }
       let registry = null, credits = null;
-      try{ registry = JSON.parse(await readText(catDir, 'registry.json')); }catch(e){}
-      try{ credits = JSON.parse(await readText(catDir, 'CREDITS.json')); }catch(e){}
+      try{ registry = JSON.parse(await readText(catDir, metaFile('registry', catDir))); }catch(e){}
+      try{ credits = JSON.parse(await readText(catDir, metaFile('CREDITS', catDir))); }catch(e){}
       const creditMap = {};
       if(Array.isArray(credits)) for(const c of credits) creditMap[c.file] = c;
       const ids = registry && registry.models ? Object.keys(registry.models) : [];
@@ -1300,13 +1300,16 @@ async function loadFromLibrary(r){
   }catch(e){ setStatus('Laden fehlgeschlagen: ' + (e && e.message || e), 'err'); }
 }
 
+// Aircraft: older versions of the app read the files without -v2 (see src/pro/planes/aircraft-models.ts)
+function metaFile(name, catDir){ return name + (catDir.name === 'aircraft' ? '-v2' : '') + '.json'; }
+
 async function deleteFromLibrary(r){
   try{
     const modelsDir = await state.root.getDirectoryHandle('models');
     const catDir = await modelsDir.getDirectoryHandle(r.subdir);
     await catDir.removeEntry(r.entry.file);
     let registry = null;
-    try{ registry = JSON.parse(await readText(catDir, 'registry.json')); }catch(e){}
+    try{ registry = JSON.parse(await readText(catDir, metaFile('registry', catDir))); }catch(e){}
     if(registry){
       if(registry.models) delete registry.models[r.id];
       if(registry.types) for(const k of Object.keys(registry.types)){
@@ -1317,13 +1320,13 @@ async function deleteFromLibrary(r){
           registry[key][k] = (registry[key][k] || []).filter(x => x !== r.id);
         }
       }
-      await writeFile(catDir, 'registry.json', new TextEncoder().encode(JSON.stringify(registry, null, 2) + '\n'));
+      await writeFile(catDir, metaFile('registry', catDir), new TextEncoder().encode(JSON.stringify(registry, null, 2) + '\n'));
     }
     let credits = null;
-    try{ credits = JSON.parse(await readText(catDir, 'CREDITS.json')); }catch(e){}
+    try{ credits = JSON.parse(await readText(catDir, metaFile('CREDITS', catDir))); }catch(e){}
     if(Array.isArray(credits)){
       credits = credits.filter(c => c.file !== r.entry.file);
-      await writeFile(catDir, 'CREDITS.json', new TextEncoder().encode(JSON.stringify(credits, null, 2) + '\n'));
+      await writeFile(catDir, metaFile('CREDITS', catDir), new TextEncoder().encode(JSON.stringify(credits, null, 2) + '\n'));
     }
     setStatus(`${r.subdir}/${r.entry.file} gelöscht (Registry + Credits aktualisiert).`, 'ok');
     logLine(`Ablage: ${r.subdir}/${r.entry.file} gelöscht`);

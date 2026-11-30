@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { alignWinding } from '../world3d/outline';
 import { GLB_MODELS } from './aircraft-models';
 
 // Loads one of the detailed aircraft models (see aircraft-models.ts) into the geometry convention of models.ts:
@@ -24,6 +25,7 @@ function floats(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): TH
     out[i * a.itemSize] = a.getX(i);
     out[i * a.itemSize + 1] = a.getY(i);
     if (a.itemSize > 2) out[i * a.itemSize + 2] = a.getZ(i);
+    if (a.itemSize > 3) out[i * a.itemSize + 3] = a.getW(i);
   }
   return new THREE.BufferAttribute(out, a.itemSize);
 }
@@ -44,11 +46,15 @@ export async function loadGlb(id: string): Promise<GlbPart[]> {
     g.setAttribute('position', floats(src.getAttribute('position')));
     if (src.getAttribute('normal')) g.setAttribute('normal', floats(src.getAttribute('normal')));
     if (src.getAttribute('uv')) g.setAttribute('uv', floats(src.getAttribute('uv')));
+    if (src.getAttribute('color')) g.setAttribute('color', floats(src.getAttribute('color')));
     if (src.index) g.setIndex(src.index.clone());
     g.applyMatrix4(mesh.matrixWorld).applyMatrix4(TO_MODEL);
     if (!g.getAttribute('normal')) g.computeVertexNormals();
+    // a mirrored node (the left half of many models) swaps front and back
+    if (mesh.matrixWorld.determinant() < 0) alignWinding(g);
     const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
-    const material = new THREE.MeshLambertMaterial({ color: m.color ?? 0xffffff, map: m.map ?? null, side: THREE.DoubleSide });
+    // one-sided surfaces stay one-sided: an inner shell must not flicker through the skin; cut-outs stay cut out
+    const material = new THREE.MeshLambertMaterial({ color: m.color ?? 0xffffff, map: m.map ?? null, side: m.side, alphaTest: m.alphaTest, vertexColors: !!src.getAttribute('color') });
     parts.push({ geometry: g, material });
     src.dispose();
     m.dispose();
