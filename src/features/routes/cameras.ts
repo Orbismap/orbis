@@ -148,3 +148,10 @@ effect(() => {
 /** Cameras as GeoJSON points for the route overlay. */
 export const camerasToFeatures = (c: RouteCameras): FeatureCollection['features'] =>
   c.status === 'ok' ? c.cameras.map((x) => ({ type: 'Feature', properties: { cam: x.kind, id: x.id }, geometry: { type: 'Point', coordinates: [x.lng, x.lat] } })) : [];
+
+/** Cameras along any line (the navigation asks for the line it drives; the planner's own signal above follows the chosen planner route). */
+export async function camerasAlong(line: P[], signal: AbortSignal): Promise<RouteCamera[]> {
+  const [fixed, mobile] = await Promise.allSettled([fixedCameras(line, signal), mobileCameras(line, signal)]);
+  if (fixed.status === 'rejected' && mobile.status === 'rejected') throw new Error('cameras failed');
+  return mergeNear([...(fixed.status === 'fulfilled' ? fixed.value : []), ...(mobile.status === 'fulfilled' ? mobile.value : [])]);
+}

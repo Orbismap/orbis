@@ -16,6 +16,7 @@ import * as selection from './state/selection';
 import * as view from './state/view';
 import * as time from './state/time';
 import * as settings from './state/settings';
+import * as navigation from './state/navigation';
 import { initSession } from './state/session';
 import { startBuildingRoofs } from './features/buildings3d/roofs-source';
 import { startLandmarks } from './features/landmarks/source';
@@ -54,7 +55,7 @@ export function bootOrbis(root: HTMLElement, opts: { adopt?: { map: MlMap; eleme
   if (location.search.includes('smoke') || import.meta.env.DEV) {
     (window as unknown as { __orbis: unknown }).__orbis = {
       get engine() { return getEngine(); },
-      karten, session, selection, view, time, settings,
+      karten, session, selection, view, time, settings, navigation,
       registry: { allLayers, getLayer },
       buildingsTilt: buildingsTiltState,
       // Extensions: what is running, the aircraft and ship channels, and what the 3D stage (custom layer 'orbis-stage') reports about itself

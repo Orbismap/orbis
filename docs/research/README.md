@@ -10,6 +10,7 @@ Vier Berichte, Stand 15.11.2026:
 | [03-human-tech.md](03-human-tech.md) | Mensch, Technik, Wirtschaft, Kultur |
 | [06-building-roofs.md](06-building-roofs.md) | Dachformen für 2.5D-Häuser (Overture, 3D BAG, LoD2) |
 | [07-overpass-instances.md](07-overpass-instances.md) | Overpass-Instanzen weltweit und je Land, Erreichbarkeit, Plan Cloudflare-Worker-Proxy |
+| [08-navigation-design.md](08-navigation-design.md) | Navigation bei Google Maps (Immersive Navigation) und Apple Maps (Liquid Glass), Stand 30.11.2026; Entwurf in [../NAVIGATION.md](../NAVIGATION.md) |
 
 Regel für alles hier: **offene Lizenz** (Public Domain, CC0, CC BY, CC BY-SA, ODbL, OGL, DL-DE,
 Copernicus, NLOD). NC-Kandidaten sind mit ⚠ markiert und stehen unten separat.

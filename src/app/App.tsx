@@ -10,6 +10,9 @@ import { breakpoint, isMobile, searchOpen, shortcutsOpen } from '../state/ui';
 import { settings } from '../state/settings';
 import { TooltipLayer } from '../ui/Tooltip';
 import { Splash } from '../ui/brand/Splash';
+import { NaviLayout } from '../features/navigation/NaviLayout';
+import { startNavigationMap } from '../features/navigation/map';
+import { naviActive } from '../state/navigation';
 import { DesktopLayout } from './Desktop';
 import { startKeyboard } from './keyboard';
 import { MapView } from './MapView';
@@ -33,6 +36,7 @@ function useDocumentState() {
         requestAnimationFrame(apply);
       }),
       startKeyboard(),
+      startNavigationMap(),
     ];
     return () => stops.forEach((s) => s());
   }, []);
@@ -43,8 +47,9 @@ export function App() {
   return (
     <div class={startedWithMap ? 'app app--enter' : 'app'}>
       <MapView />
-      {isMobile.value ? <MobileLayout /> : <DesktopLayout />}
-      {searchOpen.value && !isMobile.value && <Search />}
+      {/* Navigation (the app, or a trip started in Karten) replaces the Karten HUD */}
+      {naviActive.value ? <NaviLayout /> : isMobile.value ? <MobileLayout /> : <DesktopLayout />}
+      {searchOpen.value && !isMobile.value && !naviActive.value && <Search />}
       {shortcutsOpen.value && <Shortcuts />}
       <WarningDialog />
       <Toasts />
