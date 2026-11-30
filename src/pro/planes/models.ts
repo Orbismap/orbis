@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { hullsOf } from '../world3d/outline';
+import { alignWinding, hullsOf } from '../world3d/outline';
 import type { PlaneModel } from './smoothing';
 
 // Procedural low-poly aircraft (metres, nose towards +y, x east, z up, wheels at z = 0). Ported from the old app's
@@ -24,13 +24,15 @@ function wingPanel(rootX: number, tipX: number, rootLeadY: number, rootChord: nu
 
 /** Only position + normal are needed; keep the attributes identical so the parts can be merged. */
 function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  return mergeGeometries(
+  const merged = mergeGeometries(
     parts.map((g) => {
       const n = g.index ? g.toNonIndexed() : g;
       n.deleteAttribute('uv');
       return n;
     }),
   )!;
+  // mirrored parts (the left wing) have the opposite winding
+  return alignWinding(merged);
 }
 
 export function airliner(k: number): THREE.BufferGeometry {

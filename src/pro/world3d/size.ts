@@ -10,6 +10,20 @@ export function sizeScale(zoom: number): number {
   return Math.max(MIN_SIZE_SCALE, Math.min(1, 2 ** ((zoom - FULL_SIZE_ZOOM) * OCTAVES_PER_ZOOM)));
 }
 
+/**
+ * Detailed models, by their real length on screen (CSS px): without the minimum size that keeps far away ones readable,
+ * so an enlarged aircraft far out never counts as near. They load a little before they show, and stay a little longer,
+ * so they do not flicker at the limit.
+ */
+export const DETAIL_LOAD_PX = 20;
+export const DETAIL_SHOW_PX = 48;
+export const DETAIL_HIDE_PX = 40;
+
+/** Is the detailed model worth showing at this length on screen? `shown`: it was in the last frame. */
+export function showsDetail(px: number, shown: boolean): boolean {
+  return px >= (shown ? DETAIL_HIDE_PX : DETAIL_SHOW_PX);
+}
+
 /** The selected aircraft is drawn this much larger. */
 export const SELECTED_SCALE = 1.5;
 /** how long the growing or shrinking takes (ms) */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { growScale, GROW_MS, MIN_SIZE_SCALE, SELECTED_SCALE, selectedSizeScale, sizeScale, stepGrow } from './size';
+import { DETAIL_HIDE_PX, DETAIL_LOAD_PX, DETAIL_SHOW_PX, growScale, GROW_MS, MIN_SIZE_SCALE, SELECTED_SCALE, selectedSizeScale, showsDetail, sizeScale, stepGrow } from './size';
 
 describe('sizeScale', () => {
   it('is full from zoom 9 up', () => {
@@ -42,5 +42,15 @@ describe('growth of the selected aircraft', () => {
     expect(selectedSizeScale(8)).toBeGreaterThan(0.9);
     // far out: about 0.8 * 1.5 = 1.2 of the full size against 0.35 for the others
     expect(sizeScale(3) * growScale(3, 1)).toBeCloseTo(0.8 * SELECTED_SCALE);
+  });
+});
+
+describe('showsDetail', () => {
+  it('loads before it shows and does not flicker at the limit', () => {
+    expect(DETAIL_LOAD_PX).toBeLessThan(DETAIL_HIDE_PX);
+    expect(showsDetail(DETAIL_SHOW_PX - 1, false)).toBe(false);
+    expect(showsDetail(DETAIL_SHOW_PX, false)).toBe(true);
+    expect(showsDetail(DETAIL_SHOW_PX - 1, true)).toBe(true);
+    expect(showsDetail(DETAIL_HIDE_PX - 1, true)).toBe(false);
   });
 });

@@ -1,8 +1,9 @@
-// Detailed 3D models (glTF) for the most common aircraft types. One model serves a whole family and is scaled to the real
-// length of each type; types without a model keep the simple procedural one (models.ts). The files live in the assets
+// Detailed 3D models (glTF) for the most common aircraft types. Where there is no model of its own for a variant, a similar
+// one is scaled to the real length of the type; types without a model keep the simple procedural one (models.ts). The files live in the assets
 // bucket (`models/aircraft/*.glb`) and are normalised: y up, nose towards +z, x centred, wheels at y = 0, in metres.
 // The seed below keeps the app working offline / before the bucket registry loads; new models can be added by dropping
-// them into the bucket and extending `models/aircraft/registry.json` (no code change, no redeploy).
+// them into the bucket and extending `models/aircraft/registry-v2.json` (no code change, no redeploy). Older versions of the app read
+// `registry.json`; they cannot draw the vertex colours of the newer models, so that file keeps the old ones.
 export interface GlbSpec {
   file: string;
   /** length of the model in metres (as built into the file) */
@@ -16,45 +17,72 @@ interface RegistryFile {
 
 // ---- seed (also serves as the offline fallback) ----
 const SEED_MODELS: Record<string, GlbSpec> = {
-  'b737-800': { file: 'b737-800.glb', length: 39.5 },
+  // FlightGear models published by Flightradar24 (GPLv2), built by scripts/build-aircraft-models.py without simplifying them
+  'fg-a318': { file: 'fg-a318.glb', length: 31.71 },
+  'fg-a319': { file: 'fg-a319.glb', length: 33.89 },
+  'fg-a320': { file: 'fg-a320.glb', length: 38.27 },
+  'fg-a321': { file: 'fg-a321.glb', length: 44.52 },
+  'fg-a332': { file: 'fg-a332.glb', length: 58.36 },
+  'fg-a333': { file: 'fg-a333.glb', length: 63.05 },
+  'fg-a343': { file: 'fg-a343.glb', length: 63.77 },
+  'fg-a346': { file: 'fg-a346.glb', length: 77.12 },
+  'fg-a359': { file: 'fg-a359.glb', length: 67.02 },
+  'fg-a380': { file: 'fg-a380.glb', length: 72.68 },
+  'fg-b737': { file: 'fg-b737.glb', length: 34.93 },
+  'fg-b738': { file: 'fg-b738.glb', length: 39.42 },
+  'fg-b739': { file: 'fg-b739.glb', length: 40.62 },
+  'fg-b744': { file: 'fg-b744.glb', length: 70.94 },
+  'fg-b748': { file: 'fg-b748.glb', length: 76.55 },
+  'fg-b752': { file: 'fg-b752.glb', length: 46.34 },
+  'fg-b753': { file: 'fg-b753.glb', length: 53.45 },
+  'fg-b762': { file: 'fg-b762.glb', length: 50.37 },
+  'fg-b763': { file: 'fg-b763.glb', length: 54.94 },
+  'fg-b764': { file: 'fg-b764.glb', length: 61.06 },
+  'fg-b772': { file: 'fg-b772.glb', length: 64.43 },
+  'fg-b773': { file: 'fg-b773.glb', length: 74.38 },
+  'fg-b788': { file: 'fg-b788.glb', length: 56.68 },
+  // its fuselage has the right length, but the tailplane reaches 3 m further back than it should
+  'fg-b789': { file: 'fg-b789.glb', length: 62.8 },
+  'fg-bae146': { file: 'fg-bae146.glb', length: 28.31 },
+  'fg-citation': { file: 'fg-citation.glb', length: 14.48 },
+  'fg-crj700': { file: 'fg-crj700.glb', length: 32.46 },
+  'fg-crj900': { file: 'fg-crj900.glb', length: 36.36 },
+  'fg-cs100': { file: 'fg-cs100.glb', length: 35.02 },
+  'fg-cs300': { file: 'fg-cs300.glb', length: 38.17 },
+  'fg-e170': { file: 'fg-e170.glb', length: 29.8 },
+  'fg-e190': { file: 'fg-e190.glb', length: 35.83 },
+  'fg-pa28': { file: 'fg-pa28.glb', length: 7.15 },
+  'fg-q400': { file: 'fg-q400.glb', length: 32.59 },
+  // others, see CREDITS-v2.json
   a320neo: { file: 'a320neo.glb', length: 37.57 },
-  a220: { file: 'a220.glb', length: 38.7 },
-  e175: { file: 'e175.glb', length: 31.68 },
-  'cessna-172': { file: 'cessna-172.glb', length: 8.28 },
-  b777: { file: 'b777.glb', length: 63.7 },
-  b787: { file: 'b787.glb', length: 56.7 },
-  a350: { file: 'a350.glb', length: 73.8 },
-  a330: { file: 'a330.glb', length: 63.7 },
-  b767: { file: 'b767.glb', length: 48.5 },
-  b757: { file: 'b757.glb', length: 54.5 },
-  a380: { file: 'a380.glb', length: 72.7 },
   erj135: { file: 'erj135.glb', length: 26.4 },
-  crj200: { file: 'crj200.glb', length: 26.8 },
   atr72: { file: 'atr72.glb', length: 27.2 },
-  q400: { file: 'q400.glb', length: 32.8 },
-  pa28: { file: 'pa28.glb', length: 7.2 },
+  'cessna-172': { file: 'cessna-172.glb', length: 8.28 },
   pc12: { file: 'pc12.glb', length: 14.4 },
 };
 
 const SEED_TYPES: Record<string, [string, number]> = {
-  B736: ['b737-800', 31.2], B737: ['b737-800', 33.6], B738: ['b737-800', 39.5], B739: ['b737-800', 42.1],
-  B37M: ['b737-800', 35.6], B38M: ['b737-800', 39.5], B39M: ['b737-800', 42.2],
-  A318: ['a320neo', 31.4], A319: ['a320neo', 33.8], A19N: ['a320neo', 33.8], A320: ['a320neo', 37.57], A20N: ['a320neo', 37.57], A321: ['a320neo', 44.5], A21N: ['a320neo', 44.5],
-  BCS1: ['a220', 35], BCS3: ['a220', 38.7],
-  E170: ['e175', 29.9], E75S: ['e175', 31.68], E75L: ['e175', 31.68], E190: ['e175', 36.2], E195: ['e175', 38.65], E290: ['e175', 36.2], E295: ['e175', 41.5],
-  C150: ['cessna-172', 7.0], C152: ['cessna-172', 7.3], C172: ['cessna-172', 8.28], C72R: ['cessna-172', 8.28], C182: ['cessna-172', 8.8],
-  B772: ['b777', 63.7], B77L: ['b777', 63.7], B77W: ['b777', 73.9], B773: ['b777', 73.9],
-  B788: ['b787', 56.7], B789: ['b787', 62.8], B78X: ['b787', 68.3],
-  A359: ['a350', 66.8], A35K: ['a350', 73.8],
-  A332: ['a330', 58.8], A333: ['a330', 63.7], A338: ['a330', 58.8], A339: ['a330', 63.7],
-  B762: ['b767', 48.5], B763: ['b767', 54.9], B764: ['b767', 61.4],
-  B752: ['b757', 47.3], B753: ['b757', 54.4],
-  A388: ['a380', 72.7],
+  // the old A320neo has the engines and wing tips of the neo
+  A318: ['fg-a318', 31.4], A319: ['fg-a319', 33.8], A19N: ['fg-a319', 33.8], A320: ['fg-a320', 37.57], A20N: ['a320neo', 37.57], A321: ['fg-a321', 44.5], A21N: ['fg-a321', 44.5],
+  BCS1: ['fg-cs100', 35], BCS3: ['fg-cs300', 38.7],
+  A332: ['fg-a332', 58.8], A338: ['fg-a332', 58.8], A333: ['fg-a333', 63.7], A339: ['fg-a333', 63.7],
+  A342: ['fg-a343', 59.4], A343: ['fg-a343', 63.7], A345: ['fg-a346', 67.9], A346: ['fg-a346', 75.4],
+  A359: ['fg-a359', 66.8], A35K: ['fg-a359', 73.8], A388: ['fg-a380', 72.7],
+  // the 737-600 model of the source has the length of a 737-800
+  B736: ['fg-b737', 31.2], B737: ['fg-b737', 33.6], B37M: ['fg-b737', 35.6], B738: ['fg-b738', 39.5], B38M: ['fg-b738', 39.5], B739: ['fg-b739', 42.1], B39M: ['fg-b739', 42.2],
+  B742: ['fg-b744', 70.7], B743: ['fg-b744', 70.7], B744: ['fg-b744', 70.7], B748: ['fg-b748', 76.3],
+  B752: ['fg-b752', 47.3], B753: ['fg-b753', 54.4], B762: ['fg-b762', 48.5], B763: ['fg-b763', 54.9], B764: ['fg-b764', 61.4],
+  B772: ['fg-b772', 63.7], B77L: ['fg-b772', 63.7], B773: ['fg-b773', 73.9], B77W: ['fg-b773', 73.9],
+  B788: ['fg-b788', 56.7], B789: ['fg-b789', 62.8], B78X: ['fg-b789', 68.3],
+  E170: ['fg-e170', 29.9], E75S: ['fg-e170', 31.68], E75L: ['fg-e170', 31.68], E190: ['fg-e190', 36.2], E195: ['fg-e190', 38.65], E290: ['fg-e190', 36.2], E295: ['fg-e190', 41.5],
+  CRJ1: ['fg-crj700', 26.8], CRJ2: ['fg-crj700', 26.8], CRJ7: ['fg-crj700', 32.5], CRJ9: ['fg-crj900', 36.2], CRJX: ['fg-crj900', 39.1],
+  B461: ['fg-bae146', 26.2], B462: ['fg-bae146', 28.6], B463: ['fg-bae146', 31], RJ70: ['fg-bae146', 26.2], RJ85: ['fg-bae146', 28.6], RJ1H: ['fg-bae146', 31],
+  C550: ['fg-citation', 14.4], C551: ['fg-citation', 14.4],
   E135: ['erj135', 26.3], E145: ['erj135', 29.9], E45X: ['erj135', 29.9],
-  CRJ1: ['crj200', 26.8], CRJ2: ['crj200', 26.8], CRJ7: ['crj200', 32.5], CRJ9: ['crj200', 36.2], CRJX: ['crj200', 39.1],
-  AT72: ['atr72', 27.2], AT73: ['atr72', 27.2], AT75: ['atr72', 27.2], AT76: ['atr72', 27.2], AT45: ['atr72', 24.7], AT46: ['atr72', 22.7],
-  DH8D: ['q400', 32.8], DH8C: ['q400', 25.7], DH8B: ['q400', 22.3], DH8A: ['q400', 22.3],
-  P28A: ['pa28', 7.2], P28B: ['pa28', 7.2], P28R: ['pa28', 7.5], P28T: ['pa28', 7.6], PA28: ['pa28', 7.2],
+  AT72: ['atr72', 27.2], AT73: ['atr72', 27.2], AT75: ['atr72', 27.2], AT76: ['atr72', 27.2], AT45: ['atr72', 22.7], AT46: ['atr72', 22.7],
+  DH8D: ['fg-q400', 32.8], DH8C: ['fg-q400', 25.7], DH8B: ['fg-q400', 22.3], DH8A: ['fg-q400', 22.3],
+  P28A: ['fg-pa28', 7.2], P28B: ['fg-pa28', 7.2], P28R: ['fg-pa28', 7.5], P28T: ['fg-pa28', 7.6], PA28: ['fg-pa28', 7.2],
+  C150: ['cessna-172', 7], C152: ['cessna-172', 7.3], C172: ['cessna-172', 8.28], C72R: ['cessna-172', 8.28], C182: ['cessna-172', 8.8],
   PC12: ['pc12', 14.4],
 };
 
@@ -72,7 +100,7 @@ export function loadAircraftRegistry(): Promise<void> {
     try {
       const base = (import.meta.env?.VITE_ASSETS_BASE && String(import.meta.env.VITE_ASSETS_BASE).trim()) || 'https://orbis-assets.maltee.dev/';
       const root = base.endsWith('/') ? base : base + '/';
-      const res = await fetch(root + 'models/aircraft/registry.json');
+      const res = await fetch(root + 'models/aircraft/registry-v2.json');
       if (!res.ok) return;
       const data = (await res.json()) as RegistryFile;
       if (data?.models) Object.assign(GLB_MODELS, data.models);
@@ -90,11 +118,11 @@ export function loadAircraftRegistry(): Promise<void> {
 // kick off loading as soon as the module is imported (browser only)
 if (typeof window !== 'undefined') void loadAircraftRegistry();
 
-/** The model for an ICAO type and how much to stretch it (real length / built length); undefined: no detailed model. */
-export function glbFor(type: string | undefined): { id: string; factor: number } | undefined {
+/** The model for an ICAO type, the type's real length (m) and how much to stretch the model to it; undefined: no detailed model. */
+export function glbFor(type: string | undefined): { id: string; length: number; factor: number } | undefined {
   const t = type && TYPE_MODEL[type];
   if (!t) return undefined;
   const spec = GLB_MODELS[t[0]];
   if (!spec) return undefined;
-  return { id: t[0], factor: t[1] / spec.length };
+  return { id: t[0], length: t[1], factor: t[1] / spec.length };
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Scaffolds a new aircraft (or other) 3D model into a staging directory:
 //   - copies the .glb
-//   - updates <staging>/<group>/registry.json (models + types)
-//   - appends to <staging>/<group>/CREDITS.json
+//   - updates <staging>/<group>/registry.json, for aircraft registry-v2.json (models + types)
+//   - appends to <staging>/<group>/CREDITS.json, for aircraft CREDITS-v2.json
 // Usage:
 //   node scripts/add-model.mjs --glb ./a350.glb --id a350 --length 73.8 \
 //     --type A359:66.8 --type A35K:73.8 \
@@ -10,8 +10,9 @@
 //     --license "CC BY-NC-SA 4.0" --source "https://sketchfab.com/outpiston" \
 //     [--group aircraft] [--staging ./models-staging]
 //
-// Upload afterwards with the data repo's collectors/upload.sh:
-//   cd ../orbismap-data && collectors/upload.sh models orbis-assets "public, max-age=31536000, immutable" --collapse-manifest
+// Upload the files afterwards one by one, the registry last (the command is printed at the end). Not with the data repo's
+// collectors/upload.sh: it would put them in the wrong folder and may replace the bucket's manifest.json.
+// Published files stay in caches: a changed model needs a new file name.
 
 import { readFileSync, writeFileSync, copyFileSync, mkdirSync, existsSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -48,7 +49,9 @@ if (originalPath) {
   copyFileSync(originalPath, join(staging, 'import', basename(originalPath)));
 }
 
-const regPath = join(dir, 'registry.json');
+// older versions of the app read the files without -v2 (see src/pro/planes/aircraft-models.ts)
+const version = group === 'aircraft' ? '-v2' : '';
+const regPath = join(dir, `registry${version}.json`);
 const reg = existsSync(regPath) ? JSON.parse(readFileSync(regPath, 'utf8')) : { models: {}, types: {} };
 reg.models = reg.models || {};
 reg.types = reg.types || {};
@@ -60,7 +63,7 @@ for (const t of types) {
 }
 writeFileSync(regPath, JSON.stringify(reg, null, 2) + '\n');
 
-const creditsPath = join(dir, 'CREDITS.json');
+const creditsPath = join(dir, `CREDITS${version}.json`);
 const credits = existsSync(creditsPath) ? JSON.parse(readFileSync(creditsPath, 'utf8')) : [];
 if (!credits.some((c) => c.file === targetFile)) {
   credits.push({ file: targetFile, title, author, license, source });
@@ -69,6 +72,8 @@ writeFileSync(creditsPath, JSON.stringify(credits, null, 2) + '\n');
 
 console.log(`added model "${id}" (${targetFile}) to ${dir}`);
 console.log(`  models: ${Object.keys(reg.models).length}, types: ${Object.keys(reg.types).length}`);
-console.log('upload with:');
-console.log(`  cd ${staging === resolve('./models-staging') ? '../orbismap-data' : staging} && collectors/upload.sh models orbis-assets "public, max-age=31536000, immutable" --collapse-manifest`);
-console.log('  (or upload the staging dir manually to the orbis-assets bucket under models/)');
+console.log('upload, the registry last:');
+for (const f of [targetFile, basename(creditsPath), basename(regPath)]) {
+  const type = f.endsWith('.json') ? 'application/json' : 'model/gltf-binary';
+  console.log(`  wrangler r2 object put "orbis-assets/${modelsDir}/${group}/${f}" --remote --file "${join(dir, f)}" --content-type ${type}`);
+}

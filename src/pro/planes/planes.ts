@@ -11,7 +11,7 @@ import { glbFor } from './aircraft-models';
 import { DropLines } from '../world3d/drops';
 import { loadGlb } from './glb';
 import { PlaneTracker, type PlaneState } from './smoothing';
-import { growScale, sizeScale, stepGrow } from '../world3d/size';
+import { DETAIL_LOAD_PX, growScale, showsDetail, sizeScale, stepGrow } from '../world3d/size';
 import { TrailRig, TRAIL_FADE_MS, WALL_MAX_M } from './trail';
 
 // 3D aircraft: a part of the stage. Models at the real altitude, moved smoothly between reports (smoothing.ts), around
@@ -46,8 +46,8 @@ const FLATTEN = new THREE.Matrix4().makeScale(1, 1, 0.002);
 
 /** the detailed models carry their own colours: the altitude colour only tints them by this share (an emergency or military aircraft keeps its full colour) */
 const GLB_TINT = 0.35;
-/** the detailed models show (and load) from this zoom on; further out the simple coloured ones are enough */
-const GLB_MIN_ZOOM = 11;
+/** a detailed model that failed to load is tried again after this time (ms) */
+const GLB_RETRY_MS = 60_000;
 
 export class PlanesPart implements StagePart {
   readonly object = new THREE.Group();
@@ -88,6 +88,8 @@ export class PlanesPart implements StagePart {
   private disposed = false;
   /** detailed models by id: the keys of their parts once loaded, null while loading or when loading failed */
   private glb = new Map<string, string[] | null>();
+  /** the aircraft drawn with their detailed model in the last frame */
+  private detailed = new Set<string>();
 
   constructor(
     private map: MlMap,
@@ -182,7 +184,8 @@ export class PlanesPart implements StagePart {
       if (next !== (sel ? 1 : 0)) growing = true;
     }
 
-    const visible: PlaneState[] = []
+    const visible: PlaneState[] = [];
+    const detailed = new Set<string>();
     this.hits = [];
     this.shadowHits = [];
     this.dropHits = [];
@@ -200,10 +203,12 @@ export class PlanesPart implements StagePart {
       const air = !p.ground && p.dAlt > 3;
       // metres per screen pixel: the models keep a readable size when zoomed out
       const k = growScale(zoom, this.grow.get(p.id) ?? 0);
-      const boost = Math.max(MODEL_MIN_SCALE[p.model] ?? 1, share * (MODEL_BOOST[p.model] ?? 1) * frame.metresPerPixel(p.dLon, p.dLat, alt)) * k * (this.onlySpecial ? ONLY_SPECIAL_SCALE : 1);
+      const mpp = frame.metresPerPixel(p.dLon, p.dLat, alt);
+      const boost = Math.max(MODEL_MIN_SCALE[p.model] ?? 1, share * (MODEL_BOOST[p.model] ?? 1) * mpp) * k * (this.onlySpecial ? ONLY_SPECIAL_SCALE : 1);
       const color = p.color;
-      // a detailed model of the aircraft's type, once loaded; until then (and for types without one) the simple model
-      const detail = zoom >= GLB_MIN_ZOOM ? this.detailOf(p) : undefined;
+      // a detailed model of the aircraft's type, when it is large enough on screen and loaded; otherwise the simple model
+      const detail = this.detailOf(p, k / mpp);
+      if (detail) detailed.add(p.id);
       const size = boost * (detail?.factor ?? 1);
       const keys = detail?.keys ?? [p.model];
       frame.place(this.matrix, p.dLon, p.dLat, alt, p.dTrack, size);
@@ -217,7 +222,7 @@ export class PlanesPart implements StagePart {
       }
       if (p.id === this.selected) {
         // constant in screen pixels: the offset is in model units, which the instance matrix scales by `size`
-        this.outlineWidth.value = (OUTLINE_PX * frame.metresPerPixel(p.dLon, p.dLat, alt)) / size;
+        this.outlineWidth.value = (OUTLINE_PX * mpp) / size;
         for (const key of keys) this.outline.add(key, this.matrix, OUTLINE_COLOR);
       }
       if (air) {
@@ -236,6 +241,7 @@ export class PlanesPart implements StagePart {
         this.dropHits.push({ id: p.id, a: ground, b: s });
       }
     }
+    this.detailed = detailed;
     this.models.finish();
     this.rotors.finish();
     this.shadows.finish();
@@ -265,13 +271,17 @@ export class PlanesPart implements StagePart {
     return visible.length > 0 || growing;
   }
 
-  /** The detailed model of an aircraft's type: its part keys and stretch, once loaded (loading starts with the first aircraft of a type). */
-  private detailOf(p: PlaneState): { keys: string[]; factor: number } | undefined {
+  /**
+   * The detailed model of an aircraft's type (its part keys and stretch), when it is large enough on screen and loaded.
+   * Loading starts a little earlier, with the first aircraft of a type. `pxPerM`: screen pixels per real metre.
+   */
+  private detailOf(p: PlaneState, pxPerM: number): { keys: string[]; factor: number } | undefined {
     const g = glbFor(p.type);
     if (!g) return undefined;
+    const px = g.length * pxPerM;
     const have = this.glb.get(g.id);
-    if (have) return { keys: have, factor: g.factor };
-    if (have === undefined) {
+    if (have) return showsDetail(px, this.detailed.has(p.id)) ? { keys: have, factor: g.factor } : undefined;
+    if (have === undefined && px >= DETAIL_LOAD_PX) {
       this.glb.set(g.id, null);
       loadGlb(g.id).then(
         (parts) => {
@@ -286,7 +296,10 @@ export class PlanesPart implements StagePart {
           this.glb.set(g.id, keys);
           this.stage.wake();
         },
-        (e) => console.warn(`aircraft model ${g.id} failed to load`, e),
+        (e) => {
+          console.warn(`aircraft model ${g.id} failed to load`, e);
+          setTimeout(() => this.glb.delete(g.id), GLB_RETRY_MS);
+        },
       );
     }
     return undefined;
