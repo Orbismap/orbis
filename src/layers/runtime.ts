@@ -8,7 +8,7 @@ import { scopeEngine, type ScopeRecord } from '../map/scope';
 import type { MapEngine, SlotId } from '../map/types';
 import { clearLayerSession, activeKarte, setFeed, setLayerStatus, setMarkTimes, setLegend, activeKarteId } from '../state/session';
 import { inspector, selectCard, selectPlace } from '../state/selection';
-import { karteMode } from '../state/view';
+import { modeForBasemap } from '../map/basemaps';
 import { isMobile } from '../state/ui';
 import { time, timeSources } from '../state/time';
 import { guardOf } from '../karten/standard';
@@ -186,7 +186,7 @@ export function startRuntime(engine: MapEngine): () => void {
   stops.push(
     effect(() => {
       const k = activeKarte.value;
-      const erkunden = karteMode.value === 'erkunden';
+      const erkunden = modeForBasemap(k.basemap) === 'erkunden';
       const wanted: string[] = [];
       const exclusive = new Set<string>();
       const confirmed = settings.value.confirmedWarnings;

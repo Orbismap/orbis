@@ -131,11 +131,10 @@ describe('runtime', () => {
     stop();
   });
 
-  it('mounts the Erkunden background layers without activating them or writing l=', async () => {
+  it('mounts the Erkunden background layers only on its own map, without activating them or writing l=', async () => {
     const store = await import('../karten/store');
     const active = await import('../karten/active');
     const session = await import('../state/session');
-    const view = await import('../state/view');
     const { currentUrlState } = await import('../state/url-sync');
     const { serializeHash } = await import('../core/url');
     const { startRuntime } = await import('./runtime');
@@ -143,24 +142,26 @@ describe('runtime', () => {
     fakes.strassenmarkierungen = mk('strassenmarkierungen');
     store.customKarten.value = [testKarte('t', [])];
     session.setActiveKarte('t');
-    view.karteMode.value = 'daten';
     const stop = startRuntime(engine() as never);
     await tick();
     expect(calls).not.toContain('mount:baeume');
 
-    view.karteMode.value = 'erkunden';
-    await tick();
-    expect(calls).toContain('mount:baeume');
-    expect(calls).toContain('mount:strassenmarkierungen');
-    expect(active.activeIds.value).toEqual([]);
-    expect(serializeHash(currentUrlState())).not.toContain('l=');
+    // every way away from Erkunden (satellite image, Fahren, a data map) takes the background layers along
+    for (const other of ['satellite', 'orbis-fahren', 'orbis-dark'] as const) {
+      calls.length = 0;
+      active.setBasemap('t', 'orbis-karte');
+      await tick();
+      expect(calls).toContain('mount:baeume');
+      expect(calls).toContain('mount:strassenmarkierungen');
+      expect(active.activeIds.value).toEqual([]);
+      expect(serializeHash(currentUrlState())).not.toContain('l=');
 
-    view.karteMode.value = 'fahren';
-    await tick();
-    expect(calls).toContain('destroy:baeume');
-    expect(calls).toContain('destroy:strassenmarkierungen');
+      active.setBasemap('t', other);
+      await tick();
+      expect(calls).toContain('destroy:baeume');
+      expect(calls).toContain('destroy:strassenmarkierungen');
+    }
     stop();
-    view.karteMode.value = 'erkunden';
   });
 
   it('probeAt collects the probes of mounted layers', async () => {

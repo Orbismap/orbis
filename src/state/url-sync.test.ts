@@ -1,9 +1,9 @@
+import { modeForBasemap } from '../map/basemaps';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { activeIds, activeKarte, setActiveIds, setBasemap, setLayerVisible, SCRATCH_ID } from '../karten/active';
 import { parseHash, serializeHash } from '../core/url';
 import { detailOpen } from './hud';
 import { closeDetail, detailPage } from '../features/layers-panel/themes-state';
-import { karteMode } from './view';
 import { leftPanelOpen } from './ui';
 import { applyUrlState, currentUrlState } from './url-sync';
 
@@ -109,7 +109,7 @@ describe('url basemap', () => {
     for (const [basemap, mode] of [['orbis-karte', 'erkunden'], ['orbis-fahren', 'fahren'], ['osm', 'daten']] as const) {
       applyUrlState(parseHash(`#/?b=${basemap}`));
       expect(activeKarte.value.basemap).toBe(basemap);
-      expect(karteMode.value).toBe(mode);
+      expect(modeForBasemap(activeKarte.value.basemap)).toBe(mode);
     }
   });
 });

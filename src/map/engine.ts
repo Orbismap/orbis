@@ -9,10 +9,9 @@ import { closeKarteDetail } from '../state/hud';
 import { routePick } from '../state/routes';
 import { clearSelection, selectPlace, setProbe } from '../state/selection';
 import { isMobile } from '../state/ui';
-import { activeBasemap as activeBasemapSignal, buildings3d, poiBasemap, poiLayerOn, poiLabelsVisible, buildingColour, buildingsColoured, buildingsLayerOn, buildingsPlainWanted, buildingsReplaced, camera, mapDark, karteMode, padding, replayLook, projection as projectionSignal, sheetCover, terrainLayerOn, viewport, type CameraState, type Padding } from '../state/view';
-import { BASEMAPS, BASEMAP_IDS, DEFAULT_BASEMAP, isStaticBasemap, GENERIC_BUILDINGS_ID, buildingColourOf, HILLSHADE_LAYER, HILLSHADE_STRENGTH, TERRAIN_EXAGGERATION, TERRAIN_SOURCE, composeStyle, hasOwnBuildings, hasTiles3d, isAerial, showsRelief, skyFor } from './basemaps';
+import { activeBasemap as activeBasemapSignal, buildings3d, poiBasemap, poiLayerOn, poiLabelsVisible, buildingColour, buildingsColoured, buildingsLayerOn, buildingsPlainWanted, buildingsReplaced, camera, mapDark, padding, replayLook, projection as projectionSignal, sheetCover, terrainLayerOn, viewport, type CameraState, type Padding } from '../state/view';
+import { BASEMAPS, BASEMAP_IDS, DEFAULT_BASEMAP, isStaticBasemap, GENERIC_BUILDINGS_ID, buildingColourOf, HILLSHADE_LAYER, HILLSHADE_STRENGTH, TERRAIN_EXAGGERATION, TERRAIN_SOURCE, composeStyle, hasOwnBuildings, hasTiles3d, isAerial, modeForBasemap, showsRelief, skyFor } from './basemaps';
 import { registerDemTiles } from './dem-protocol';
-import { reliefRange } from './relief';
 import { registerKeyedTiles } from './basemaps/keyed-protocol';
 import { seasonLayerId } from './basemaps/raster';
 import { seasonBlend, seasonPos } from '../state/season';
@@ -82,9 +81,10 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
   let loaded = false;
   let poiHeights: PoiHeights | undefined;
   /** Terrain and 2.5D buildings follow the mode of the picker (Daten: off; Erkunden: on) and are always on for aerial images. (On those at true scale and only as the camera's height reference: the 3D tiles are laid over it, see StagePart.coversMap.) */
-  const reliefOn = () => showsRelief(karteMode.peek(), basemap);
+  const reliefOn = () => showsRelief(basemap);
+  const exploring = () => modeForBasemap(basemap) === 'erkunden';
   /** Places of interest belong to the Erkunden map (not aerial images), unless the layer "Orte und Läden" draws them itself. */
-  const poiWanted = () => karteMode.peek() === 'erkunden' && !isAerial(basemap) && poiBasemap.peek() && !poiLayerOn.peek();
+  const poiWanted = () => exploring() && poiBasemap.peek() && !poiLayerOn.peek();
   registerDemTiles();
   registerKeyedTiles();
   registerPmtilesProtocol(); // the Orbis Karte overlay (PMTiles) is part of the basemap style
@@ -167,7 +167,6 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
 
   const resolveReady = () => {
     loaded = true;
-    void checkFlat();
     useDetailedBuildingTiles(ml);
     // places float at the roof of their building while the buildings stand (the same share of the height as the buildings)
     poiHeights = startPoiHeights(ml, {
@@ -245,7 +244,6 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
       buildingsLayerOn.value;
       buildingsColoured.value;
       buildingsChannel.presented.value;
-      karteMode.value;
       terrainLayerOn.value;
       replayLook.value;
       if (loaded) (applyBuildings(), applyTerrain());
@@ -260,7 +258,6 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
     effect(() => {
       poiBasemap.value;
       poiLayerOn.value;
-      karteMode.value;
       if (loaded) applyPoi();
     }),
     effect(() => {
@@ -410,37 +407,11 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
   };
   /** The 3D tiles of the aerial images are true to scale (sea level, see tiles3d/geoid): no exaggeration under them, so the camera's height agrees with theirs. */
   const TILES_TERRAIN_EXAGGERATION = 1;
-  /**
-   * Flat ground (Berlin, the Netherlands): the 3D terrain costs every frame and shows nothing, so the Erkunden map leaves it off there.
-   * Decided from the height range around the view (relief.ts) with a gap between the two limits so that it does not flip back and forth.
-   * Only from this zoom on (further out the view covers regions, not a place) and never for aerial images or with the layer "Gelände".
-   */
-  const FLAT_BELOW_M = 50;
-  const FLAT_ABOVE_M = 80;
-  const FLAT_MIN_ZOOM = 11;
-  let flatGround = false;
-  let flatSeq = 0;
-  const flatGateApplies = () => karteMode.peek() === 'erkunden' && !isAerial(basemap) && !terrainLayerOn.peek();
-  async function checkFlat() {
-    const seq = ++flatSeq;
-    let flat = false;
-    if (flatGateApplies() && ml.getZoom() >= FLAT_MIN_ZOOM) {
-      const b = ml.getBounds(), c = ml.getCenter();
-      const half = Math.min(0.25, Math.max(0.02, Math.max(b.getEast() - b.getWest(), b.getNorth() - b.getSouth()) / 2));
-      const range = await reliefRange(c.lng, c.lat, half);
-      if (seq !== flatSeq) return;
-      if (range === undefined) return; // no data: keep what it was
-      flat = flatGround ? range < FLAT_ABOVE_M : range < FLAT_BELOW_M;
-    }
-    if (flat !== flatGround) { flatGround = flat; if (loaded) applyTerrain(); }
-  }
-  ml.on('moveend', () => { if (loaded) void checkFlat(); });
   /** The terrain without the tilt: what the basemap and the mode ask for, or forced on by the layer "Gelände". */
   const terrainBase = () => {
     const exaggeration = hasTiles3d(basemap) ? TILES_TERRAIN_EXAGGERATION : TERRAIN_EXAGGERATION;
     if (replayLook.peek()) return 0;
     if (terrainLayerOn.peek()) return exaggeration;
-    if (flatGround && flatGateApplies()) return 0;
     const flatOrbis = basemap === 'orbis-dark' || basemap === 'orbis-light';
     return reliefOn() && !(flatOrbis && (projectionSignal.peek() !== 'globe' || (TERRAIN_ZOOM_FADE && ml.getZoom() >= TERRAIN_MAX_ZOOM_ORBIS))) ? exaggeration : 0;
   };
@@ -448,7 +419,7 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
    * On the Erkunden map the terrain flattens seen from above, with the same share as the buildings (buildings-tilt.ts: 10 % at 0°, full from
    * 30°): the terrain follows the camera's tilt continuously (pitch events), so it moves smoothly. Aerial images stay true to scale.
    */
-  const tiltK = () => (terrainLayerOn.peek() || karteMode.peek() !== 'erkunden' || isAerial(basemap) ? 1 : tiltFactor(ml.getPitch()));
+  const tiltK = () => (terrainLayerOn.peek() || !exploring() ? 1 : tiltFactor(ml.getPitch()));
   const terrainTarget = () => terrainBase() * tiltK();
   /**
    * Changes the exaggeration of the running terrain in place. `map.setTerrain` would rebuild the whole terrain every

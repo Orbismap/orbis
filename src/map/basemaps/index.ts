@@ -21,15 +21,12 @@ export type { BasemapDef, LabelVariant } from './types';
  * (for now the same as `daten`; car, public transport, planes, ships come later). `luftbild` is every aerial image.
  */
 export type MapMode = 'daten' | 'erkunden' | 'fahren' | 'luftbild';
-/** The modes that show a plain map (what the user picks; `luftbild` follows from the basemap). */
-export type KarteMode = Exclude<MapMode, 'luftbild'>;
 export const MAP_MODES: { id: MapMode; label: string }[] = [
   { id: 'daten', label: 'Daten' },
   { id: 'erkunden', label: 'Erkunden' },
   { id: 'fahren', label: 'Fahren' },
   { id: 'luftbild', label: 'Satellit' },
 ];
-export const DEFAULT_KARTE_MODE: KarteMode = 'erkunden';
 
 /** Keyed providers' aerial images (the other keyed maps are plain maps). */
 const KEYED_AERIAL: StaticBasemapId[] = ['mt-satellite', 'mt-hybrid', 'st-satellite', 'mb-satellite', 'mb-hybrid', 'here-satellite', 'here-hybrid'];
@@ -60,11 +57,14 @@ export const KARTE_GROUPS: BasemapGroup[] = [
 export const KARTE_IDS: StaticBasemapId[] = KARTE_GROUPS.flatMap((g) => g.ids);
 /** The single maps of the modes that have no list in Daten: Erkunden has its Orbis Karte, Fahren its own dark map. */
 export const MODE_IDS: StaticBasemapId[] = ['orbis-karte', 'orbis-fahren'];
-/** Picker mode a basemap belongs to; the mode itself is not in the URL, so a reload derives it from `b=`. */
+/**
+ * Mode a basemap belongs to. There is no mode state of its own: the map on show alone decides what stands on it, so nothing of a
+ * mode (terrain, buildings, places, background layers) can stay behind when the map changes (picker, Karte, link, replay).
+ */
 export const modeForBasemap = (id: string | undefined): MapMode =>
   isAerial(id) ? 'luftbild' : id === 'orbis-karte' ? 'erkunden' : id === 'orbis-fahren' ? 'fahren' : 'daten';
 /** Does the map show terrain and 2.5D buildings? Always on aerial images (the 3D tiles and the camera need the ground there). */
-export const showsRelief = (mode: KarteMode, id: string | undefined): boolean => mode === 'erkunden' || isAerial(id);
+export const showsRelief = (id: string | undefined): boolean => modeForBasemap(id) === 'erkunden' || isAerial(id);
 /** Key (id of the user's key) a keyed basemap needs, or undefined for the free ones. */
 export const keyOfBasemap = (id: string): string | undefined => keyedGroups().find((g) => (g.ids as string[]).includes(id))?.provider.key;
 /** Hand-written regional basemaps (offered in the regional list, not in the grid). More come from regional.ts. */

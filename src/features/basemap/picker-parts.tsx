@@ -2,11 +2,11 @@ import { Fragment, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { setBasemap, setLabels, setTerminator } from '../../karten/active';
 import { keySignal } from '../../keys/store';
-import { AERIAL_GROUPS, BASEMAPS, KARTE_GROUPS, MAP_MODES, basemapDef, isAerial, keyOfBasemap, showsRelief, type MapMode } from '../../map/basemaps';
+import { AERIAL_GROUPS, BASEMAPS, KARTE_GROUPS, MAP_MODES, basemapDef, isAerial, keyOfBasemap, modeForBasemap, showsRelief, type MapMode } from '../../map/basemaps';
 import { isWorldwide } from '../../map/basemaps/regional';
 import type { BasemapId } from '../../map/types';
 import { activeKarte } from '../../state/session';
-import { buildings3d, karteMode, poiBasemap, projection, setBuildings3d, setProjection } from '../../state/view';
+import { buildings3d, poiBasemap, projection, setBuildings3d, setProjection } from '../../state/view';
 import { cx } from '../../ui/hooks';
 import { Icon } from '../../ui/icons/Icon';
 import { Segmented } from '../../ui/Segmented';
@@ -44,9 +44,6 @@ export function usePickerState(active: boolean): Previews | undefined {
   return active ? pv.current : undefined;
 }
 
-/** Mode shown: Satellit while an aerial image is on, else the mode picked for the plain maps. */
-const modeOf = (basemap: string): MapMode => (isAerial(basemap) ? 'luftbild' : karteMode.value);
-
 /** Switches the mode: Erkunden and Fahren activate their own map, Daten keeps the current one, Satellit opens the last aerial image (and back again). */
 function pickMode(mode: MapMode): void {
   const k = activeKarte.peek();
@@ -56,7 +53,6 @@ function pickMode(mode: MapMode): void {
     if (!isAerial(k.basemap)) setBasemap(k.id, lastUsed.aerial);
     return;
   }
-  karteMode.value = mode;
   const own = MODE_BASEMAP[mode];
   if (own) {
     if (k.basemap !== own) setBasemap(k.id, own);
@@ -275,8 +271,8 @@ export function ViewSwitches() {
       />
       <Switch label="Beschriftung" checked={k.labels && !own} disabled={own} onChange={(v) => setLabels(k.id, v)} />
       {own && <p class="bm-hint">Diese Karte bringt ihre eigene Beschriftung mit.</p>}
-      {karteMode.value === 'erkunden' && !isAerial(k.basemap) && !own && <Switch label="Orte und Läden" checked={poiBasemap.value} onChange={(v) => (poiBasemap.value = v)} />}
-      {showsRelief(karteMode.value, k.basemap) && (
+      {modeForBasemap(k.basemap) === 'erkunden' && !own && <Switch label="Orte und Läden" checked={poiBasemap.value} onChange={(v) => (poiBasemap.value = v)} />}
+      {showsRelief(k.basemap) && (
         <>
           <div class="bm-switch-wrap">
             <Switch label="3D-Gebäude" checked={buildings3d.value} onChange={setBuildings3d} />
@@ -308,7 +304,7 @@ export function Quota({ used, limit }: { used: number; limit: number }) {
 /** Popover content; mounted only while shown, so the regional data loads on demand. */
 export function PickerBody({ pv }: { pv: Previews }) {
   const regional = useRegional();
-  const mode = modeOf(activeKarte.value.basemap);
+  const mode = modeForBasemap(activeKarte.value.basemap);
   return (
     <>
       <ModeShelf pv={pv} mode={mode} />

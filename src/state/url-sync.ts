@@ -7,14 +7,14 @@ import { hasLayer } from '../layers/registry';
 import { openDetail, detailPage } from '../features/layers-panel/themes-state';
 import { activeIds, clearBasemap, openActive, openKarte, setActiveIds, setActiveKarte, setBasemap } from '../karten/active';
 import { importKarte } from '../karten/store';
-import { modeForBasemap, resolveBasemapId } from '../map/basemaps';
+import { resolveBasemapId } from '../map/basemaps';
 import { activeKarte, browsedKarte } from './session';
 import { detailOpen, orteView } from './hud';
 import { place, selectPlace } from './selection';
 import { coordStop, routeMode, routeVisible, routeView, stops } from './routes';
 import { leftPanelOpen } from './ui';
 import { live, setTime, time } from './time';
-import { camera, karteMode, projection, setCamera, setProjection } from './view';
+import { camera, projection, setCamera, setProjection } from './view';
 
 /** A link with a route: puts it in the planner and opens the route menu (once; the same route again does nothing). */
 function openRouteFromUrl(r: NonNullable<UrlState['route']>): void {
@@ -54,9 +54,6 @@ export function applyUrlState(u: UrlState): void {
       clearBasemap(); // what the Karte itself shows is the baseline for the link
       if (wanted !== activeKarte.peek().basemap) setBasemap(activeKarte.peek().id, wanted);
     }
-    // The mode is not in the URL: derive it from the basemap, so a reload lands in the right category.
-    const mode = modeForBasemap(activeKarte.peek().basemap);
-    if (mode !== 'luftbild') karteMode.value = mode;
     if (u.time !== undefined) setTime(u.time);
     // a new object each time: the same object asked for again starts the follow again
     followWanted.value = u.follow ? { ...u.follow } : null;
