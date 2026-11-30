@@ -11,9 +11,9 @@ import { proEnabled } from '../../ext/licence';
 import { proAvailable } from '../../ext/loader';
 import type { LandmarkSample } from '../../ext/types';
 import { watchLandmarkBuildings } from '../../map/landmark-buildings';
-import { isAerial } from '../../map/basemaps';
+import { modeForBasemap } from '../../map/basemaps';
 import { mapEngine } from '../../state/ui';
-import { activeBasemap, buildings3d, buildingsLayerOn, karteMode, landmarksLayerOn } from '../../state/view';
+import { activeBasemap, buildings3d, buildingsLayerOn, landmarksLayerOn } from '../../state/view';
 
 /** Every landmark is drawn from here on, whatever minZoom the dataset gives it: the zoom the 2.5D buildings start at (13 when the view is steep, see map/buildings-tilt.ts). */
 export const LANDMARK_MIN_ZOOM = 13;
@@ -27,7 +27,7 @@ const CREDIT_SRC = 'landmarks-attribution';
  * 2.5D buildings (mode "Erkunden" with the buildings switch on). Not on "Daten" or "Fahren", and not on aerial images (their own 3D
  * tiles): there only these layers bring them.
  */
-export const landmarksWanted = computed(() => buildingsLayerOn.value || landmarksLayerOn.value || (buildings3d.value && karteMode.value === 'erkunden' && !isAerial(activeBasemap.value)));
+export const landmarksWanted = computed(() => buildingsLayerOn.value || landmarksLayerOn.value || (buildings3d.value && modeForBasemap(activeBasemap.value) === 'erkunden'));
 
 /** Starts the source; returns the function that stops it. */
 export function startLandmarks(): () => void {
