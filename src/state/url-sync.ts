@@ -5,7 +5,7 @@ import { followCurrent, followWanted } from '../ext/channels';
 import { parseHash, serializeHash, type UrlState } from '../core/url';
 import { hasLayer } from '../layers/registry';
 import { openDetail, detailPage } from '../features/layers-panel/themes-state';
-import { activeIds, clearBasemap, openActive, openKarte, setActiveIds, setActiveKarte, setBasemap } from '../karten/active';
+import { activeIds, clearBasemap, hiddenIds, openActive, openKarte, setActiveIds, setActiveKarte, setBasemap } from '../karten/active';
 import { importKarte } from '../karten/store';
 import { resolveBasemapId } from '../map/basemaps';
 import { activeKarte, browsedKarte } from './session';
@@ -38,6 +38,8 @@ export function applyUrlState(u: UrlState): void {
       detailOpen.value = true;
       if (u.layers) setActiveIds(u.layers);
     } else if (u.layers) setActiveIds(u.layers);
+    // l=a,!b: b is on the list but hidden (eye closed)
+    if (u.layers) hiddenIds.value = (u.hidden ?? []).filter((id) => u.layers!.includes(id) && hasLayer(id));
     // k=<layer>: the layer's detail menu, independent of any Karte (it opens on whatever is shown)
     if (u.detail && hasLayer(u.detail) && !u.shared) {
       openActive();
@@ -80,6 +82,7 @@ export function currentUrlState(): UrlState {
     // While a detail menu is open it is part of the visible state: the layer's page, else the Karte.
     detail: detailOpen.value ? (detailPage.value?.karteId === browsedKarte.value.id && hasLayer(detailPage.value.layerId) ? detailPage.value.layerId : browsedKarte.value.id) : undefined,
     layers: layers.length ? layers : undefined,
+    hidden: hiddenIds.value.some((id) => layers.includes(id)) ? hiddenIds.value.filter((id) => layers.includes(id)) : undefined,
     basemap: activeKarte.value.basemap,
     time: live.value ? undefined : time.value,
     globe: projection.value === 'globe',

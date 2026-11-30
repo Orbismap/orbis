@@ -1,5 +1,5 @@
 // Hash format: #/@<lat>,<lng>,<zoom>z[,<bearing>b][,<pitch>p]?k=<ebene>&l=<id>,<id>…&b=<basemap>&m=<name>,<icon>,<color>[,<basemap>]&t=<iso>&g=1&s=0&f=flug:<hex>|schiff:<mmsi>&p=
-// (k = the layer whose detail menu is open (older links: a Karte id); l = the active layers; s=0 = main sidebar collapsed;
+// (k = the layer whose detail menu is open (older links: a Karte id); l = the active layers, a hidden one (eye closed) with a leading `!`: l=flugzeuge,!schiffe; s=0 = main sidebar collapsed;
 //  b = the basemap on show, round-trips; the picker mode is not part of the link)
 // r=<car|bike|foot>~<lat>,<lng>,<name>~<lat>,<lng>,<name>… (the route shown in the route menu)
 // p=<lat>,<lng>,<name>,<region>[,<kind>]
@@ -12,6 +12,8 @@ export interface UrlState {
   /** The open detail menu: a layer id (k=flugzeuge); older links carry a Karte id. */
   detail?: string;
   layers?: string[];
+  /** Those of `layers` that are hidden (eye closed): written as `!<id>` in `l=`. */
+  hidden?: string[];
   /** A shared own Karte (m=name,icon,color[,basemap]): opening the link creates it with the layers of `l=`. */
   shared?: { name: string; icon: string; color: string; basemap?: string };
   /** Basemap id of the Karte (validated by the caller). */
@@ -58,7 +60,12 @@ export function parseHash(hash: string): UrlState {
   const k = q.get('k');
   if (k) out.detail = k;
   const l = q.get('l');
-  if (l !== null) out.layers = l.split(',').filter(Boolean);
+  if (l !== null) {
+    const parts = l.split(',').filter(Boolean);
+    out.layers = parts.map((x) => x.replace(/^!/, '')).filter(Boolean);
+    const hidden = parts.filter((x) => x.startsWith('!')).map((x) => x.slice(1)).filter(Boolean);
+    if (hidden.length) out.hidden = hidden;
+  }
   const sh = query.split('&').find((x) => x.startsWith('m='))?.slice(2);
   if (sh) {
     try {
@@ -124,7 +131,7 @@ export function serializeHash(s: UrlState): string {
   const q: string[] = [];
   if (s.detail) q.push(`k=${encodeURIComponent(s.detail)}`);
   if (s.shared) q.push(`m=${[s.shared.name, s.shared.icon, s.shared.color.replace('#', ''), ...(s.shared.basemap ? [s.shared.basemap] : [])].map(encodeURIComponent).join(',')}`);
-  if (s.layers) q.push(`l=${s.layers.map(encodeURIComponent).join(',')}`);
+  if (s.layers) q.push(`l=${s.layers.map((id) => (s.hidden?.includes(id) ? '!' : '') + encodeURIComponent(id)).join(',')}`);
   if (s.basemap) q.push(`b=${encodeURIComponent(s.basemap)}`);
   if (s.time !== undefined) q.push(`t=${new Date(s.time).toISOString().slice(0, 16)}Z`);
   if (s.globe !== undefined) q.push(`g=${s.globe ? 1 : 0}`);

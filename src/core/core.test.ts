@@ -161,6 +161,12 @@ describe('url', () => {
     expect(parseHash('#/?f=auto:1').follow).toBeUndefined();
     expect(parseHash('#/?f=flug:a%20b').follow).toBeUndefined();
   });
+  it('writes hidden layers with a leading ! in l=', () => {
+    const s = { layers: ['flugzeuge', 'schiffe', 'gebaeude3d'], hidden: ['schiffe', 'gebaeude3d'] };
+    expect(serializeHash(s)).toBe('#/?l=flugzeuge,!schiffe,!gebaeude3d');
+    expect(parseHash('#/?l=flugzeuge,!schiffe,!gebaeude3d')).toEqual(s);
+    expect(parseHash('#/?l=flugzeuge').hidden).toBeUndefined();
+  });
   it('handles empty and broken hashes', () => {
     expect(parseHash('')).toEqual({});
     expect(parseHash('#/@abc')).toEqual({});
