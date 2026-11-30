@@ -8,6 +8,8 @@ export interface GlbSpec {
   file: string;
   /** length of the model in metres (as built into the file) */
   length: number;
+  /** painted like the real aircraft: keeps its own colours instead of the one of its kind (military) or altitude */
+  livery?: boolean;
 }
 
 interface RegistryFile {
@@ -53,6 +55,38 @@ const SEED_MODELS: Record<string, GlbSpec> = {
   'fg-e190': { file: 'fg-e190.glb', length: 35.83 },
   'fg-pa28': { file: 'fg-pa28.glb', length: 7.15 },
   'fg-q400': { file: 'fg-q400.glb', length: 32.59 },
+  // military aircraft in their own paint: FlightGear models (GPL) built by scripts/build-military-models.py, and own ones (A400M, C-17) by scripts/build-own-aircraft.py
+  'mil-eurofighter': { file: 'mil-eurofighter.glb', length: 15.96, livery: true },
+  'mil-tornado': { file: 'mil-tornado.glb', length: 16.72, livery: true },
+  'mil-f15': { file: 'mil-f15.glb', length: 19.43, livery: true },
+  'mil-f16': { file: 'mil-f16.glb', length: 15.06, livery: true },
+  'mil-f18': { file: 'mil-f18.glb', length: 17.07, livery: true },
+  'mil-f22': { file: 'mil-f22.glb', length: 18.92, livery: true },
+  'mil-f35b': { file: 'mil-f35b.glb', length: 15.6, livery: true },
+  'mil-a10': { file: 'mil-a10.glb', length: 16.26, livery: true },
+  'mil-gripen': { file: 'mil-gripen.glb', length: 14.1, livery: true },
+  'mil-mirage2000': { file: 'mil-mirage2000.glb', length: 14.36, livery: true },
+  'mil-b1b': { file: 'mil-b1b.glb', length: 44.5, livery: true },
+  'mil-b2': { file: 'mil-b2.glb', length: 21.03, livery: true },
+  'mil-c130': { file: 'mil-c130.glb', length: 29.79, livery: true },
+  'mil-il76': { file: 'mil-il76.glb', length: 46.59, livery: true },
+  'mil-kc135': { file: 'mil-kc135.glb', length: 41.53, livery: true },
+  'mil-e3': { file: 'mil-e3.glb', length: 46.61, livery: true },
+  'mil-p3': { file: 'mil-p3.glb', length: 35.61, livery: true },
+  'mil-atlantic': { file: 'mil-atlantic.glb', length: 31.75, livery: true },
+  'mil-e2': { file: 'mil-e2.glb', length: 17.54, livery: true },
+  'mil-mq9': { file: 'mil-mq9.glb', length: 11, livery: true },
+  'mil-cn235': { file: 'mil-cn235.glb', length: 21.4, livery: true },
+  'mil-pc7': { file: 'mil-pc7.glb', length: 9.78, livery: true },
+  'mil-pc21': { file: 'mil-pc21.glb', length: 11.23, livery: true },
+  'mil-t6': { file: 'mil-t6.glb', length: 10.16, livery: true },
+  'mil-mb339': { file: 'mil-mb339.glb', length: 10.97, livery: true },
+  'mil-sf260': { file: 'mil-sf260.glb', length: 7.1, livery: true },
+  'mil-hawk': { file: 'mil-hawk.glb', length: 11.85, livery: true },
+  'mil-alphajet': { file: 'mil-alphajet.glb', length: 12.26, livery: true },
+  'mil-t38': { file: 'mil-t38.glb', length: 14.14, livery: true },
+  'mil-a400m': { file: 'mil-a400m.glb', length: 45.1, livery: true },
+  'mil-c17': { file: 'mil-c17.glb', length: 53.04, livery: true },
   // others, see CREDITS-v2.json
   a320neo: { file: 'a320neo.glb', length: 37.57 },
   erj135: { file: 'erj135.glb', length: 26.4 },
@@ -84,6 +118,12 @@ const SEED_TYPES: Record<string, [string, number]> = {
   P28A: ['fg-pa28', 7.2], P28B: ['fg-pa28', 7.2], P28R: ['fg-pa28', 7.5], P28T: ['fg-pa28', 7.6], PA28: ['fg-pa28', 7.2],
   C150: ['cessna-172', 7], C152: ['cessna-172', 7.3], C172: ['cessna-172', 8.28], C72R: ['cessna-172', 8.28], C182: ['cessna-172', 8.8],
   PC12: ['pc12', 14.4],
+  // military; a C-130J-30 is longer, but stretching it would make its wings too long as well
+  EUFI: ['mil-eurofighter', 15.96], TOR: ['mil-tornado', 16.72], F15: ['mil-f15', 19.43], F16: ['mil-f16', 15.06], F18H: ['mil-f18', 17.07], F22: ['mil-f22', 18.92], F35: ['mil-f35b', 15.6],
+  A10: ['mil-a10', 16.26], SB39: ['mil-gripen', 14.1], MIR2: ['mil-mirage2000', 14.36], B1: ['mil-b1b', 44.5], B2: ['mil-b2', 21.03],
+  A400: ['mil-a400m', 45.1], C17: ['mil-c17', 53.04], C130: ['mil-c130', 29.79], C30J: ['mil-c130', 29.79], IL76: ['mil-il76', 46.59], CN35: ['mil-cn235', 21.4], C295: ['mil-cn235', 24.5],
+  K35E: ['mil-kc135', 41.53], K35R: ['mil-kc135', 41.53], R135: ['mil-kc135', 41.53], E3TF: ['mil-e3', 46.61], E3CF: ['mil-e3', 46.61], P3: ['mil-p3', 35.61], ATLA: ['mil-atlantic', 31.75], E2: ['mil-e2', 17.54], Q9: ['mil-mq9', 11],
+  PC7: ['mil-pc7', 9.78], PC21: ['mil-pc21', 11.23], TEX2: ['mil-t6', 10.16], M339: ['mil-mb339', 10.97], F260: ['mil-sf260', 7.1], HAWK: ['mil-hawk', 11.85], AJET: ['mil-alphajet', 12.26], T38: ['mil-t38', 14.14],
 };
 
 // ---- mutable registries (seeded, augmented by the bucket registry) ----
@@ -119,10 +159,10 @@ export function loadAircraftRegistry(): Promise<void> {
 if (typeof window !== 'undefined') void loadAircraftRegistry();
 
 /** The model for an ICAO type, the type's real length (m) and how much to stretch the model to it; undefined: no detailed model. */
-export function glbFor(type: string | undefined): { id: string; length: number; factor: number } | undefined {
+export function glbFor(type: string | undefined): { id: string; length: number; factor: number; livery: boolean } | undefined {
   const t = type && TYPE_MODEL[type];
   if (!t) return undefined;
   const spec = GLB_MODELS[t[0]];
   if (!spec) return undefined;
-  return { id: t[0], length: t[1], factor: t[1] / spec.length };
+  return { id: t[0], length: t[1], factor: t[1] / spec.length, livery: !!spec.livery };
 }

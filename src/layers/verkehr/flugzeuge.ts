@@ -95,7 +95,7 @@ export default defineLayer({
     { name: 'adsb.fi (Rückfall)', url: 'https://adsb.fi/', license: 'ODbL 1.0' },
     { name: 'adsbdb (Route, Typ)', url: 'https://www.adsbdb.com/', license: 'Community-Daten, kein Flugplan' },
     { name: 'Planespotters.net (Fotos)', url: 'https://www.planespotters.net/', license: 'Fotos bei den Fotografen, Namensnennung und Link' },
-    { name: '3D-Modelle (FlightGear, Flightradar24 und andere)', url: 'https://orbis-assets.maltee.dev/models/aircraft/CREDITS-v2.json', license: 'GPL 2.0, CC BY 4.0, CC BY-NC-SA 4.0, je Modell' },
+    { name: '3D-Modelle (FlightGear, Flightradar24 und andere)', url: 'https://orbis-assets.maltee.dev/models/aircraft/CREDITS-v2.json', license: 'GPL 2.0, GPL 3.0, CC BY 4.0, CC BY-NC-SA 4.0, je Modell' },
   ],
   options: [
     { id: 'kind', label: 'Anzeigen', type: 'multi', choices: [{ value: 'all', label: 'Alle' }, { value: 'mil', label: 'Militär' }, { value: 'heli', label: 'Hubschrauber' }, { value: 'drone', label: 'Drohnen' }, { value: 'vehicle', label: 'Flughafenfahrzeuge' }], default: 'all' },
