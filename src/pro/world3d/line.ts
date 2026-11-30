@@ -197,7 +197,7 @@ export class GeoLine implements StagePart {
     this.points = points;
     this.globeAnchor = toUnit(anchor[0], anchor[1], anchor[2]);
     this.mercAnchor = toMercator(anchor[0], anchor[1], this.flatAlt(anchor[2]));
-    const segs = points.length - 1;
+    const segs = Math.max(0, points.length - 1);
     const g = this.segs === segs ? this.object.geometry : this.buildGeometry(segs);
     const attr = (name: string) => g.getAttribute(name) as THREE.BufferAttribute;
     const [gs, ge, ms, me, along, time] = ['aGlobeStart', 'aGlobeEnd', 'aMercStart', 'aMercEnd', 'aAlong', 'aTime'].map(attr) as [THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute];

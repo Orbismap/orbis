@@ -82,7 +82,7 @@ export class GeoWall {
     const first = points[0] ?? [0, 0, 0];
     this.globeAnchor = toUnit(first[0], first[1], first[2]);
     this.mercAnchor = toMercator(first[0], first[1], first[2]);
-    const segs = points.length - 1;
+    const segs = Math.max(0, points.length - 1);
     const [pos, merc, time, alt] = [new Float32Array(segs * 18), new Float32Array(segs * 18), new Float32Array(segs * 6), new Float32Array(segs * 6)];
     for (let i = 0; i < segs; i++) {
       const [a, b] = [points[i]!, points[i + 1]!];

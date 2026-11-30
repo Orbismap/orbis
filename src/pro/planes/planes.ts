@@ -133,10 +133,10 @@ export class PlanesPart implements StagePart {
   }
 
   /** A new list of reports (the channel publishes the whole filtered list). */
-  feed(items: readonly TrackSample[]) {
+  feed(items: readonly TrackSample[], replace = false) {
     if (!items.length) this.tracker.clear(); // the layer is off or has nothing: no grace time
     else {
-      this.tracker.feed(items, performance.now(), Date.now());
+      this.tracker.feed(items, performance.now(), Date.now(), replace);
       this.onlySpecial = ![...this.tracker.planes.values()].some((p) => REGULAR_MODELS.has(p.model));
     }
     this.stage.wake();
@@ -276,7 +276,7 @@ export class PlanesPart implements StagePart {
   }
 
   /**
-   * The detailed model of an aircraft's type (its part keys and stretch), when it is large enough on screen and loaded.
+   * The detailed model of an aircraft's type (its part keys and stretch), when it is large enough on screen (always for the selected one) and loaded.
    * Loading starts a little earlier, with the first aircraft of a type. `pxPerM`: screen pixels per real metre.
    */
   private detailOf(p: PlaneState, pxPerM: number): { keys: string[]; factor: number; livery: boolean } | undefined {
@@ -284,8 +284,10 @@ export class PlanesPart implements StagePart {
     if (!g) return undefined;
     const px = g.length * pxPerM;
     const have = this.glb.get(g.id);
-    if (have) return showsDetail(px, this.detailed.has(p.id)) ? { keys: have, factor: g.factor, livery: g.livery } : undefined;
-    if (have === undefined && px >= DETAIL_LOAD_PX) {
+    // the selected aircraft always gets its detailed model, at any zoom; the simple one stays until that is completely loaded
+    const selected = p.id === this.selected;
+    if (have) return selected || showsDetail(px, this.detailed.has(p.id)) ? { keys: have, factor: g.factor, livery: g.livery } : undefined;
+    if (have === undefined && (selected || px >= DETAIL_LOAD_PX)) {
       this.glb.set(g.id, null);
       loadGlb(g.id).then(
         (parts) => {

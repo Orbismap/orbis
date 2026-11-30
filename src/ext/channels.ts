@@ -11,7 +11,7 @@ import type { BalloonSample, BuildingSample, CardAction, FollowRef, LandmarkSamp
 /** The side of the layer: everything of `TracksChannel` plus what only the publishing layer may do. */
 export interface TracksPublisher<T = TrackSample> extends TracksChannel<T> {
   /** Publishes the current list; `build` runs only if someone listens (and then once per publish). */
-  publish(build: () => T[]): void;
+  publish(build: () => T[], replace?: boolean): void;
   /** The layer is gone: listeners get an empty list, the selection is forgotten. */
   reset(): void;
   /** The id of the selected object as the layer knows it. */
@@ -30,7 +30,7 @@ export interface TracksPublisher<T = TrackSample> extends TracksChannel<T> {
 }
 
 export function createTracksChannel<T = TrackSample>(): TracksPublisher<T> {
-  const listeners = new Set<(items: readonly T[]) => void>();
+  const listeners = new Set<(items: readonly T[], replace?: boolean) => void>();
   let latest: (() => T[]) | null = null;
   let published = 0;
   const selected = signal<string | null>(null);
@@ -40,10 +40,10 @@ export function createTracksChannel<T = TrackSample>(): TracksPublisher<T> {
   let selectHandler: ((id: string | null) => void) | null = null;
   const listenerWatchers = new Set<() => void>();
 
-  const emit = () => {
+  const emit = (replace = false) => {
     if (!listeners.size) return;
     const items = latest ? latest() : [];
-    for (const fn of [...listeners]) fn(items);
+    for (const fn of [...listeners]) fn(items, replace);
   };
 
   return {
@@ -79,10 +79,10 @@ export function createTracksChannel<T = TrackSample>(): TracksPublisher<T> {
         dispose() { providers.delete(provider); actionsVersion.value++; },
       };
     },
-    publish(build) {
+    publish(build, replace) {
       published++;
       latest = build;
-      emit();
+      emit(replace);
     },
     reset() {
       latest = null;

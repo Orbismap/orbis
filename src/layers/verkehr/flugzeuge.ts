@@ -264,7 +264,15 @@ export default defineLayer({
       }
       return out;
     };
-    const stopPublish = effect(() => { detail.res.data.value; world.value; ctx.options.value; tracksChannel.publish(samples); });
+    // a change of the options is a new truth: aircraft the filter hides leave the 3D view at once, not after the grace time of a missed poll
+    let lastOptions: unknown;
+    const stopPublish = effect(() => {
+      detail.res.data.value; world.value;
+      const o = ctx.options.value;
+      const replace = lastOptions !== undefined && o !== lastOptions;
+      lastOptions = o;
+      tracksChannel.publish(samples, replace);
+    });
     const stopSelectedId = effect(() => { tracksChannel.setSelectedId(selHex.value); });
     // an extension changed its card buttons: rebuild the card (version.peek: the effect must not read what it writes)
     const stopActions = effect(() => { tracksChannel.actionsVersion.value; version.value = version.peek() + 1; });
