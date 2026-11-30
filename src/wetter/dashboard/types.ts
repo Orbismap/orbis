@@ -15,6 +15,8 @@ export interface GridPreset {
   gap: number;
   /** Cell width / cell height. 1 means square cells. */
   aspect: number;
+  /** Fixed cell height in px; overrides `aspect` where the width follows the screen. */
+  cellHeight?: number;
 }
 
 /** A widget instance placed on the grid. The same widget type may appear more than once. */
