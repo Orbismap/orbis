@@ -44,7 +44,8 @@ const ONLY_SPECIAL_SCALE = 2;
 
 const FLATTEN = new THREE.Matrix4().makeScale(1, 1, 0.002);
 
-/** the detailed models carry their own colours: the altitude colour only tints them by this share (an emergency or military aircraft keeps its full colour) */
+/** the detailed models carry their own colours: the altitude colour only tints them by this share. An emergency keeps its full colour, and so does a
+ * military aircraft drawn with a civil model; the military models (`livery`) show their own paint. */
 const GLB_TINT = 0.35;
 /** a detailed model that failed to load is tried again after this time (ms) */
 const GLB_RETRY_MS = 60_000;
@@ -204,17 +205,20 @@ export class PlanesPart implements StagePart {
       // metres per screen pixel: the models keep a readable size when zoomed out
       const k = growScale(zoom, this.grow.get(p.id) ?? 0);
       const mpp = frame.metresPerPixel(p.dLon, p.dLat, alt);
-      const boost = Math.max(MODEL_MIN_SCALE[p.model] ?? 1, share * (MODEL_BOOST[p.model] ?? 1) * mpp) * k * (this.onlySpecial ? ONLY_SPECIAL_SCALE : 1);
       const color = p.color;
       // a detailed model of the aircraft's type, when it is large enough on screen and loaded; otherwise the simple model
       const detail = this.detailOf(p, k / mpp);
+      // only the simple models of drones and vehicles are enlarged: a detailed one has its real size
+      const boost = detail
+        ? Math.max(1, share * mpp) * k
+        : Math.max(MODEL_MIN_SCALE[p.model] ?? 1, share * (MODEL_BOOST[p.model] ?? 1) * mpp) * k * (this.onlySpecial ? ONLY_SPECIAL_SCALE : 1);
       if (detail) detailed.add(p.id);
       const size = boost * (detail?.factor ?? 1);
       const keys = detail?.keys ?? [p.model];
       frame.place(this.matrix, p.dLon, p.dLat, alt, p.dTrack, size);
       if (detail) {
-        const full = p.emergency || p.military;
-        this.tint.set(0xffffff).lerp(new THREE.Color(color), full ? 1 : GLB_TINT);
+        const tint = p.emergency ? 1 : detail.livery ? 0 : p.military ? 1 : GLB_TINT;
+        this.tint.set(0xffffff).lerp(new THREE.Color(color), tint);
         for (const key of keys) this.models.add(key, this.matrix, this.tint.getHex());
       } else {
         this.models.add(p.model, this.matrix, MODEL_COLOR[p.model] ?? color);
@@ -275,12 +279,12 @@ export class PlanesPart implements StagePart {
    * The detailed model of an aircraft's type (its part keys and stretch), when it is large enough on screen and loaded.
    * Loading starts a little earlier, with the first aircraft of a type. `pxPerM`: screen pixels per real metre.
    */
-  private detailOf(p: PlaneState, pxPerM: number): { keys: string[]; factor: number } | undefined {
+  private detailOf(p: PlaneState, pxPerM: number): { keys: string[]; factor: number; livery: boolean } | undefined {
     const g = glbFor(p.type);
     if (!g) return undefined;
     const px = g.length * pxPerM;
     const have = this.glb.get(g.id);
-    if (have) return showsDetail(px, this.detailed.has(p.id)) ? { keys: have, factor: g.factor } : undefined;
+    if (have) return showsDetail(px, this.detailed.has(p.id)) ? { keys: have, factor: g.factor, livery: g.livery } : undefined;
     if (have === undefined && px >= DETAIL_LOAD_PX) {
       this.glb.set(g.id, null);
       loadGlb(g.id).then(

@@ -225,10 +225,10 @@ def webp(data):
     return out.getvalue(), im.mode == "RGBA"
 
 
-def write(groups, path):
+def write(groups, path, rights="FlightGear authors, Flightradar24; GPL-2.0; modified by Orbis (2026)"):
     body = bytearray()
     out = {
-        "asset": {"version": "2.0", "generator": "orbis build-aircraft-models", "copyright": "FlightGear authors, Flightradar24; GPL-2.0; modified by Orbis (2026)"},
+        "asset": {"version": "2.0", "generator": "orbis build-aircraft-models", "copyright": rights},
         "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],
         "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [], "meshes": [{"primitives": []}],
         "materials": [], "accessors": [], "bufferViews": [],
