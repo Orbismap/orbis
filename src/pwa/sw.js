@@ -133,6 +133,18 @@ self.addEventListener('fetch', (event) => {
 
 // Web Push: Orbis Bahn meldet Verspätung und Ausfall gespeicherter Verbindungen (Orbismap/data, workers/push). Der Worker
 // schickt verschlüsselt { title, body, tag }; `tag` ist "trip-<id>". Nur Orbis Bahn meldet sich dafür an.
+/** Status der Meldung: `status` des Workers, sonst aus dem Text erkannt. Bestimmt das Icon (groß, farbig) und das Badge (klein, einfarbig). */
+function tripStatus(message) {
+  const known = ['late', 'ontime', 'cancelled', 'platform'];
+  if (known.includes(message.status)) return message.status;
+  const text = `${message.title || ''} ${message.body || ''}`.toLowerCase();
+  if (/ausfall|fällt aus|entfällt|cancel/.test(text)) return 'cancelled';
+  if (/gleis(wechsel)?\s*(änder|wechsel)|gleiswechsel|platform/.test(text)) return 'platform';
+  if (/verspät|später|\+\s?\d|delay/.test(text)) return 'late';
+  if (/pünktlich|planmäßig|on time/.test(text)) return 'ontime';
+  return 'trip';
+}
+
 self.addEventListener('push', (event) => {
   let message = {};
   try {
@@ -140,12 +152,14 @@ self.addEventListener('push', (event) => {
   } catch {
     message = { body: event.data?.text() };
   }
+  const status = tripStatus(message);
   event.waitUntil(
     self.registration.showNotification(message.title || 'Orbis Bahn', {
       body: message.body || '',
       tag: message.tag || 'orbis',
       renotify: true,
-      icon: '/bahn/icons/apple-touch-icon.png',
+      icon: `/bahn/icons/status-${status}.png`,
+      badge: `/bahn/icons/badge-${status}.png`,
       data: { trip: String(message.tag || '').startsWith('trip-') ? message.tag.slice(5) : null },
     }),
   );
