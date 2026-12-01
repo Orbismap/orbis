@@ -19,6 +19,9 @@
 /find/manifest.webmanifest
   Cache-Control: no-cache
 
+/navi/manifest.webmanifest
+  Cache-Control: no-cache
+
 /wetter-sw.js
   Cache-Control: no-cache
 

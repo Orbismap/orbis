@@ -9,7 +9,7 @@ Mini-Hub wird.
 - Nur die Bausteine aus `src/ui/hud/` verwenden, nichts nachbauen: `OrbisSwitcher` (Mini-Hub ohne Seitenmenü),
   `OrbisHud` (Seitenleiste mit Mini-Hub), `HudMenu` und `HudRow` (Menüinhalt).
 - Eine neue App steht in `src/ui/hud/projects.tsx` (Liste im App-Wechsler) und in `src/entry.ts`.
-- Navigation läuft in Karten (`?mode=navi`, gleicher Build, gleiche Karte) und ersetzt dort die Seitenleiste durch das Mini-Hub und die Fahr-Oberfläche aus `src/features/navigation/`.
+- Navigation läuft auf `navi.maltee.dev` (lokal `?mode=navi`, gleicher Build, gleiche Karte) und ersetzt dort die Seitenleiste durch das Mini-Hub und die Fahr-Oberfläche aus `src/features/navigation/`.
 - Verdeckt werden darf das Mini-Hub nur von einem ganz hochgezogenen Sheet oder einer Vollbildseite.
 
 | App | Desktop | Handy |

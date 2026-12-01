@@ -8,7 +8,7 @@ import { ORBIS_LOGO } from '../src/ui/brand/orbis-logo-path.ts';
 const pub = (f) => fileURLToPath(new URL(`../public/${f}`, import.meta.url));
 const source = (f) => fileURLToPath(new URL(`brand/${f}`, import.meta.url));
 const INK = '#f2f6ff', TILE = '#0b1220';
-const EMOJI_APPS = ['wetter', 'bahn', 'find'];
+const EMOJI_APPS = ['wetter', 'bahn', 'find', 'navi'];
 
 const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">${body}</svg>\n`;
 const tile = (rx) => `<rect width="120" height="120"${rx ? ` rx="${rx}"` : ''} fill="${TILE}"/>`;
