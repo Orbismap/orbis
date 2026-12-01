@@ -4,11 +4,14 @@ import { pickOrt, sameName, tilesNear, toOrt, type Ort } from './orte';
 const o = (name: string | undefined, lng: number, lat: number, id = 'n1'): Ort => ({ id, lng, lat, category: 'essen', name });
 
 describe('toOrt', () => {
-  it('reads the short fields', () => {
-    expect(toOrt(13.3, 52.5, { i: 'w5', c: 'cafe', n: 'Bar', o: 'Mo-Fr 09:00-18:00', r: 'y', p: '+49 30 1', k: 'coffee_shop' })).toMatchObject({ id: 'w5', category: 'cafe', name: 'Bar', hours: 'Mo-Fr 09:00-18:00', wheelchair: 'yes', phone: '+49 30 1', cuisine: 'coffee_shop' });
+  it('reads the fields of the tiles; the id gets the letter of the OSM type', () => {
+    expect(toOrt(13.3, 52.5, { id: 5, osm: 'w', cat: 'cafe', name: 'Bar', hours: 'Mo-Fr 09:00-18:00', wheelchair: 'yes', phone: '+49 30 1', cuisine: 'coffee_shop', addr: 'Weg 1, 10115 Berlin' })).toMatchObject({ id: 'w5', category: 'cafe', name: 'Bar', hours: 'Mo-Fr 09:00-18:00', wheelchair: 'yes', phone: '+49 30 1', cuisine: 'coffee_shop', address: 'Weg 1, 10115 Berlin' });
+    expect(toOrt(0, 0, { id: 7, cat: 'wc' })?.id).toBe('n7'); // no osm field = a node
   });
-  it('drops records without id or category', () => {
-    expect(toOrt(0, 0, { n: 'x' })).toBeNull();
+  it('drops records without id or category, and unknown wheelchair values', () => {
+    expect(toOrt(0, 0, { name: 'x' })).toBeNull();
+    expect(toOrt(0, 0, { cat: 'wc' })).toBeNull();
+    expect(toOrt(0, 0, { id: 1, cat: 'wc', wheelchair: 'maybe' })?.wheelchair).toBeUndefined();
   });
 });
 

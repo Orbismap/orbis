@@ -1,7 +1,7 @@
-// Places (shops, cafés, pharmacies …) from the PMTiles set `orte` (OpenStreetMap, bucket orbis-osm; layer `orte`, zoom 14, built by the data repo,
-// collectors/osm-tiles.mjs). Opening hours, contact and address of a place for its page, and the places near a point for "in der Nähe".
-// The tile fields are short (set `orte` of the data repo): i OSM id, c category, n name, o opening_hours, p phone, w website,
-// a address, b brand, r wheelchair (y/l/n), k cuisine, t kind.
+// Places (shops, cafés, pharmacies …) from the PMTiles set `orte` (OpenStreetMap, bucket orbis-osm; layer `orte`, zoom 14, built by the data
+// repo: collectors/osm-themes.mjs, theme `orte`). Opening hours, contact and address of a place for its page, and the places near a point
+// for "in der Nähe". The tile fields: cat category, name, hours (opening_hours), phone, website, addr, brand, wheelchair (yes/limited/no),
+// cuisine, kind (value of the main OSM key), osm ('' node, 'w' way, 'r' relation) and id (the OSM number). No e-mail, and no phone for craft/office.
 import { PMTiles } from 'pmtiles';
 import { haversine } from '../core/geo';
 import { osmPmtilesUrl } from './osmfiles';
@@ -27,14 +27,13 @@ const ZOOM = 14;
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 
 export function toOrt(lng: number, lat: number, p: Record<string, unknown>): Ort | null {
-  const id = str(p.i);
-  const category = str(p.c);
-  if (!id || !category) return null;
-  const r = str(p.r);
+  const category = str(p.cat);
+  if (!category || typeof p.id !== 'number') return null;
+  const w = str(p.wheelchair);
   return {
-    id, lng, lat, category,
-    name: str(p.n), hours: str(p.o), phone: str(p.p), website: str(p.w), address: str(p.a), brand: str(p.b), cuisine: str(p.k), kind: str(p.t),
-    wheelchair: r === 'y' ? 'yes' : r === 'l' ? 'limited' : r === 'n' ? 'no' : undefined,
+    id: `${str(p.osm) ?? 'n'}${p.id}`, lng, lat, category,
+    name: str(p.name), hours: str(p.hours), phone: str(p.phone), website: str(p.website), address: str(p.addr), brand: str(p.brand), cuisine: str(p.cuisine), kind: str(p.kind),
+    wheelchair: w === 'yes' || w === 'limited' || w === 'no' ? w : undefined,
   };
 }
 
