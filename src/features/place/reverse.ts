@@ -8,13 +8,20 @@ export interface Reverse {
   /** "In der Nähe von ..." when no street or name was found. */
   near?: string;
   isAddress: boolean;
+  /** ISO country code ("DE") and state name ("Hessen") of the point: time zone and public holidays of a place page. */
+  countryCode?: string;
+  state?: string;
 }
 
-interface PhotonProps { name?: string; street?: string; housenumber?: string; postcode?: string; city?: string; district?: string; state?: string; country?: string }
+interface PhotonProps { name?: string; street?: string; housenumber?: string; postcode?: string; city?: string; district?: string; state?: string; country?: string; countrycode?: string }
 
 const cache = new Map<string, Reverse | null>();
 
 export function parseReverse(p: PhotonProps): Reverse {
+  return { ...parseLines(p), countryCode: p.countrycode?.toUpperCase(), state: p.state };
+}
+
+function parseLines(p: PhotonProps): Reverse {
   const street = p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : undefined;
   const town = [p.postcode, p.city ?? p.district].filter(Boolean).join(' ') || undefined;
   if (street) return { title: street, lines: [street, town, p.country].filter((x): x is string => !!x), isAddress: true };

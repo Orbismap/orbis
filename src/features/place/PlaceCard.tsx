@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatCoord } from '../../core/format';
 import { getLayer } from '../../layers/registry';
 import { clearSelection, place } from '../../state/selection';
+import { OrtInfo } from './OrtInfo';
 import { RouteButton } from '../routes/RouteButton';
 import { closeCard } from '../../state/sheet-pages';
 import { SheetBack } from '../shared/SheetNav';
@@ -111,6 +112,7 @@ export function PlaceCard() {
           {isPlaceSaved(p.lng, p.lat) ? 'Gesichert' : 'Sichern'}
         </Button>
       </div>
+      <OrtInfo title={p.title} lng={p.lng} lat={p.lat} />
       {wiki && <Info wiki={wiki} />}
       <section class="place-details">
         <h3 class="hud-sect">Details</h3>
