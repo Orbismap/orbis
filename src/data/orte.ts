@@ -1,6 +1,6 @@
-// Places (shops, cafés, pharmacies …) from the PMTiles set `orte` (OpenStreetMap, bucket orbis-osm; layer `orte`, zoom 14, built from
-// tools/places). Opening hours, contact and address of a place for its page, and the places near a point for "in der Nähe".
-// The tile fields are short (see tools/places/places.mjs): i OSM id, c category, n name, o opening_hours, p phone, w website,
+// Places (shops, cafés, pharmacies …) from the PMTiles set `orte` (OpenStreetMap, bucket orbis-osm; layer `orte`, zoom 14, built by the data repo,
+// collectors/osm-tiles.mjs). Opening hours, contact and address of a place for its page, and the places near a point for "in der Nähe".
+// The tile fields are short (set `orte` of the data repo): i OSM id, c category, n name, o opening_hours, p phone, w website,
 // a address, b brand, r wheelchair (y/l/n), k cuisine, t kind.
 import { PMTiles } from 'pmtiles';
 import { haversine } from '../core/geo';
