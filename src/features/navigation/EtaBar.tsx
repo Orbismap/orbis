@@ -1,11 +1,12 @@
 import { useState } from 'preact/hooks';
 import { formatTime, NNBSP } from '../../core/format';
 import { distanceText, durationParts } from './guide';
-import { cycleVoice, endNavigation, navFollow, navProgress, navSimFactor, navSimulating, navTheme, navVoice, type NavTheme } from '../../state/navigation';
+import { cycleVoice, endNavigation, navBlitzer, navFollow, navProgress, navSimFactor, navSimulating, navTheme, navVoice, type NavTheme } from '../../state/navigation';
 import { VOICE_MODES } from './voice';
 import { Icon } from '../../ui/icons/Icon';
 import { navRoute } from '../../state/navigation';
 import { ManeuverIcon } from './icons';
+import { wakeState } from './wakelock';
 
 const THEMES: { id: NavTheme; label: string }[] = [
   { id: 'auto', label: 'Automatisch' },
@@ -35,6 +36,7 @@ export function EtaBar() {
             ))}
           </div>
           <div class="nv-eta-sub num">{distanceText(p.remaining)} · {arrival}{NNBSP}Uhr</div>
+          {(wakeState.value === 'denied' || wakeState.value === 'unsupported') && <div class="nv-eta-hint">Bildschirm kann sich sperren</div>}
         </div>
         <button type="button" class="nv-exit" onClick={endNavigation}>Beenden</button>
       </div>
@@ -75,6 +77,11 @@ export function EtaBar() {
               </li>
             ))}
           </ol>
+          <h3>Blitzerwarnung</h3>
+          <button type="button" class="nv-switch" role="switch" aria-checked={navBlitzer.value} onClick={() => (navBlitzer.value = !navBlitzer.value)}>
+            <span>Blitzer und mobile Kontrollen melden</span>
+            <i aria-hidden="true" />
+          </button>
         </div>
       )}
     </section>

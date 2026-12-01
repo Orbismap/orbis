@@ -8,6 +8,7 @@ import { announceAt, bucketFor, nextVoiceMode, phrase, silence, speak, type Voic
 import { headingAt, pointAt, progressAt, snap, type Progress } from '../features/navigation/guide';
 import { fetchNavRoutes, type NavRoute } from '../features/navigation/route';
 import { limitAt } from '../features/navigation/speedlimit';
+import { keepAwake } from '../features/navigation/wakelock';
 import { isNight } from '../features/navigation/sun';
 import { orteView } from './hud';
 import { routeChoice, routeMode, routeView, stops, type Stop } from './routes';
@@ -83,6 +84,9 @@ export function notice(text: string, kind: 'info' | 'warn' = 'info', ms = 4000):
 }
 
 // ---- cameras ahead ----
+/** Speed camera warnings are off unless the driver switches them on (menu under "Wegbeschreibung"). */
+export const navBlitzer = signal<boolean>(getJSON('nav-blitzer', 1, (v): boolean | undefined => (typeof v === 'boolean' ? v : undefined), false));
+effect(() => void setJSON('nav-blitzer', 1, navBlitzer.value));
 export const navCameras = signal<RouteCamera[]>([]);
 /** The next camera on the route within 800 m ahead, with the distance. */
 export const navAlert = computed(() => {
@@ -216,7 +220,7 @@ export function beginDrive(simulate: boolean): void {
 }
 
 async function loadCameras(r: NavRoute): Promise<void> {
-  if (r.mode !== 'car') return;
+  if (r.mode !== 'car' || !navBlitzer.peek()) return;
   try {
     const cams = await camerasAlong(r.coords, new AbortController().signal);
     if (navRoute.peek() === r) navCameras.value = cams;
@@ -385,6 +389,18 @@ export function deviate(): void {
   const h = (pos.heading + 90) * (Math.PI / 180);
   straying = { lng: pos.lng + (Math.sin(h) * 120) / (111_320 * Math.cos((pos.lat * Math.PI) / 180)), lat: pos.lat + (Math.cos(h) * 120) / 111_320 };
 }
+
+// Switching the warnings on while driving fetches the cameras of the current route; switching them off clears them.
+effect(() => {
+  const on = navBlitzer.value;
+  const r = navRoute.peek();
+  if (!on) {
+    if (navCameras.peek().length) navCameras.value = [];
+  } else if (r && navPhase.peek() === 'driving' && !navCameras.peek().length) void loadCameras(r);
+});
+
+// The screen stays on while driving (the position is only tracked with the page in front).
+effect(() => keepAwake(navPhase.value === 'driving'));
 
 // ---- speed limit: looked up (and kept) per kilometer of road, asked again only when the vehicle has moved on ----
 let limitFor = '';
