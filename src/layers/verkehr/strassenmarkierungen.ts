@@ -7,6 +7,7 @@
 import { effect } from '@preact/signals';
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification } from 'maplibre-gl';
 import { runParser } from '../../data/worker/pool';
+import { bridgesChannel } from '../../ext/channels';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type RawRoad } from '../../render/roadnet';
@@ -59,7 +60,7 @@ export function roadSignature(roads: readonly RawRoad[]): string {
   let sum = 0;
   for (const r of roads) {
     const a = r.coords[0]!, b = r.coords[r.coords.length - 1]!;
-    const key = `${r.cls}|${r.level}|${r.oneway}|${r.coords.length}|${a[0]},${a[1]}|${b[0]},${b[1]}`;
+    const key = `${r.cls}|${r.level}|${r.bridge ? 1 : 0}|${r.oneway}|${r.coords.length}|${a[0]},${a[1]}|${b[0]},${b[1]}`;
     let h = 2166136261;
     for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
     sum = (sum + (h >>> 0)) >>> 0;
@@ -97,9 +98,11 @@ export default defineLayer({
     const dyn: { id: string; prop: string; make(k: number): Expr }[] = [];
     const fades = new Map<string, { prop: string; z0: number; z1: number; max: number }>();
     const specs: LayerSpecification[] = [];
+    /** layers that draw bridges flat on the ground: while Orbis Pro stands 3D decks on them (surface and markings on the deck) they leave out the `br` features */
+    const flatBridge = new Map<string, Expr | undefined>();
     /** Registers a layer; `w`/`off` are lengths in metres that follow the zoom (and the latitude, see below). */
     const add = (id: string, spec: Record<string, unknown>, o: {
-      w?: [Num, number?]; off?: Num; fade: [number, number, number]; dash?: [number, number]; filter?: Expr;
+      w?: [Num, number?]; off?: Num; fade: [number, number, number]; dash?: [number, number]; filter?: Expr; bridge?: boolean;
     }) => {
       const full = `${ctx.id}.${id}`;
       const type = (spec.type as string) ?? 'line';
@@ -109,6 +112,7 @@ export default defineLayer({
       if (o.dash) paint['line-dasharray'] = o.dash;
       fades.set(full, { prop: type === 'fill' ? 'fill-opacity' : type === 'symbol' ? 'icon-opacity' : 'line-opacity', z0: o.fade[0], z1: o.fade[1], max: o.fade[2] });
       specs.push({ ...spec, id: full, type, paint, ...(o.filter ? { filter: o.filter } : {}) } as unknown as LayerSpecification);
+      if (o.bridge) flatBridge.set(full, o.filter);
     };
     const round = { 'line-cap': 'round', 'line-join': 'round' };
     const roads = `${ctx.id}.roads`, marks = `${ctx.id}.marks`, kerbs = `${ctx.id}.kerbs`, zebras = `${ctx.id}.zebras`, arrowPts = `${ctx.id}.arrows`;
@@ -137,12 +141,12 @@ export default defineLayer({
     const surfColour = (base: string): Expr => ['match', ['get', 'cls'], 'cycle', CYCLE, ['foot', 'steps', 'ped'], FOOT, base] as unknown as Expr;
     const netLevel = (L: (typeof LEVELS)[number]) => {
       const lvl = L.lv === 0 ? all(lvIs(0), notPath) : lvIs(L.lv); // ground footways are drawn below the roads; bridge and tunnel levels carry their own
-      if (L.lv >= 1) add(`net.${L.id}.case`, { source: kerbs, type: 'fill', minzoom: 15, paint: { 'fill-color': ['get', 'c'], 'fill-antialias': true } }, { filter: lvIs(L.lv), fade: [15.2, 16, 1] });
+      if (L.lv >= 1) add(`net.${L.id}.case`, { source: kerbs, type: 'fill', minzoom: 15, paint: { 'fill-color': ['get', 'c'], 'fill-antialias': true } }, { filter: lvIs(L.lv), fade: [15.2, 16, 1], bridge: true });
       else add(`net.${L.id}.case`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.kerb } }, { filter: lvl, w: [['+', ['get', 'w'], L.kw] as unknown as Expr], fade: [15.2, 16, 0.9 * L.a] });
-      add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a] });
+      add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a], bridge: L.lv >= 1 });
       if (!L.marks) return;
       for (const [m, [d, g]] of Object.entries(MID)) {
-        add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], dash: [d / MID_W, g / MID_W], fade: [16.4, 17, 0.75] });
+        add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], dash: [d / MID_W, g / MID_W], fade: [16.4, 17, 0.75], bridge: L.lv >= 1 });
       }
     };
     // footways and cycle ways lie UNDER the roads (a mapped crossing then shows as the road, not as a pale bar across it)
@@ -170,13 +174,19 @@ export default defineLayer({
         'icon-size': arrowSize(k),
       },
       paint: {},
-    }, { fade: [ARROW_FROM, 16.4, 0.7] });
+    }, { fade: [ARROW_FROM, 16.4, 0.7], bridge: true });
     dyn.push({ id: `${ctx.id}.oneway`, prop: 'icon-size', make: arrowSize });
 
     // zebra crossings derived from the network (a footway crossing a street): 
-    add('zebra.derived', { source: zebras, type: 'fill', minzoom: 15.5, paint: { 'fill-color': ZEBRA, 'fill-antialias': true } }, { fade: [15.5, 16.2, 0.95] });
+    add('zebra.derived', { source: zebras, type: 'fill', minzoom: 15.5, paint: { 'fill-color': ZEBRA, 'fill-antialias': true } }, { fade: [15.5, 16.2, 0.95], bridge: true });
 
     for (const s of specs) ctx.map.addLayer(s, 'lines');
+    // Orbis Pro draws the bridges as 3D decks with their own surface and markings (`pro/bruecken/`): the flat copy leaves them out
+    const stopBridges = effect(() => {
+      const solid = bridgesChannel.presented.value;
+      const notBridge = ['!=', ['get', 'br'], 1] as unknown as Expr;
+      for (const [id, own] of flatBridge) if (ml.getLayer(id)) ml.setFilter(id, (solid ? (own ? all(own, notBridge) : notBridge) : own ?? null) as never);
+    });
     const ids = specs.map((s) => s.id);
 
     // the zoom-to-metres factor depends on the latitude: refresh when the view moved far enough north/south to matter
@@ -229,7 +239,7 @@ export default defineLayer({
         if (!cls) continue;
         const g = f.geometry;
         const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-        for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords });
+        for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords, bridge: p.brunnel === 'bridge' });
       }
       const signature = roadSignature(raw);
       if (signature === madeOf) { seq++; built = area; return; } // an answer still on its way is for other roads: dropped
@@ -265,6 +275,6 @@ export default defineLayer({
         else ml.setPaintProperty(id, f.prop as never, v as never);
       }
     });
-    return { destroy: () => { stopOpacity(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
+    return { destroy: () => { stopOpacity(); stopBridges(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
   },
 });

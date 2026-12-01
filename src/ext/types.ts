@@ -166,6 +166,32 @@ export interface BuildingSample {
   tags: Record<string, string>;
 }
 
+/**
+ * One bridge or tunnel as the road network has it (`brunnel=bridge|tunnel` of the vector tiles): its centre line and what the extension needs to stand a deck on it.
+ * Pieces cut at tile borders are already joined. OpenStreetMap carries no heights, the extension works them out from the terrain.
+ */
+export interface BridgeSample {
+  /** stable for the same bridge while it stays in view */
+  id: string;
+  /** the centre line, [lng, lat], in driving direction */
+  line: [number, number][];
+  kind: 'road' | 'path' | 'rail';
+  /** width of the carriageway in metres */
+  widthM: number;
+  /** OSM `layer`: 1 and up on a bridge (1 when untagged), -1 and down in a tunnel */
+  layer: number;
+  /** the pattern of the centre line (as the flat road markings have it: dash and gap by road class), empty: none */
+  mid: '' | 'a' | 'b' | 'c' | 'd';
+  /** a tunnel: nothing of it shows but its portals */
+  tunnel: boolean;
+  /** a tunnel: whether it comes up to the ground at the start and at the end of `line` (a portal is built there) */
+  portals: [boolean, boolean];
+  /** a bridge: whether the start and the end of `line` meet a road or track at ground level (the deck rests on the ground there) */
+  grounded: [boolean, boolean];
+  /** a bridge: the ends of other bridges that meet the start and the end of `line` (a long bridge is mapped in several ways, and the deck runs on through them) */
+  joins: [{ id: string; end: 0 | 1 }[], { id: string; end: 0 | 1 }[]];
+}
+
 /** One 3D landmark model (a low-poly GLB that stands in for the OpenStreetMap building(s) at its place). */
 export interface LandmarkSample {
   id: string;
@@ -311,6 +337,8 @@ export interface ExtensionHost {
   readonly windTurbines: TracksChannel<WindTurbineSample>;
   /** Channel for building footprints with their roof and height tags (`features/buildings3d/roofs-source.ts`, no layer). */
   readonly buildings: TracksChannel<BuildingSample>;
+  /** Channel for bridges (`features/bruecken3d/source.ts`, no layer). */
+  readonly bridges: TracksChannel<BridgeSample>;
   /** Channel for 3D landmark models (`features/landmarks/source.ts`, no layer: they are always drawn, in front of OSM buildings). */
   readonly landmarks: TracksChannel<LandmarkSample>;
   /** Replay mode: rewatching a past event as a 3D animation. */
