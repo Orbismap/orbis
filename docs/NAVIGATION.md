@@ -76,8 +76,10 @@ Bewusst nicht gebaut: Melden-Knopf (es gibt nichts, wohin gemeldet werden könnt
 
 ## Grenzen und offene Punkte
 
+- **Blitzerwarnung:** standardmäßig aus. Schalter im Optionsmenü der Fahrt, unter „Wegbeschreibung“ (`navBlitzer`, gemerkt). Aus = keine Abfrage, kein Banner, keine Ansage, keine Markierung. Rechtslage (§ 23 Abs. 1c StVO) vor einer Veröffentlichung noch prüfen, siehe `PLAN-ALLTAG.md`.
+
 - **Nur metrisch** (km, km/h): die Einstellung für Einheiten wird nicht gelesen.
-- **GPS im Browser:** Bildschirm muss an bleiben (kein Wake Lock eingebaut), im Hintergrund stoppt die Ortung.
+- **GPS im Browser:** Im Hintergrund stoppt die Ortung. Während der Fahrt hält `features/navigation/wakelock.ts` den Bildschirm per Wake Lock an und fordert ihn nach einem App-Wechsel neu an. Geht das nicht (ältere iOS-PWA, Energiesparmodus), bleibt der Bildschirm nicht an: auf dem Gerät testen, `wakeState` zeigt den Zustand.
 - **Sprachausgabe** hängt von der Stimme des Geräts ab; ohne deutsche Stimme spricht der Browser mit seiner Standardstimme.
 - **Aktive Ebenen** der Karte bleiben sichtbar (Navigation fasst keine Ebene an).
 - **Sehr lange Routen:** Blitzer-Suche bricht bei zu vielen Kacheln ab (wie in der Planung), dann gibt es keine Warnung.

@@ -159,6 +159,12 @@
 .nv-eta-time { display: flex; gap: 8px; align-items: baseline; color: var(--nv-time); }
 .nv-eta-time b { font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
 .nv-eta-time small { font-size: 22px; font-weight: 500; margin-left: 3px; }
+.nv-eta-hint { margin-top: 2px; font-size: 12px; color: var(--nv-sub); opacity: 0.8; }
+.nv-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 0 4px 0 0; border: 0; background: none; color: var(--nv-text); font-size: 15px; text-align: left; }
+.nv-switch i { flex: none; position: relative; width: 46px; height: 28px; border-radius: 14px; background: var(--nv-seg); transition: background 0.15s; }
+.nv-switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.15s; }
+.nv-switch[aria-checked='true'] i { background: #34c759; }
+.nv-switch[aria-checked='true'] i::after { transform: translateX(18px); }
 .nv-eta-sub { margin-top: 2px; font-size: 16px; color: var(--nv-sub); }
 .nv-exit {
   flex: none; min-width: 96px; height: 52px; padding: 0 26px; border: 0; border-radius: 26px;
