@@ -17,4 +17,16 @@
   .place-more { float: right; clear: right; padding-left: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; color: var(--text-1); line-height: inherit; }
   .place-src { margin-top: 6px; font-size: 11px; color: var(--text-3); }
   .place-src a { color: var(--limb); font-weight: 600; }
+  .place-ort { padding: 6px 0 4px; }
+  .place-open { font-size: 14px; font-weight: 700; color: var(--text-2); }
+  .place-open.is-open { color: #1f9d55; }
+  .place-open.is-soon { color: #c77700; }
+  .place-open.is-closed { color: #d6453d; }
+  .place-hours-raw { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--text-3); overflow-wrap: anywhere; }
+  .place-contact { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .place-contact li { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-1); min-height: 28px; }
+  .place-contact svg { flex: none; color: var(--text-3); }
+  .place-contact a { color: var(--limb); font-weight: 600; overflow-wrap: anywhere; }
+  .place-tags { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  .place-tags span { padding: 2px 8px; border-radius: 999px; background: var(--fill-2, rgba(128, 128, 128, 0.15)); color: var(--text-2); }
 }
