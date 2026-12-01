@@ -44,7 +44,7 @@ export const PROJECTS: readonly Project[] = [
 ];
 
 /** The subdomain of each app on the real hosts. */
-const HOSTS: Record<ProjectId, string> = { map: 'maps', navi: 'maps', wetter: 'wetter', bahn: 'bahn', find: 'find' };
+const HOSTS: Record<ProjectId, string> = { map: 'maps', navi: 'navi', wetter: 'wetter', bahn: 'bahn', find: 'find' };
 
 /** Address of another Orbis app: swaps the subdomain on the real hosts, uses `?mode=` everywhere else (local, previews). */
 export function projectUrl(id: ProjectId): string {
@@ -55,7 +55,5 @@ export function projectUrl(id: ProjectId): string {
   const own = new RegExp(`^(${[...new Set(Object.values(HOSTS))].join('|')})\\.`);
   if (own.test(hostname)) url.hostname = hostname.replace(own, `${HOSTS[id]}.`);
   else url.searchParams.set('mode', id);
-  // Navigation has no host of its own: it is Karten with the mode set
-  if (id === 'navi') url.searchParams.set('mode', 'navi');
   return url.toString();
 }

@@ -7,9 +7,10 @@ Stand 30.11.2026. Vorbild und Quellen: [research/08-navigation-design.md](resear
 Navigation ist **keine eigene Anwendung**, sondern Karten mit anderer Oberfläche: gleicher Build, gleiche Karte
 (`MapEngine`), gleiche Ortssuche, gleiche gesicherten Orte. Zwei Eingänge:
 
-1. **App-Wechsler:** Eintrag „Navigation“ in `src/ui/hud/projects.tsx`, Adresse `?mode=navi` auf dem Karten-Host
-   (`projectUrl('navi')`). Es gibt keinen eigenen Host, also keine DNS- oder Wrangler-Änderung. `src/entry.ts` kennt den
-   Modus `navi`, bootet wie Karten und setzt `<html data-app="navi">`.
+1. **App-Wechsler:** Eintrag „Navigation“ in `src/ui/hud/projects.tsx`, Adresse `https://navi.maltee.dev`
+   (`projectUrl('navi')`; lokal `?mode=navi`). Der Host hängt als Custom Domain am selben Worker (`wrangler.jsonc`), ist eine
+   eigene installierbare PWA (`public/navi/manifest.webmanifest`, Icons per `pnpm brand`) und hat keinen Service Worker: die
+   Karten-App ist nicht für Offline gebaut. `src/entry.ts` kennt den Modus `navi`, bootet wie Karten und setzt `<html data-app="navi">`.
 2. **Karten selbst:** In der Routenplanung (`RoutePanel`) steht unter dem Ergebnis „Navigation starten“. Start, Ziel,
    Zwischenstopps und Fortbewegung der Planung werden übernommen.
 

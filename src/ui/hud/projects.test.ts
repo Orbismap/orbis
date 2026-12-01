@@ -21,11 +21,12 @@ describe('Orbis apps', () => {
     expect(projectUrl('map')).toBe('https://maps.maltee.dev/');
   });
 
-  it('opens Navigation inside Karten: the Karten host with the mode set', () => {
+  it('opens Navigation on its own host', () => {
     at('https://find.maltee.dev/');
-    expect(projectUrl('navi')).toBe('https://maps.maltee.dev/?mode=navi');
+    expect(projectUrl('navi')).toBe('https://navi.maltee.dev/');
     at('https://maps.maltee.dev/?x=1');
-    expect(projectUrl('navi')).toBe('https://maps.maltee.dev/?mode=navi');
+    expect(projectUrl('navi')).toBe('https://navi.maltee.dev/');
+    at('https://navi.maltee.dev/');
     expect(projectUrl('map')).toBe('https://maps.maltee.dev/');
     at('http://localhost:5173/?mode=find');
     expect(projectUrl('navi')).toBe('http://localhost:5173/?mode=navi');
