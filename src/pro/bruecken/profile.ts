@@ -103,6 +103,8 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
   const need = new Float64Array(count).fill(-Infinity);
   const cap = new Float64Array(count).fill(Infinity);
   const degree = new Int32Array(count);
+  /** nodes where the bridge meets the road at ground level: an end that holds, also where two pieces fork from it (a slip road) */
+  const onGround = new Set<number>();
   const edges: { a: number; b: number; len: number; grade: number }[] = [];
   pieces.forEach((pc, k) => {
     const n = pc.p.length;
@@ -130,7 +132,7 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
         if (a !== v) { edges.push({ a, b: v, len, grade: GRADE[pc.kind] }); degree[a] = degree[a]! + 1; degree[v] = degree[v]! + 1; }
       }
     }
-    for (const end of [0, 1] as const) if (pc.grounded[end]) { const v = node(k, end === 0 ? 0 : n - 1); cap[v] = Math.min(cap[v]!, pc.ground[end === 0 ? 0 : n - 1]! + END_RISE[pc.kind]); }
+    for (const end of [0, 1] as const) if (pc.grounded[end]) { const v = node(k, end === 0 ? 0 : n - 1); cap[v] = Math.min(cap[v]!, pc.ground[end === 0 ? 0 : n - 1]! + END_RISE[pc.kind]); onGround.add(v); }
   });
   const around: { o: number; d: number }[][] = Array.from({ length: count }, () => []);
   for (const e of edges) { around[e.a]!.push({ o: e.b, d: e.len * e.grade }); around[e.b]!.push({ o: e.a, d: e.len * e.grade }); }
@@ -173,7 +175,7 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
   });
   const chordEnd = new Map<number, number>();
   for (const [v] of ends) chordEnd.set(v, z[v]!);
-  const free = [...ends.keys()].filter((v) => ends.get(v)!.length > 1);
+  const free = [...ends.keys()].filter((v) => ends.get(v)!.length > 1 && !onGround.has(v));
   for (let pass = 0; pass < 300 && free.length; pass++) {
     let move = 0;
     for (const v of free) {
@@ -199,7 +201,7 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
 
   // smoothing: the sharp corners of the tent become curves; the ends of the bridge and the needs hold
   const fixed = new Uint8Array(count);
-  for (let v = 0; v < count; v++) if (live(v) && degree[v]! <= 1) fixed[v] = 1;
+  for (let v = 0; v < count; v++) if (live(v) && (degree[v]! <= 1 || onGround.has(v))) fixed[v] = 1;
   for (let pass = 0; pass < 2; pass++) {
     const next = Float64Array.from(z);
     for (let v = 0; v < count; v++) {

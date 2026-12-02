@@ -49,6 +49,17 @@ describe('solveProfiles', () => {
     const z = solveProfiles([pc]).get('a')!;
     expect(Math.max(...z)).toBeGreaterThanOrEqual(8 + 5.2 + 1.4 - 1e-6);
   });
+  it('comes down at a ground end that two pieces fork from (a slip road), like at any other end', () => {
+    // the main road and its slip road start at one node at ground level and climb over a road 50 m on
+    const needs = [{ from: 44, to: 56, clr: 4.7, on: 'line' as const }];
+    const main = piece('main', 0, 120, { needs, joins: [[{ id: 'slip', end: 0 }], []] });
+    const slip = piece('slip', 0, 120, { needs, joins: [[{ id: 'main', end: 0 }], []] });
+    const alone = piece('alone', 0, 120, { needs });
+    const forked = solveProfiles([main, slip]).get('main')!;
+    const single = solveProfiles([alone]).get('alone')!;
+    expect(forked[0]).toBeCloseTo(single[0]!, 1);
+    expect(forked[0]!).toBeLessThan(forked[main.s.findIndex((d) => d >= 50)]! - 1);
+  });
   it('lets an open end (the edge of the loaded tiles) hold the height the bridge has there', () => {
     const pc = piece('a', 0, 600, { grounded: [true, false], needs: [{ from: 300, to: 600, clr: 30 }] });
     const z = solveProfiles([pc]).get('a')!;
