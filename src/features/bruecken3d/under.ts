@@ -202,7 +202,7 @@ export function bridgeNeeds(pieces: readonly NeedPiece[], under: LineIndex | nul
 }
 
 /** how far the road on from a bridge end is followed for its ramp (m) */
-const APPROACH_M = 260;
+export const APPROACH_M = 260;
 
 /** a road that goes on at a node must keep at least this straight (cosine of the turn) to be followed further */
 const ON_COS = 0.7;
