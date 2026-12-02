@@ -23,7 +23,8 @@ export const MERGE_GAP_M = 6;
 
 /** the colours of a deck, linear, as the stage lights them (see `palette`) */
 export interface Palette {
-  road: Rgb; kerb: Rgb; path: Rgb; mark: Rgb;
+  /** kerb: a bridge's (light), groundKerb: a street's at ground level */
+  road: Rgb; kerb: Rgb; path: Rgb; mark: Rgb; groundKerb: Rgb; cycle: Rgb; steps: Rgb;
   ballast: Rgb; rail: Rgb; sleeper: Rgb;
   fascia: Rgb; under: Rgb; parapet: Rgb; railing: Rgb; pier: Rgb; wall: Rgb; concrete: Rgb; bore: Rgb;
 }
@@ -41,20 +42,21 @@ const linear = (hex: string): Rgb => {
 export const TOP_GAIN = 1 / 0.68;
 
 /** The palette of the decks from the road colours and the structure's own: concrete light on a light map, dark on a dark one. */
-export function palette(road: { asphalt: string; mark: string; foot: string; bridgeKerb: string }, dark: boolean): Palette {
+export function palette(road: { asphalt: string; mark: string; foot: string; bridgeKerb: string; kerb?: string; cycle?: string }, dark: boolean): Palette {
   const k = (hex: string) => scale(linear(hex), TOP_GAIN);
   const own = dark
     ? { ballast: '#3b3833', rail: '#8a8c90', sleeper: '#2a2622', fascia: '#717a8f', under: '#1c2029', parapet: '#7d8699', railing: '#5a6274', pier: '#4d5568', wall: '#434a5b', concrete: '#5d6579' }
     : { ballast: '#a59e93', rail: '#686a6e', sleeper: '#7a7065', fascia: '#e6e8ec', under: '#9aa0aa', parapet: '#f3f4f6', railing: '#8f96a3', pier: '#cdd0d6', wall: '#c2c6cd', concrete: '#d6d9de' };
   return {
     road: k(road.asphalt), kerb: k(road.bridgeKerb), path: k(road.foot), mark: k(road.mark),
+    groundKerb: k(road.kerb ?? road.bridgeKerb), cycle: k(road.cycle ?? road.foot), steps: k(dark ? '#5d6a88' : '#bdb5a8'),
     ballast: k(own.ballast), rail: k(own.rail), sleeper: k(own.sleeper), fascia: k(own.fascia), under: k(own.under), parapet: k(own.parapet),
     railing: k(own.railing), pier: k(own.pier), wall: k(own.wall), concrete: k(own.concrete), bore: [0.002, 0.002, 0.003],
   };
 }
 
 /** what the tests and a deck without a palette are built with */
-export const DEFAULT_PALETTE = palette({ asphalt: '#262a35', mark: '#c3c9d6', foot: '#3b4660', bridgeKerb: '#56627f' }, true);
+export const DEFAULT_PALETTE = palette({ asphalt: '#262a35', mark: '#c3c9d6', foot: '#3b4660', bridgeKerb: '#56627f', kerb: '#364058', cycle: '#35505a' }, true);
 
 /** the slab's thickness by kind (m): the headroom is measured under it */
 export const THICKNESS: Record<BridgeKind, number> = { road: 1.4, path: 0.7, rail: 1.8 };

@@ -196,6 +196,23 @@ export interface BridgeSample {
   approach: [[number, number][] | null, [number, number][] | null];
 }
 
+/**
+ * The streets at ground level of the view as the road markings draw them (`layers/verkehr/strassenmarkierungen.ts`): smoothed, joined at their
+ * junctions, with the markings already cut where they must stop. The extension stands them on its ground as one system with the bridges, the
+ * ramps up to them and the steps. Lines are [lng, lat]; widths in metres. `level` is the OSM layer (-1 below ground, 0 ground, 1+ raised);
+ * `bridge` lines are the bridges of `BridgeSample` again (a deck is built for those).
+ */
+export interface RoadNetSample {
+  id: string;
+  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd'; level: number; path: boolean; bridge: boolean }[];
+  /** centre lines, already cut at junctions, crossings and arrows */
+  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd'; level: number; bridge: boolean }[];
+  /** oneway arrows: `rot` in degrees clockwise from north */
+  arrows: { at: [number, number]; rot: number; level: number; bridge: boolean }[];
+  /** zebra crossings: the stripes, each a ring of four corners */
+  zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
+}
+
 /** The colours of a road at street scale, sRGB hex. */
 export interface RoadColours {
   asphalt: string;
@@ -355,6 +372,10 @@ export interface ExtensionHost {
   readonly buildings: TracksChannel<BuildingSample>;
   /** Channel for bridges (`features/bruecken3d/source.ts`, no layer). */
   readonly bridges: TracksChannel<BridgeSample>;
+  /** Channel for the streets of the view (layer `strassenmarkierungen`, one sample): while the extension presents them, the flat roads step aside. */
+  readonly roads: TracksChannel<RoadNetSample>;
+  /** The elevation tiles (Terrarium, 512 px, `{base}/{z}/{x}/{y}.webp`) the terrain is drawn from: a part that stands things on the ground reads them itself. */
+  readonly elevationTiles: string;
   /** Channel for 3D landmark models (`features/landmarks/source.ts`, no layer: they are always drawn, in front of OSM buildings). */
   readonly landmarks: TracksChannel<LandmarkSample>;
   /** Replay mode: rewatching a past event as a 3D animation. */

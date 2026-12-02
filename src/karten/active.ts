@@ -4,7 +4,7 @@
 // (edited in place); the active list then mirrors it. Basemap choices of a standard/scratch Karte last for the session.
 import { batch, computed, effect, signal } from '@preact/signals';
 import { getJSON, setJSON } from '../core/storage';
-import { getLayer, hasLayer } from '../layers/registry';
+import { currentLayerId, getLayer, hasLayer } from '../layers/registry';
 import type { OptionValues } from '../layers/types';
 import type { BasemapId } from '../map/types';
 import { replayLook } from '../state/view';
@@ -17,7 +17,7 @@ const clamp01 = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite
 
 // ---- persisted state -----------------------------------------------------------------------------------------------
 
-const validateIds = (raw: unknown): string[] | undefined => (Array.isArray(raw) ? [...new Set(raw.filter((x): x is string => typeof x === 'string' && hasLayer(x)))] : undefined);
+const validateIds = (raw: unknown): string[] | undefined => (Array.isArray(raw) ? [...new Set(raw.filter((x): x is string => typeof x === 'string').map(currentLayerId).filter(hasLayer))] : undefined);
 interface LayerPref { opacity?: number; options?: OptionValues }
 const validatePrefs = (raw: unknown): Record<string, LayerPref> | undefined => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -154,7 +154,7 @@ export function openActive(): void {
 export function setActiveIds(ids: string[]): void {
   batch(() => {
     if (ownOpen.peek()) activeKarteId.value = DEFAULT_KARTE_ID;
-    activeIds.value = [...new Set(ids.filter(hasLayer))];
+    activeIds.value = [...new Set(ids.map(currentLayerId).filter(hasLayer))];
   });
 }
 

@@ -31,6 +31,11 @@ export function buildRegistry(mods: Mods, onError: (msg: string) => void = (m) =
 const modules = import.meta.glob<{ default?: LayerDef }>(['./*/*.ts', '!./**/*.test.ts'], { eager: true });
 const registry = buildRegistry(modules);
 
+/** Layers that were merged into another: old links and saved lists name the new one */
+const MERGED: Record<string, string> = { bruecken: 'strassenmarkierungen' };
+/** The id a layer has now (an old id of a merged layer gives the layer it went into). */
+export const currentLayerId = (id: string): string => MERGED[id] ?? id;
+
 export const allLayers = (): LayerDef[] => [...registry.values()];
 export const getLayer = (id: string): LayerDef | undefined => registry.get(id);
 export const hasLayer = (id: string): boolean => registry.has(id);

@@ -1,20 +1,25 @@
 import * as THREE from 'three';
 import type { ReadonlySignal } from '@preact/signals';
 import type { Map as MlMap } from 'maplibre-gl';
-import type { BridgeSample, RoadColours } from '../../ext/types';
+import type { BridgeSample, RoadColours, RoadNetSample } from '../../ext/types';
 import type { GeoFrame } from '../world3d/frame';
 import type { Stage, StagePart } from '../world3d/stage';
-import { MAPTERHORN } from '../../map/dem-protocol';
 import { exaggeration, groundAt } from '../world3d/terrain';
 import { coveredByLandmark } from './covered';
-import { buildDeck, buildPortal, densify, MERGE_GAP_M, palette, sideNormals, STEP_M, THICKNESS, type Palette, type XY } from './deck';
+import { buildDeck, buildPortal, densify, MERGE_GAP_M, palette, sideNormals, Soup, STEP_M, THICKNESS, type DeckMesh, type Palette, type XY } from './deck';
 import { StableGround, tilesOfBox, webReader } from './ground';
 import { roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
+import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, type Lift } from './roads';
 
-// 3D bridges and tunnels: a deck (slab, kerbs and centre line, parapets, piers) on every bridge the base publishes (`features/bruecken3d/source.ts`),
-// the ramp on the road that leads up to a raised end, and a portal at the ground end of every tunnel (the tunnel itself runs under the terrain).
+// The streets in 3D as one system: a deck (slab, kerbs and centre line, parapets, piers) on every bridge the base publishes
+// (`features/bruecken3d/source.ts`), the streets at ground level as low slabs with their markings and the steps as stairs (`roads.ts`, from the
+// network of the road markings), the road that leads up to a raised end of a bridge raised into its ramp, and a portal at the ground end of every
+// tunnel (the tunnel itself runs under the terrain).
 // All of it is ONE mesh in metres around one origin. The heights in the mesh are the real heights of the terrain model; the vertex shader
-// multiplies them by the exaggeration of the moment, so the decks move with the terrain when the camera tilts, without a rebuild. When
+// multiplies them by the exaggeration of the moment, so the decks move with the terrain when the camera tilts, without a rebuild; without terrain
+// it draws them over the flat map as high as they stand over their ground. The map's terrain is drawn from tiles of the camera's detail, so it
+// lies a little higher or lower than the ground read here: the shader pulls every point towards the camera by a metre or two (the same pixels,
+// a nearer depth), so the streets lie on the terrain instead of sinking into it.
 // The ground comes from tiles of its own at a fixed zoom (`ground.ts`), not from the terrain the map has loaded at the moment (which changes with the
 // camera): a build waits for the tiles under its bridges, and the same bridge always stands the same.
 //
@@ -44,15 +49,23 @@ const DEFAULT_ROADS: Record<'dark' | 'light', RoadColours> = {
   light: { asphalt: '#8b9099', mark: '#f8f6f2', foot: '#d8d2c8', cycle: '#a3c7b2', kerb: '#70757e', bridgeKerb: '#5f646d' },
 };
 
-interface HeightUniforms { uEx: { value: number } }
-function heightPatch(material: THREE.Material, u: HeightUniforms) {
+/** how far every point is pulled towards the camera (m, and a share of its distance): the terrain drawn is that much off the ground read */
+const PULL_M = 1.5;
+const PULL_SHARE = 0.004;
+
+interface HeightUniforms { uEx: { value: number }; uEye: { value: THREE.Vector3 } }
+/** Heights by the exaggeration (or over the flat map, by the ground under each point: attribute `gnd`); `pull`: towards the camera, see above. */
+function heightPatch(material: THREE.Material, u: HeightUniforms, pull: boolean) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uEx = u.uEx;
+    shader.uniforms.uEye = u.uEye;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uEx;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n      transformed.z = position.z * uEx;');
+      .replace('#include <common>', '#include <common>\nuniform float uEx;\nuniform vec3 uEye;\nattribute float gnd;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      transformed.z = uEx > 0.0 ? position.z * uEx : position.z - gnd;
+      ${pull ? `{ vec3 toEye = uEye - transformed; float d = length(toEye); transformed += toEye * (min(0.5 * d, ${PULL_M.toFixed(2)} + ${PULL_SHARE} * d) / max(d, 0.001)); }` : ''}`);
   };
-  material.customProgramCacheKey = () => 'bridges-height';
+  material.customProgramCacheKey = () => (pull ? 'streets-height-pull' : 'streets-height');
 }
 
 /** one bridge as it is built: its line sampled in local metres, the ground under it, and what the build works out */
@@ -105,16 +118,26 @@ export class BrueckenPart implements StagePart {
   private drawn = false;
   private dark = true;
   private stopDark?: () => void;
-  private ground = new StableGround(webReader(MAPTERHORN));
+  private ground: StableGround;
   /** the newest rebuild: one that waited for tiles and finds a newer one gives up */
   private generation = 0;
-  private height: HeightUniforms = { uEx: { value: 1 } };
+  private height: HeightUniforms = { uEx: { value: 1 }, uEye: { value: new THREE.Vector3() } };
+  private toLocal = new THREE.Matrix4();
+  private eye = new THREE.Vector4();
+  /** the streets of the view (the network of the road markings), null: none (only the bridges are built) */
+  private net: RoadNetSample | null = null;
+  private streets = 0;
+  private stairs = 0;
+  /** told after every build whether streets were built (the flat ones step aside then) */
+  onStreets?: (built: boolean) => void;
 
-  constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS) {
-    const material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    heightPatch(material, this.height);
+  constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS, elevationTiles = 'https://tiles.mapterhorn.com') {
+    this.ground = new StableGround(webReader(elevationTiles));
+    // the colours are stored at half their value (16 bits): the lit tops go over 1 (palette's TOP_GAIN), the material doubles them again
+    const material = new THREE.MeshLambertMaterial({ color: new THREE.Color(2, 2, 2), vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    heightPatch(material, this.height, true);
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    heightPatch(depth, this.height);
+    heightPatch(depth, this.height, false);
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
     this.mesh.customDepthMaterial = depth;
     this.mesh.matrixAutoUpdate = false;
@@ -127,8 +150,15 @@ export class BrueckenPart implements StagePart {
     this.stopDark = dark?.subscribe((on) => {
       if (on === this.dark) return;
       this.dark = on;
-      if (this.items.length) this.rebuild();
+      if (this.items.length || this.net) this.rebuild();
     });
+  }
+
+  /** The streets of the view (the first sample of the channel), or none. */
+  feedRoads(net: RoadNetSample | null) {
+    if (net === this.net) return;
+    this.net = net && net.roads.length ? net : null;
+    this.rebuild();
   }
 
   setActive(on: boolean) {
@@ -162,14 +192,16 @@ export class BrueckenPart implements StagePart {
   /** All decks, ramps and portals into one geometry, standing on the ground: once the tiles under the bridges are there (the old mesh stays until then). */
   private rebuild() {
     const gen = ++this.generation;
-    if (!this.items[0]?.line[0]) { this.clearMesh(); return; }
+    if (!this.items[0]?.line[0] && !this.net) { this.clearMesh(); this.onStreets?.(false); return; }
     const tiles = new Map<string, [number, number]>();
-    for (const b of this.items) {
-      const pts = [...b.line, ...(b.approach[0] ?? []), ...(b.approach[1] ?? [])];
+    const cover = (pts: readonly (readonly [number, number])[]) => {
+      if (!pts.length) return;
       const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
       for (const [x, y] of pts) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
       for (const t of tilesOfBox(box)) tiles.set(`${t[0]}/${t[1]}`, [t[0], t[1]]);
-    }
+    };
+    for (const b of this.items) cover([...b.line, ...(b.approach[0] ?? []), ...(b.approach[1] ?? [])]);
+    if (this.net) cover(this.net.roads.flatMap((r) => [r.line[0]!, r.line[r.line.length - 1]!]));
     const need = [...tiles.values()];
     const done = () => { this.build(); this.ground.trim(need); };
     const missing = need.filter(([x, y]) => !this.ground.has(x, y));
@@ -205,9 +237,19 @@ export class BrueckenPart implements StagePart {
     joinSideBySide(pieces);
     const stations = placePiers(pieces);
 
+    // the steps of the street network: a bridge end they start at is reached by them, not by a ramp
+    const steps = (this.net?.roads ?? []).filter((r) => r.cls === 'steps' && !r.bridge && r.line.length >= 2).map((r) => r.line.map(toLocal));
+    const stepsFrom = (at: XY, toward: XY) => steps.some((l) => ([[l[0]!, l[1]!], [l[l.length - 1]!, l[l.length - 2]!]] as [XY, XY][]).some(([e, next]) => {
+      if (Math.hypot(e[0] - at[0], e[1] - at[1]) > 2.5) return false;
+      const [ux, uy] = [next[0] - e[0], next[1] - e[1]], [vx, vy] = [toward[0] - at[0], toward[1] - at[1]];
+      return (ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1) > 0.5;
+    }));
+
     // the grounded ends of the decks, where a ramp that runs on to one becomes a link between the two
     const ends = pieces.flatMap((pc) => ([0, 1] as const).filter((e) => pc.b.grounded[e]).map((e) => ({ pc, e, at: pc.p[e === 0 ? 0 : pc.p.length - 1]! })));
     const linked = new Set<string>();
+    /** the ramps (and links): the road under each is raised into it; one no street took is built as a piece of its own */
+    const ramps: { lift: Lift; build: () => DeckMesh | null }[] = [];
 
     pieces.forEach((pc, k) => {
       const { b } = pc;
@@ -220,6 +262,7 @@ export class BrueckenPart implements StagePart {
         const road = b.approach[end];
         if (!b.grounded[end] || !road || road.length < 2) continue;
         const local = road.map(toLocal);
+        if (stepsFrom(local[0]!, local[1]!)) continue;
         const far = local[local.length - 1]!;
         const other = ends.find((o) => o.pc !== pc && Math.hypot(o.at[0] - far[0], o.at[1] - far[1]) < 1);
         if (other) {
@@ -228,14 +271,24 @@ export class BrueckenPart implements StagePart {
           const key = [`${b.id}:${end}`, `${other.pc.b.id}:${other.e}`].sort().join('|');
           if (linked.has(key) || Math.max(rise, other.pc.z[j]! - other.pc.ground[j]!) < RAMP_FROM_M) continue;
           linked.add(key);
-          const link = buildLink(local, pc.z[i]!, other.pc.z[j]!, b, ground, pal);
-          if (link) { parts.push(link); this.ramps++; }
+          const line = linkLine(local, pc.z[i]!, other.pc.z[j]!, ground);
+          if (line) ramps.push({ lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal }) });
           continue;
         }
         if (rise < RAMP_FROM_M) continue;
-        const ramp = buildRamp(local, pc.z[i]!, b, ground, pal);
-        if (ramp) { parts.push(ramp); this.ramps++; }
+        const line = rampLine(local, pc.z[i]!, ground);
+        if (line) ramps.push({ lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal }) });
       }
+    });
+
+    const lifts = new LiftIndex(ramps.map((r) => r.lift));
+    this.streets = 0;
+    this.stairs = 0;
+    if (this.net) parts.push(this.buildStreets(this.net, pieces, lifts, toLocal, ground, pal));
+    ramps.forEach((r, k) => {
+      if (lifts.used.has(k)) return;
+      const m = r.build();
+      if (m) { parts.push(m); this.ramps++; }
     });
 
     for (const b of this.items) {
@@ -254,17 +307,87 @@ export class BrueckenPart implements StagePart {
 
     let floats = 0;
     for (const p of parts) floats += p.pos.length;
-    const pos = new Float32Array(floats), col = new Float32Array(floats), nor = new Float32Array(floats);
+    const pos = new Float32Array(floats), col = new Uint16Array(floats), nor = new Int8Array(floats), gnd = new Float32Array(floats / 3);
     let at = 0;
-    for (const p of parts) { pos.set(p.pos, at); col.set(p.col, at); nor.set(p.nor, at); at += p.pos.length; }
+    for (const p of parts) {
+      pos.set(p.pos, at);
+      for (let k = 0; k < p.pos.length; k++) {
+        col[at + k] = Math.round(Math.min(1, Math.max(0, p.col[k]! / 2)) * 65535);
+        nor[at + k] = Math.round(Math.max(-1, Math.min(1, p.nor[k]!)) * 127);
+      }
+      at += p.pos.length;
+    }
+    // the ground under every point, for the flat map (no terrain): there everything stands as high as it is over its ground
+    for (let v = 0; v < gnd.length; v++) gnd[v] = ground(pos[v * 3]!, pos[v * 3 + 1]!);
     this.mesh.geometry.dispose();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+    g.setAttribute('gnd', new THREE.BufferAttribute(gnd, 1));
     this.mesh.geometry = g;
     this.triangles = floats / 9;
     this.stage.wake();
+    this.onStreets?.(this.streets > 0);
+  }
+
+  /**
+   * The streets at ground level, their markings and the steps, as one piece: each street stands on the ground (raised where a ramp runs along it),
+   * its kerb turns into the bridge's near a deck end, and the steps run from the ground (or a deck end) to the ground (or a deck end).
+   */
+  private buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number, pal: Palette): DeckMesh {
+    const out = new Soup();
+    const deckEnds = new Grid<{ x: number; y: number; z: number }>(30);
+    for (const pc of pieces) for (const i of [0, pc.p.length - 1]) deckEnds.add({ x: pc.p[i]![0], y: pc.p[i]![1], z: pc.z[i]! });
+    const nearestEnd = (x: number, y: number, r: number) => {
+      let best: { d: number; z: number } | undefined;
+      for (const e of deckEnds.near(x, y, r)) { const d = Math.hypot(e.x - x, e.y - y); if (!best || d < best.d) best = { d, z: e.z }; }
+      return best;
+    };
+    const topAt = (x: number, y: number, tx: number, ty: number, base: number, mark = false) => Math.max(ground(x, y) + base, lifts.at(x, y, tx, ty, mark) ?? -Infinity);
+    for (const r of net.roads) {
+      if (r.bridge || r.line.length < 2) continue;
+      const line = r.line.map(toLocal);
+      if (r.cls === 'steps') {
+        // a flight of steps from end to end: up to a deck end it reaches (a footbridge's), else from the ground to the ground
+        const endTop = (e: XY, next: XY) => {
+          const deck = nearestEnd(e[0], e[1], 3);
+          if (deck) return deck.z;
+          const l = Math.hypot(next[0] - e[0], next[1] - e[1]) || 1;
+          return topAt(e[0], e[1], (next[0] - e[0]) / l, (next[1] - e[1]) / l, PATH_TOP);
+        };
+        const n = line.length;
+        this.stairs += buildSteps(out, line, endTop(line[0]!, line[1]!), endTop(line[n - 1]!, line[n - 2]!), ground, r.width, pal) > 0 ? 1 : 0;
+        continue;
+      }
+      const { p, t } = streetLine(line);
+      const g = p.map(([x, y]) => ground(x, y));
+      const base = r.path ? PATH_TOP : ROAD_TOP;
+      const top = p.map(([x, y], i) => Math.max(g[i]! + base, lifts.at(x, y, t[i]![0], t[i]![1], true) ?? -Infinity));
+      const surface = r.cls === 'cycle' ? pal.cycle : r.path ? pal.path : pal.road;
+      const kerbRgb = r.path ? undefined : p.map(([x, y], i) => (top[i]! - g[i]! > 0.5 ? pal.kerb : kerbNear(pal, nearestEnd(x, y, 20)?.d ?? Infinity)));
+      buildStreet(out, { p, top, ground: g, half: r.width / 2, kerb: !r.path, surface, kerbRgb }, pal);
+      this.streets++;
+    }
+    const roadTop = (x: number, y: number, tx: number, ty: number) => topAt(x, y, tx, ty, ROAD_TOP);
+    for (const m of net.marks) if (!m.bridge && m.line.length >= 2) buildDashes(out, m.line.map(toLocal), m.mid, roadTop, pal);
+    for (const a of net.arrows) {
+      if (a.bridge) continue;
+      const at = toLocal(a.at), rot = (a.rot * Math.PI) / 180;
+      buildArrow(out, at, a.rot, roadTop(at[0], at[1], Math.sin(rot), Math.cos(rot)), pal);
+    }
+    for (const zb of net.zebras) {
+      if (zb.bridge || !zb.stripes.length) continue;
+      const stripes = zb.stripes.map((q) => q.map(toLocal));
+      const q = stripes[Math.floor(stripes.length / 2)]!;
+      const cx = q.reduce((v, c) => v + c[0], 0) / q.length, cy = q.reduce((v, c) => v + c[1], 0) / q.length;
+      // the stripes run along the road: their long side is its heading
+      const [a, b, c] = [q[0]!, q[1]!, q[2]!];
+      const [ux, uy] = Math.hypot(b[0] - a[0], b[1] - a[1]) > Math.hypot(c[0] - b[0], c[1] - b[1]) ? [b[0] - a[0], b[1] - a[1]] : [c[0] - b[0], c[1] - b[1]];
+      const l = Math.hypot(ux, uy) || 1;
+      buildZebra(out, stripes, roadTop(cx, cy, ux / l, uy / l), pal);
+    }
+    return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor), piers: 0 };
   }
 
   /** a bridge's line rounded, sampled and stood on the ground (read steadily: a tree or a stray pixel of the terrain does not lift it) */
@@ -319,6 +442,8 @@ export class BrueckenPart implements StagePart {
 
   private clearMesh() {
     this.origin = null;
+    this.streets = 0;
+    this.stairs = 0;
     this.triangles = 0;
     this.piers = 0;
     this.ramps = 0;
@@ -334,6 +459,10 @@ export class BrueckenPart implements StagePart {
     this.mesh.visible = true;
     this.height.uEx.value = exaggeration(this.map);
     frame.place(this.matrix, lng + 360 * Math.round((this.map.getCenter().lng - lng) / 360), lat, 0);
+    // the camera in the mesh's own metres: the point that projects to w = 0
+    this.toLocal.multiplyMatrices(frame.proj, this.matrix).invert();
+    this.eye.set(0, 0, 1, 0).applyMatrix4(this.toLocal);
+    if (Math.abs(this.eye.w) > 1e-12) this.height.uEye.value.set(this.eye.x / this.eye.w, this.eye.y / this.eye.w, this.eye.z / this.eye.w);
     this.mesh.matrix.copy(this.matrix);
     this.mesh.matrixWorldNeedsUpdate = true;
     this.drawn = true;
@@ -341,7 +470,7 @@ export class BrueckenPart implements StagePart {
   }
 
   stats() {
-    return { bridges: this.items.filter((b) => !b.tunnel).length, tunnels: this.items.filter((b) => b.tunnel).length, bridgeTriangles: this.triangles, bridgePiers: this.piers, bridgeRamps: this.ramps, bridgesDrawn: this.drawn ? this.items.length : 0 };
+    return { bridges: this.items.filter((b) => !b.tunnel).length, tunnels: this.items.filter((b) => b.tunnel).length, bridgeTriangles: this.triangles, bridgePiers: this.piers, bridgeRamps: this.ramps, bridgesDrawn: this.drawn ? this.items.length : 0, streets: this.streets, stairs: this.stairs };
   }
 
   dispose() {
@@ -558,11 +687,14 @@ export function placePiers(pieces: readonly Piece[]): number[][] {
   return out;
 }
 
+/** the input of a ramp or a link as a deck takes it, and as the road under it is raised (densified line, top, ground) */
+interface RampLine { p: XY[]; s: number[]; top: number[]; ground: number[] }
+
 /**
  * The ramp on the road beyond a raised end of a bridge: the road climbs to the deck no steeper than RAMP_GRADE, between walls down to the ground,
  * and ends where it meets the ground (or where the road the tiles hold ends).
  */
-function buildRamp(road: XY[], top: number, b: BridgeSample, ground: (x: number, y: number) => number, pal: Palette) {
+function rampLine(road: XY[], top: number, ground: (x: number, y: number) => number): RampLine | null {
   const { p, s } = densify(roundLine(road), 4);
   const g = steadyGround(p.map(([x, y]) => ground(x, y)), s);
   const z: number[] = [];
@@ -574,7 +706,7 @@ function buildRamp(road: XY[], top: number, b: BridgeSample, ground: (x: number,
   }
   const n = last + 1;
   if (n < 2) return null;
-  return buildDeck({ p: p.slice(0, n), s: s.slice(0, n), top: z.slice(0, n), ground: g.slice(0, n), width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal });
+  return { p: p.slice(0, n), s: s.slice(0, n), top: z.slice(0, n), ground: g.slice(0, n) };
 }
 
 /**
@@ -589,9 +721,9 @@ export function linkProfile(s: readonly number[], g: readonly number[], a: numbe
   return lands ? v : s.map((d, i) => Math.max(a + ((b - a) * d) / (len || 1), g[i]! + 0.05));
 }
 
-function buildLink(road: XY[], a: number, b: number, bridge: BridgeSample, ground: (x: number, y: number) => number, pal: Palette) {
+function linkLine(road: XY[], a: number, b: number, ground: (x: number, y: number) => number): RampLine | null {
   const { p, s } = densify(roundLine(road), 4);
   if (p.length < 2) return null;
   const g = steadyGround(p.map(([x, y]) => ground(x, y)), s);
-  return buildDeck({ p, s, top: linkProfile(s, g, a, b), ground: g, width: bridge.widthM, kind: bridge.kind, mid: bridge.mid, solid: true, pal });
+  return { p, s, top: linkProfile(s, g, a, b), ground: g };
 }
