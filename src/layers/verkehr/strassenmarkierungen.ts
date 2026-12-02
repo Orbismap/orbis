@@ -15,6 +15,7 @@ import { proAvailable } from '../../ext/loader';
 import type { RoadNetSample } from '../../ext/types';
 import { startBridgeSource } from '../../features/bruecken3d/source';
 import { DEM_SOURCE } from '../../render/gl/latest';
+import { claimTerrain } from '../../state/view';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type MarkFC, type RawRoad, type RoadFC } from '../../render/roadnet';
@@ -231,6 +232,20 @@ export default defineLayer({
     });
     // the bridges and tunnels for the 3D stage (Orbis Pro), from the same tiles
     let stopBridgeSource: (() => void) | undefined;
+    // The 3D streets stand on the terrain: while the layer is switched on (not only running in the background of Erkunden) with Orbis Pro, it
+    // holds the terrain on. Without it they are drawn over the flat map as high as they stand over the ground under them, which makes a level
+    // bridge over a cutting a hump. (karten/active is loaded late: it reads the layer registry, which reads this file.)
+    let releaseTerrain: (() => void) | undefined;
+    let stopTerrain: (() => void) | undefined;
+    let dead = false;
+    void import('../../karten/active').then(({ activeIds }) => {
+      if (dead) return;
+      stopTerrain = effect(() => {
+        const want = proAvailable && proEnabled.value && activeIds.value.includes(ctx.id);
+        if (want && !releaseTerrain) releaseTerrain = claimTerrain();
+        else if (!want && releaseTerrain) { releaseTerrain(); releaseTerrain = undefined; }
+      });
+    });
     const stopPro = effect(() => {
       stopBridgeSource?.();
       stopBridgeSource = proAvailable && proEnabled.value ? startBridgeSource(ml) : undefined;
@@ -347,6 +362,6 @@ export default defineLayer({
         else ml.setPaintProperty(id, f.prop as never, v as never);
       }
     });
-    return { destroy: () => { stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopBridgeSource?.(); stopListener(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
+    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopBridgeSource?.(); stopListener(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
   },
 });

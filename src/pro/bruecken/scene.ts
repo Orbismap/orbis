@@ -9,7 +9,7 @@
 import type { BridgeSample, RoadNetSample } from '../../ext/types';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, sideNormals, Soup, STEP_M, THICKNESS, type DeckMesh, type Palette, type XY } from './deck';
 import { tilesOfBox, type TileXY } from './ground';
-import { roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
+import { easeCurves, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
 import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, SurfaceIndex, type Lift } from './roads';
 
 export const M_PER_DEG = 111_200;
@@ -21,6 +21,8 @@ const SIDEWALK_GAP_M = 16;
 const PARAPET_RUN_M = 15;
 /** how steep the ramp on the road beyond a raised end comes down (rise per metre) */
 const RAMP_GRADE = 0.06;
+/** a link between two decks runs straight where that stays this close over the ground (m) */
+const LINK_STRAIGHT_M = 3;
 /** a ramp is built where the end of the deck stands this high over the street (m): even a step of a few centimetres is ramped over, the street meets the deck */
 const RAMP_FROM_M = 0.04;
 
@@ -260,7 +262,7 @@ function buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
 
 
 /** a bridge's line rounded, sampled and stood on the ground (read steadily: a tree or a stray pixel of the terrain does not lift it) */
-function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number): Piece {
+export function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number): Piece {
   const { p, s } = densify(roundLine(b.line.map(toLocal)));
   const g = steadyGround(p.map(([x, y]) => ground(x, y)), s);
   const nm = sideNormals(p);
@@ -275,7 +277,7 @@ function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, number]) =>
 }
 
 /** The heights of all decks: run by run (pieces that meet end to end), the lowest layers first, so a deck over another clears it. */
-function solvePieces(pieces: Piece[]) {
+export function solvePieces(pieces: Piece[]) {
   const index = new Map(pieces.map((pc, k) => [pc.b.id, k]));
   const parent = pieces.map((_, k) => k);
   const find = (k: number): number => { while (parent[k] !== k) { parent[k] = parent[parent[k]!]!; k = parent[k]!; } return k; };
@@ -294,6 +296,8 @@ function solvePieces(pieces: Piece[]) {
           let top: number | undefined;
           for (const o of solved.near(x, y, pc.half + 16)) {
             if (o.layer >= pc.b.layer || Math.hypot(o.x - x, o.y - y) > pc.half + o.half) continue;
+            // a deck that runs the same way beside it is its neighbour, not under it (a sidewalk mapped a layer lower than its road)
+            if (Math.abs(o.tx * pc.t[i]![0] + o.ty * pc.t[i]![1]) > 0.85) continue;
             top = Math.max(top ?? -Infinity, o.z);
           }
           return top;
@@ -310,6 +314,8 @@ function solvePieces(pieces: Piece[]) {
 }
 
 
+/** a footway on another layer than the road beside it is its sidewalk only within this height of it (m): further, they are two bridges */
+const OTHER_LAYER_M = 6;
 /** a footway within this of a road runs along it (m) */
 const COMPANION_M = 22;
 /** over this much of its length (share) it must run along a road to be taken as its sidewalk */
@@ -318,17 +324,17 @@ const COMPANION_SHARE = 0.5;
 const COMPANION_FADE_M = 60;
 
 /**
- * A footway or cycle way that runs along a road of the same layer is its sidewalk: it is as high as the road, not on a profile of its own (it
+ * A footway or cycle way that runs along a road (the same way, on any layer) is its sidewalk: it is as high as the road, not on a profile of its own (it
  * would climb faster, and stand some 40 m over the road at the foot of a long bridge). Where it leaves the road, the height it took fades into
  * its own over COMPANION_FADE_M. Heights are those of the road's top.
  */
 export function alignCompanions(pieces: Piece[]) {
-  const roads = new Grid<{ x: number; y: number; z: number; layer: number }>(30);
+  const roads = new Grid<{ x: number; y: number; z: number; tx: number; ty: number; layer: number }>(30);
   let any = false;
   for (const pc of pieces) {
     if (pc.b.kind !== 'road') continue;
     any = true;
-    pc.p.forEach(([x, y], i) => roads.add({ x, y, z: pc.z[i]!, layer: pc.b.layer }));
+    pc.p.forEach(([x, y], i) => roads.add({ x, y, z: pc.z[i]!, tx: pc.t[i]![0], ty: pc.t[i]![1], layer: pc.b.layer }));
   }
   if (!any) return;
   for (const pc of pieces) {
@@ -337,7 +343,9 @@ export function alignCompanions(pieces: Piece[]) {
     const delta: (number | null)[] = pc.p.map(([x, y], i) => {
       let best: { d: number; z: number } | null = null;
       for (const o of roads.near(x, y, COMPANION_M)) {
-        if (o.layer !== pc.b.layer) continue;
+        // running the same way beside it; on another layer too (a sidewalk is often tagged a layer lower than its road), if not far above or below it
+        if (Math.abs(o.tx * pc.t[i]![0] + o.ty * pc.t[i]![1]) < 0.85) continue;
+        if (o.layer !== pc.b.layer && Math.abs(o.z - pc.z[i]!) > OTHER_LAYER_M) continue;
         const d = Math.hypot(o.x - x, o.y - y);
         if (!best || d < best.d) best = { d, z: o.z };
       }
@@ -416,7 +424,7 @@ export function joinSideBySide(pieces: Piece[]) {
 }
 
 /** a deck reaches out to its area's outline up to this far beyond its own edge, and is narrowed to it down to this share of its width (m, share) */
-const AREA_REACH_M = 25;
+const AREA_REACH_M = 6;
 const AREA_LEAST = 0.6;
 
 /** how far from (x, y) along (dx, dy) the outline is crossed first, or Infinity */
@@ -439,23 +447,38 @@ function toOutline(ring: readonly XY[], x: number, y: number, dx: number, dy: nu
  * sidewalks and the structure the map draws), its parapet standing there; where the outline is narrower, the deck is narrowed to it.
  */
 export function fitToAreas(pieces: Piece[]) {
-  for (const pc of pieces) {
+  const others = new Grid<{ x: number; y: number; piece: number; half: number }>(30);
+  pieces.forEach((pc, k) => pc.p.forEach(([x, y]) => others.add({ x, y, piece: k, half: pc.half })));
+  pieces.forEach((pc, k) => {
     const ring = pc.area;
-    if (!ring || ring.length < 4) continue;
-    pc.p.forEach(([x, y], i) => {
-      const [nx, ny] = pc.n[i]!;
-      // the half widths are along the corner's miter: the share of a straight one
-      const miter = pc.left[i]! / pc.half;
-      for (const side of [1, -1]) {
+    if (!ring || ring.length < 4) return;
+    for (const side of [1, -1]) {
+      // the distance out to the outline at every point, where nothing else lies between (another deck of the bridge, a sidewalk)
+      const d = pc.p.map(([x, y], i) => {
         const own = side > 0 ? pc.wallL[i] : pc.wallR[i];
-        if (!own) continue;
-        const d = toOutline(ring, x, y, nx * side, ny * side);
-        if (!Number.isFinite(d) || d > pc.half + AREA_REACH_M) continue;
-        const reach = Math.max(pc.half * AREA_LEAST, d) * miter;
+        if (!own) return NaN;
+        const [nx, ny] = pc.n[i]!;
+        const out = toOutline(ring, x, y, nx * side, ny * side);
+        if (!Number.isFinite(out) || out > pc.half + AREA_REACH_M) return NaN;
+        for (const o of others.near(x, y, out + 10)) {
+          if (o.piece === k) continue;
+          const along = (o.x - x) * nx * side + (o.y - y) * ny * side;
+          const across = Math.abs((o.x - x) * ny - (o.y - y) * nx);
+          if (along > 0 && along - o.half < out && across < 4) return NaN;
+        }
+        return out;
+      });
+      // steady along the deck: the median of a few points (the outline flares into wing walls at the ends, a stray corner spikes)
+      pc.p.forEach((_, i) => {
+        const near = d.slice(Math.max(0, i - 3), i + 4).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
+        if (Number.isNaN(d[i]!) || near.length < 3) return;
+        // the half widths are along the corner's miter: the share of a straight one (this side's, not yet changed)
+        const miter = (side > 0 ? pc.left[i]! : pc.right[i]!) / pc.half;
+        const reach = Math.max(pc.half * AREA_LEAST, Math.min(d[i]!, near[near.length >> 1]!)) * miter;
         if (side > 0) pc.left[i] = reach; else pc.right[i] = reach;
-      }
-    });
-  }
+      });
+    }
+  });
 }
 
 /** a parapet this far inside another deck's edge stands on that deck (m) */
@@ -580,7 +603,9 @@ function rampLine(road: XY[], top: number, ground: (x: number, y: number) => num
   }
   const n = last + 1;
   if (n < 2) return null;
-  return { p: p.slice(0, n), s: s.slice(0, n), top: z.slice(0, n), ground: g.slice(0, n) };
+  // the foot, where the ramp meets the street, rounded (the deck end holds)
+  const sn = s.slice(0, n), eased = easeCurves(z.slice(0, n), sn, 30).map((v, i) => Math.max(v, g[i]! + 0.05));
+  return { p: p.slice(0, n), s: sn, top: eased, ground: g.slice(0, n) };
 }
 
 /**
@@ -590,9 +615,16 @@ function rampLine(road: XY[], top: number, ground: (x: number, y: number) => num
  */
 export function linkProfile(s: readonly number[], g: readonly number[], a: number, b: number): number[] {
   const len = s[s.length - 1]!;
+  const straight = s.map((d) => a + ((b - a) * d) / (len || 1));
+  // a short link over ground that lies a little lower (a cutting, a dip) runs straight from deck to deck: coming down into the dip and up again
+  // would be two kinks for a metre or two
+  const over = Math.max(...straight.map((z, i) => z - g[i]!));
+  if (over <= LINK_STRAIGHT_M) return straight.map((z, i) => Math.max(z, g[i]! + 0.05));
   const v = s.map((d, i) => Math.max(a - RAMP_GRADE * d, b - RAMP_GRADE * (len - d), g[i]! + 0.05));
   const lands = s.some((d, i) => Math.max(a - RAMP_GRADE * d, b - RAMP_GRADE * (len - d)) <= g[i]! + 0.05);
-  return lands ? v : s.map((d, i) => Math.max(a + ((b - a) * d) / (len || 1), g[i]! + 0.05));
+  if (!lands) return straight.map((z, i) => Math.max(z, g[i]! + 0.05));
+  // the corners where it comes down and goes up again rounded (the ends hold the decks' heights)
+  return easeCurves(v, s, 40).map((z, i) => Math.max(z, g[i]! + 0.05));
 }
 
 function linkLine(road: XY[], a: number, b: number, ground: (x: number, y: number) => number): RampLine | null {

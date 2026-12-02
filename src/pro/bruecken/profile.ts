@@ -22,10 +22,12 @@ export const LIFT_M = 0.12;
 export const MIN_CLEAR_M = 1.0;
 /**
  * A bridge up to this long that meets the ground at both ends crosses water as the street it carries (a city bridge over a river between quay
- * walls): the water's headroom raises it no more than a flat arch, FLAT_ARCH of its length at the middle (m, share).
+ * walls): the water's headroom raises it no more than a flat arch, a parabola FLAT_ARCH / 2 of its length high at the middle (m, share).
  */
 export const SHORT_BRIDGE_M = 160;
 export const FLAT_ARCH = 0.02;
+/** headroom asked for a footpath (m, as `features/bruecken3d/under.ts` CLEARANCE.path): under a short bridge, see above */
+const PROMENADE_CLR = 2.6;
 /** headroom over the deck of a lower bridge (m) */
 export const STACK_CLEAR_M = 5.2;
 
@@ -123,7 +125,8 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
       for (const r of pc.needs) {
         if (s < r.from - 1e-6 || s > r.to + 1e-6) continue;
         let t = gi + r.clr + pc.thick;
-        if (short && r.on === 'water') t = Math.min(t, Math.max(gi + MIN_CLEAR_M, bank + FLAT_ARCH * Math.min(s, total - s)));
+        // a footpath under a short bridge is the promenade on the bank below the street (the terrain model does not see the quay wall)
+        if (short && (r.on === 'water' || r.clr <= PROMENADE_CLR)) t = Math.min(t, Math.max(gi + MIN_CLEAR_M, bank + (2 * FLAT_ARCH * s * (total - s)) / (total || 1)));
         top = Math.max(top, t);
       }
       return top;

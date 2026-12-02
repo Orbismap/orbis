@@ -61,12 +61,18 @@ describe('alignCompanions', () => {
     expect(walk.z[walk.z.length - 1]).toBeCloseTo(40);
     for (let i = 1; i < walk.z.length; i++) expect(Math.abs(walk.z[i]! - walk.z[i - 1]!)).toBeLessThan(7);
   });
-  it('leaves a footway alone that is far from every road, or on another layer', () => {
+  it('leaves a footway alone that is far from every road, or on another layer far above or below it', () => {
     const road = piece('r', 0, { h: 62 }), far = piece('f', 60, { h: 40, kind: 'path' }), other = piece('o', 8, { h: 40, kind: 'path' });
     other.b.layer = 2;
     alignCompanions([road, far, other]);
     expect(far.z[0]).toBeCloseTo(40);
     expect(other.z[0]).toBeCloseTo(40);
+  });
+  it('takes a sidewalk mapped a layer lower than its road, a few metres off its height, as the road\'s', () => {
+    const road = piece('r', 0, { h: 37.3 }), walk = piece('w', 7, { h: 41, kind: 'path' });
+    road.b.layer = 2;
+    alignCompanions([road, walk]);
+    expect(walk.z[20]).toBeCloseTo(37.3);
   });
 });
 
@@ -143,10 +149,28 @@ describe('linkProfile', () => {
 describe('bridge areas', () => {
   it('a deck fills out to its mapped outline (sidewalks), and is narrowed where the outline is narrower', () => {
     const pc = piece('a', 0, { width: 9 });
-    // 13 m to the north, 2.5 m (narrower than the deck's 4.5) to the south
-    pc.area = [[-5, -2.5], [305, -2.5], [305, 13], [-5, 13]];
+    // 9 m to the north, 2.5 m (narrower than the deck's 4.5) to the south
+    pc.area = [[-5, -2.5], [305, -2.5], [305, 9], [-5, 9]];
     fitToAreas([pc]);
-    expect(pc.left[20]).toBeCloseTo(13);
+    expect(pc.left[20]).toBeCloseTo(9);
     expect(pc.right[20]).toBeCloseTo(4.5 * 0.6);
+  });
+  it('reaches no further than a sidewalk is wide, and not over another deck of the bridge', () => {
+    const road = piece('r', 0, { width: 9 }), walk = piece('w', 7, { width: 3 });
+    for (const pc of [road, walk]) pc.area = [[-5, -30], [305, -30], [305, 9], [-5, 9]];
+    fitToAreas([road, walk]);
+    // to the south the outline is 30 m off: too far for a sidewalk; to the north the footway lies between
+    expect(road.right[20]).toBeCloseTo(4.5);
+    expect(road.left[20]).toBeCloseTo(4.5);
+    expect(walk.left[20]).toBeCloseTo(2);
+  });
+});
+
+describe('a short link over a dip', () => {
+  it('runs straight from deck to deck where the ground is only a little lower (a cutting under it)', () => {
+    const s = Array.from({ length: 13 }, (_, i) => i * 4);
+    const g = s.map(() => 73.9);
+    const z = linkProfile(s, g, 75.3, 75.8);
+    z.forEach((v, i) => expect(v).toBeCloseTo(75.3 + (0.5 * s[i]!) / 48));
   });
 });
