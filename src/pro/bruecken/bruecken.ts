@@ -5,7 +5,7 @@ import type { BridgeSample, RoadColours } from '../../ext/types';
 import type { GeoFrame } from '../world3d/frame';
 import type { Stage, StagePart } from '../world3d/stage';
 import { MAPTERHORN } from '../../map/dem-protocol';
-import { exaggeration } from '../world3d/terrain';
+import { exaggeration, groundAt } from '../world3d/terrain';
 import { coveredByLandmark } from './covered';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, palette, sideNormals, THICKNESS, type Palette, type XY } from './deck';
 import { StableGround, tilesOfBox, webReader } from './ground';
@@ -23,6 +23,8 @@ import { roundLine, solveProfiles, steadyGround, type ProfilePiece } from './pro
 // placed (in line across joined decks, clear of the roads and rivers under them); then the meshes.
 
 const M_PER_DEG = 111_200;
+/** a build that lacked an elevation tile tries again after this long (ms) */
+const RETRY_MS = 8000;
 /** a new origin when the map centre lies this far from the old one (m) */
 const ORIGIN_RESET_M = 4000;
 /** decks side by side are joined where their heights differ by less than this (m) */
@@ -168,9 +170,19 @@ export class BrueckenPart implements StagePart {
       for (const [x, y] of pts) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
       for (const t of tilesOfBox(box)) tiles.set(`${t[0]}/${t[1]}`, [t[0], t[1]]);
     }
-    const missing = [...tiles.values()].filter(([x, y]) => !this.ground.has(x, y));
-    if (!missing.length) { this.build(); return; }
-    void this.ground.load(missing).then(() => { if (gen === this.generation) this.build(); });
+    const need = [...tiles.values()];
+    const done = () => { this.build(); this.ground.trim(need); };
+    const missing = need.filter(([x, y]) => !this.ground.has(x, y));
+    if (!missing.length) { done(); return; }
+    void this.ground.load(missing).then(
+      () => { if (gen === this.generation) done(); },
+      // a tile could not be read (offline, server error): built with the terrain the map has for those places, and tried again a little later
+      () => {
+        if (gen !== this.generation) return;
+        done();
+        setTimeout(() => { if (gen === this.generation) this.rebuild(); }, RETRY_MS);
+      },
+    );
   }
 
   private build() {
@@ -179,7 +191,10 @@ export class BrueckenPart implements StagePart {
     const [lng0, lat0] = this.origin;
     const kx = M_PER_DEG * Math.cos((lat0 * Math.PI) / 180);
     const toLocal = (p: readonly [number, number]): XY => [(p[0] - lng0) * kx, (p[1] - lat0) * M_PER_DEG];
-    const ground = (x: number, y: number) => this.ground.at(lng0 + x / kx, lat0 + y / M_PER_DEG) ?? 0;
+    const ground = (x: number, y: number) => {
+      const [lng, lat] = [lng0 + x / kx, lat0 + y / M_PER_DEG];
+      return this.ground.at(lng, lat) ?? groundAt(this.map, lng, lat);
+    };
     const pal = palette(this.roads[this.dark ? 'dark' : 'light'], this.dark);
     const parts: { pos: Float32Array; col: Float32Array; nor: Float32Array }[] = [];
     this.piers = 0;

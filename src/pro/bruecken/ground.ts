@@ -4,17 +4,17 @@
 // does not exist, from the same coarser parent every time), so the same bridge gets the same ground whatever the camera does, and a build
 // waits until all the tiles it needs are there instead of taking 0 for the missing ones.
 
-/** the zoom the ground is read at: about 1.5 m per pixel where the tiles are LIDAR, and the tiles are shared by all bridges around */
-export const GROUND_ZOOM = 13;
+/** the zoom the ground is read at: about 3 m per pixel in central Europe (an embankment is still there), a tile some 1.7 km across */
+export const GROUND_ZOOM = 14;
 const SIZE = 512;
-/** tiles kept in memory (1 MB each) */
-const MAX_TILES = 40;
+/** tiles kept in memory beyond those the last build needed (1 MB each) */
+const SPARE_TILES = 24;
 
 export type TileXY = readonly [x: number, y: number];
 
 /** A decoded elevation tile (m, Terrarium encoding); `z` is the zoom the pixels belong to, which is coarser than asked for where the tile did not exist. */
 export interface ElevationTile { z: number; x: number; y: number; px: Float32Array }
-/** Reads the tile z/x/y, or null where there is none. */
+/** Reads the tile z/x/y, or null where there is none; throws where it could not be read now (offline, server error): that is asked again later. */
 export type TileReader = (z: number, x: number, y: number) => Promise<ElevationTile | null>;
 
 /** Terrarium: metres from the three colour channels */
@@ -47,24 +47,23 @@ export function sampleTile(t: ElevationTile, u: number, v: number): number {
   return a * (1 - ty) + b * ty;
 }
 
-/** A tile read from the web (Mapterhorn, Terrarium, 512 px), as pixels; null where the server has none. */
+/** A tile read from the web (Mapterhorn, Terrarium, 512 px), as pixels; null where the server has none (404). */
 export function webReader(base: string): TileReader {
   return async (z, x, y) => {
-    try {
-      const r = await fetch(`${base}/${z}/${x}/${y}.webp`);
-      if (!r.ok) return null;
-      const bmp = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-      const canvas = new OffscreenCanvas(bmp.width, bmp.height);
-      const cx = canvas.getContext('2d', { willReadFrequently: true })!;
-      cx.drawImage(bmp, 0, 0);
-      bmp.close();
-      const d = cx.getImageData(0, 0, canvas.width, canvas.height).data;
-      const px = new Float32Array(SIZE * SIZE);
-      for (let i = 0; i < px.length; i++) px[i] = terrarium(d[i * 4]!, d[i * 4 + 1]!, d[i * 4 + 2]!);
-      return { z, x, y, px };
-    } catch {
-      return null;
-    }
+    const r = await fetch(`${base}/${z}/${x}/${y}.webp`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`elevation tile ${z}/${x}/${y}: ${r.status}`);
+    const bmp = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    // drawn at 512 px whatever the file's size, so that the pixels are where sampleTile looks
+    const canvas = new OffscreenCanvas(SIZE, SIZE);
+    const cx = canvas.getContext('2d', { willReadFrequently: true })!;
+    cx.imageSmoothingEnabled = false;
+    cx.drawImage(bmp, 0, 0, SIZE, SIZE);
+    bmp.close();
+    const d = cx.getImageData(0, 0, SIZE, SIZE).data;
+    const px = new Float32Array(SIZE * SIZE);
+    for (let i = 0; i < px.length; i++) px[i] = terrarium(d[i * 4]!, d[i * 4 + 1]!, d[i * 4 + 2]!);
+    return { z, x, y, px };
   };
 }
 
@@ -76,18 +75,11 @@ export class StableGround {
   private inflight = new Map<string, Promise<void>>();
   constructor(private read: TileReader, private zoom = GROUND_ZOOM) {}
 
-  /** The tile that answers for z/x/y (its own, or the nearest parent that exists), undefined while it is not known. */
-  private lookup(x: number, y: number): ElevationTile | 'none' | undefined {
-    const t = this.tiles.get(key(this.zoom, x, y));
-    if (t) { this.tiles.delete(key(this.zoom, x, y)); this.tiles.set(key(this.zoom, x, y), t); }
-    return t;
-  }
-
   /** The real height (m) at a place, undefined where its tile has not loaded; 0 where there is no elevation data at all. */
   at(lng: number, lat: number): number | undefined {
     const [u, v] = worldTile(lng, lat, this.zoom);
     const x = Math.floor(u), y = Math.floor(v);
-    const t = this.lookup(x, y);
+    const t = this.tiles.get(key(this.zoom, x, y));
     if (t === undefined) return undefined;
     if (t === 'none') return 0;
     // a parent stands in: the same place in its pixels
@@ -99,9 +91,17 @@ export class StableGround {
     return this.tiles.has(key(this.zoom, x, y));
   }
 
-  /** Loads the tiles; resolves when all are known (loaded or found missing). */
+  /** Loads the tiles; resolves when all are known (loaded or found missing), rejects when one could not be read (it is not remembered). */
   async load(tiles: readonly TileXY[]): Promise<void> {
     await Promise.all(tiles.map(([x, y]) => this.one(x, y)));
+  }
+
+  /** Forgets tiles, the oldest first, past those in `keep` and a few spare ones: called after a build, never between loading and building. */
+  trim(keep: readonly TileXY[]): void {
+    const kept = new Set(keep.map(([x, y]) => key(this.zoom, x, y)));
+    for (const k of kept) { const t = this.tiles.get(k); if (t) { this.tiles.delete(k); this.tiles.set(k, t); } }
+    let spare = this.tiles.size - kept.size;
+    for (const k of this.tiles.keys()) { if (spare <= SPARE_TILES) break; if (!kept.has(k)) { this.tiles.delete(k); spare--; } }
   }
 
   private one(x: number, y: number): Promise<void> {
@@ -114,7 +114,6 @@ export class StableGround {
       let found: ElevationTile | null = null;
       for (let z = this.zoom; z >= 0 && !found; z--) found = await this.read(z, x >> (this.zoom - z), y >> (this.zoom - z));
       this.tiles.set(k, found ?? 'none');
-      while (this.tiles.size > MAX_TILES) this.tiles.delete(this.tiles.keys().next().value!);
     })().finally(() => this.inflight.delete(k));
     this.inflight.set(k, p);
     return p;

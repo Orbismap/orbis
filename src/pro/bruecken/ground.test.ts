@@ -47,6 +47,28 @@ describe('StableGround', () => {
     expect(g.at(lng, lat)).toBe(0);
   });
 
+  it('does not remember a tile that could not be read: it is asked again', async () => {
+    let fail = true;
+    const g = new StableGround(async (z, tx, ty) => { if (fail) throw new Error('offline'); return tile(z, tx, ty, () => 7); });
+    await expect(g.load([[x, y]])).rejects.toThrow('offline');
+    expect(g.has(x, y)).toBe(false);
+    expect(g.at(lng, lat)).toBeUndefined();
+    fail = false;
+    await g.load([[x, y]]);
+    expect(g.at(lng, lat)).toBeCloseTo(7, 3);
+  });
+
+  it('keeps the tiles a build needs when it trims', async () => {
+    const g = new StableGround(async (z, tx, ty) => tile(z, tx, ty, () => 1));
+    const many = Array.from({ length: 60 }, (_, i) => [x + i, y] as const);
+    await g.load(many);
+    g.trim(many.slice(0, 50));
+    expect(many.slice(0, 50).every(([a, b]) => g.has(a, b))).toBe(true);
+    g.trim([[x, y]]);
+    expect(g.has(x, y)).toBe(true);
+    expect(many.filter(([a, b]) => g.has(a, b)).length).toBeLessThanOrEqual(25);
+  });
+
   it('reads a tile once while it is loading', async () => {
     let reads = 0;
     const g = new StableGround(async (z, tx, ty) => { reads++; return tile(z, tx, ty, () => 1); });
