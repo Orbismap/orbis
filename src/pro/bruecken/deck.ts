@@ -100,6 +100,8 @@ export function sideNormals(p: readonly XY[]): XY[] {
 }
 
 export class Soup {
+  /** surfaces facing up get the normal straight up, whatever their slope: streets that overlap at a junction are lit alike and read as one */
+  upright = false;
   pos: number[] = [];
   col: number[] = [];
   nor: number[] = [];
@@ -116,6 +118,7 @@ export class Soup {
     let vs: [readonly number[], readonly number[], readonly number[]] = [a, b, c];
     let cc = cs;
     if (nx * hint[0]! + ny * hint[1]! + nz * hint[2]! < 0) { vs = [a, c, b]; cc = [cs[0], cs[2], cs[1]]; nx = -nx; ny = -ny; nz = -nz; }
+    if (this.upright && hint[2] === 1) { nx = 0; ny = 0; nz = 1; }
     for (let k = 0; k < 3; k++) {
       const v = vs[k]!, c3 = cc[k]!;
       this.pos.push(v[0]!, v[1]!, v[2]!);
@@ -258,7 +261,8 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
 
   // parapets on the outer sides; where the deck meets the one beside it a low median barrier (roads) or nothing
   const parapet = kind === 'road' ? { h: 1.0, w: 0.45, rgb: C.parapet } : { h: 1.1, w: 0.1, rgb: C.railing };
-  const tall = (i: number) => !input.solid || top[i]! - ground[i]! > 1.2;
+  // a parapet where the deck stands over something: not where it lies on the ground at its end (it would stand on the street like a wall)
+  const tall = (i: number) => top[i]! - ground[i]! > (input.solid ? 1.2 : 0.6);
   for (const side of [1, -1]) {
     const half = side > 0 ? L : R;
     const wall = side > 0 ? wallL : wallR;

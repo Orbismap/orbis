@@ -77,6 +77,49 @@ export class LiftIndex {
   }
 }
 
+/**
+ * The surfaces of the streets as they are built (each segment a plane: level across, straight between two points), to paint on them exactly:
+ * a marking takes the height of the highest street surface at its place, not the terrain's there (on a slope across the road that would lie
+ * under the asphalt on one side and over it on the other).
+ */
+export class SurfaceIndex {
+  private cells = new Map<string, number[]>();
+  private segs: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; half: number; id: number }[] = [];
+  private readonly size = 12;
+  private reach = 0;
+
+  add(id: number, p: readonly XY[], top: readonly number[], half: number) {
+    for (let i = 0; i < p.length - 1; i++) {
+      const k = this.segs.length;
+      const [a, b] = [p[i]!, p[i + 1]!];
+      this.segs.push({ ax: a[0], ay: a[1], az: top[i]!, bx: b[0], by: b[1], bz: top[i + 1]!, half, id });
+      const r = half + Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
+      this.reach = Math.max(this.reach, r);
+      const key = `${Math.floor((a[0] + b[0]) / 2 / this.size)},${Math.floor((a[1] + b[1]) / 2 / this.size)}`;
+      (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(k);
+    }
+  }
+
+  /** The highest surface at a place (within a street's half width plus `margin`), and the street it belongs to; `except`: not that street. */
+  at(x: number, y: number, margin = 0, except = -1): { z: number; id: number } | undefined {
+    let best: { z: number; id: number } | undefined;
+    const r = Math.ceil((this.reach + margin) / this.size);
+    const cx = Math.floor(x / this.size), cy = Math.floor(y / this.size);
+    for (let i = cx - r; i <= cx + r; i++) for (let j = cy - r; j <= cy + r; j++) for (const k of this.cells.get(`${i},${j}`) ?? []) {
+      const g = this.segs[k]!;
+      if (g.id === except) continue;
+      const dx = g.bx - g.ax, dy = g.by - g.ay;
+      const l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - g.ax) * dx + (y - g.ay) * dy) / l2));
+      const px = g.ax + dx * t, py = g.ay + dy * t;
+      if (Math.hypot(x - px, y - py) > g.half + margin) continue;
+      const z = g.az + (g.bz - g.az) * t;
+      if (!best || z > best.z) best = { z, id: g.id };
+    }
+    return best;
+  }
+}
+
 /** What a street is built from: its line densified, the top of its surface and the terrain at every point. */
 export interface StreetInput {
   p: readonly XY[];
@@ -89,6 +132,8 @@ export interface StreetInput {
   surface: Rgb;
   /** the kerb's colour at every point (it turns into a bridge's near one) */
   kerbRgb?: readonly Rgb[];
+  /** a round end at the start / the end (default both): none where the street ends on another one (it would show as a disc on it) */
+  caps?: readonly [boolean, boolean];
 }
 
 /** The slab of one street: the surface, the kerb a step lower on both sides, the edges down into the ground, round ends; parapets where it is a ramp. */
@@ -131,6 +176,7 @@ export function buildStreet(out: Soup, input: StreetInput, C: Palette): void {
   }
   // round ends: a dead end is round, and where a street ends on another the round end lies inside it
   for (const end of [0, n - 1]) {
+    if (input.caps && !input.caps[end === 0 ? 0 : 1]) continue;
     const i = end, j = end === 0 ? 1 : n - 2;
     const dx = p[i]![0] - p[j]![0], dy = p[i]![1] - p[j]![1];
     const l = Math.hypot(dx, dy) || 1;
@@ -156,7 +202,7 @@ export function buildStreet(out: Soup, input: StreetInput, C: Palette): void {
 }
 
 /** A dashed centre line on a surface, the dashes from the line's start as the flat markings lay them; `topAt` gives the surface's height. */
-export function buildDashes(out: Soup, line: readonly XY[], mid: Exclude<Mid, ''>, topAt: (x: number, y: number, tx: number, ty: number) => number, C: Palette): void {
+export function buildDashes(out: Soup, line: readonly XY[], mid: Exclude<Mid, ''>, topAt: (x: number, y: number) => number, C: Palette): void {
   const [dash, gap] = MID_PATTERN[mid];
   const { p, s } = densify(line, 2);
   const n = p.length;
@@ -181,7 +227,7 @@ export function buildDashes(out: Soup, line: readonly XY[], mid: Exclude<Mid, ''
     stops.push(point(d1));
     for (let k = 0; k < stops.length - 1; k++) {
       const a = stops[k]!, b = stops[k + 1]!;
-      const za = topAt(a.x, a.y, a.tx, a.ty) + PAINT, zb = topAt(b.x, b.y, b.tx, b.ty) + PAINT;
+      const za = topAt(a.x, a.y) + PAINT, zb = topAt(b.x, b.y) + PAINT;
       out.quad([a.x - a.ty * w, a.y + a.tx * w, za], [a.x + a.ty * w, a.y - a.tx * w, za], [b.x + b.ty * w, b.y - b.tx * w, zb], [b.x - b.ty * w, b.y + b.tx * w, zb], C.mark, UP);
     }
   }
@@ -194,21 +240,21 @@ const ARROW: [number, number][][] = [
 ];
 
 /** A oneway arrow painted on the surface at `at`, heading `rot` degrees clockwise from north. */
-export function buildArrow(out: Soup, at: XY, rot: number, z: number, C: Palette): void {
+export function buildArrow(out: Soup, at: XY, rot: number, topAt: (x: number, y: number) => number, C: Palette): void {
   const a = (rot * Math.PI) / 180;
   const fx = Math.sin(a), fy = Math.cos(a);
-  const P = ([u, v]: [number, number]) => [at[0] + fy * u + fx * v, at[1] - fx * u + fy * v, z + PAINT];
+  const P = ([u, v]: [number, number]) => { const x = at[0] + fy * u + fx * v, y = at[1] - fx * u + fy * v; return [x, y, topAt(x, y) + PAINT]; };
   const [shaft, head] = ARROW as [[number, number][], [number, number][]];
   out.quad(P(shaft[0]!), P(shaft[1]!), P(shaft[2]!), P(shaft[3]!), C.mark, UP);
   out.tri(P(head[0]!), P(head[1]!), P(head[2]!), C.mark, UP);
 }
 
-/** The stripes of a zebra crossing (each four corners) painted on the surface at height z. */
-export function buildZebra(out: Soup, stripes: readonly (readonly XY[])[], z: number, C: Palette): void {
+/** The stripes of a zebra crossing (each four corners) painted on the surface (`topAt`: its height at a place). */
+export function buildZebra(out: Soup, stripes: readonly (readonly XY[])[], topAt: (x: number, y: number) => number, C: Palette): void {
   const rgb = mix(C.road, C.mark, 0.8);
   for (const q of stripes) {
     if (q.length < 4) continue;
-    const P = (c: XY) => [c[0], c[1], z + PAINT];
+    const P = (c: XY) => [c[0], c[1], topAt(c[0], c[1]) + PAINT];
     out.quad(P(q[0]!), P(q[1]!), P(q[2]!), P(q[3]!), rgb, UP);
   }
 }

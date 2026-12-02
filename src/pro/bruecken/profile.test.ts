@@ -110,3 +110,32 @@ describe('roundLine', () => {
     expect(bent[bent.length - 1]).toEqual([80, 30]);
   });
 });
+
+describe('short and flat bridges', () => {
+  it('a city bridge over a river between quay walls stays a flat arch at street level', () => {
+    // street 4 m over the water, a 60 m bridge: the water would ask for 4 m headroom and a 1.4 m deck
+    const g = (x: number) => (x < 8 || x > 52 ? 4 : 0);
+    const pc = piece('a', 0, 60, { g, needs: [{ from: 8, to: 52, clr: 4, on: 'water' }] });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(Math.max(...z)).toBeLessThan(4 + LIFT_M + 0.02 * 30 + 0.05);
+    expect(Math.max(...z)).toBeGreaterThan(4);
+  });
+  it('a long one still clears the water', () => {
+    const pc = piece('a', 0, 400, { needs: [{ from: 50, to: 350, clr: 12, on: 'water' }] });
+    expect(Math.max(...solveProfiles([pc]).get('a')!)).toBeGreaterThan(13.4 - 1e-6);
+  });
+  it('an overpass mapped in three pieces is one curve: no kink at the joints', () => {
+    const a = piece('a', 0, 60, { grounded: [true, false], joins: [[], [{ id: 'b', end: 0 }]] });
+    const b = piece('b', 60, 100, { grounded: [false, false], joins: [[{ id: 'a', end: 1 }], [{ id: 'c', end: 0 }]], needs: [{ from: 10, to: 30, clr: 4.7 }] });
+    const c = piece('c', 100, 160, { grounded: [false, true], joins: [[{ id: 'b', end: 1 }], []] });
+    const r = solveProfiles([a, b, c]);
+    const z = [...r.get('a')!, ...r.get('b')!.slice(1), ...r.get('c')!.slice(1)];
+    const s = [...a.s, ...b.s.slice(1).map((v) => v + 60), ...c.s.slice(1).map((v) => v + 100)];
+    // between the abutments the grade changes little from one segment to the next (the old kinks at the joints and at the edge of the
+    // headroom were jumps of 7 to 12 per cent)
+    const grades = z.slice(1).map((v, i) => (v - z[i]!) / (s[i + 1]! - s[i]!));
+    const jumps = grades.slice(1).map((v, i) => Math.abs(v - grades[i]!)).slice(2, -2);
+    expect(Math.max(...jumps)).toBeLessThan(0.02);
+    expect(Math.max(...z)).toBeGreaterThan(6.1 - 1e-6);
+  });
+});

@@ -10,7 +10,7 @@ import type { BridgeSample, RoadNetSample } from '../../ext/types';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, sideNormals, Soup, STEP_M, THICKNESS, type DeckMesh, type Palette, type XY } from './deck';
 import { tilesOfBox, type TileXY } from './ground';
 import { roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
-import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, type Lift } from './roads';
+import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, SurfaceIndex, type Lift } from './roads';
 
 export const M_PER_DEG = 111_200;
 /** decks side by side are joined where their heights differ by less than this (m) */
@@ -205,48 +205,54 @@ function buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
     return best;
   };
   const topAt = (x: number, y: number, tx: number, ty: number, base: number, mark = false) => Math.max(ground(x, y) + base, lifts.at(x, y, tx, ty, mark) ?? -Infinity);
+  // first the surfaces (where every street lies, raised where a ramp runs along it), then what is built on them: a street that ends on another
+  // has no round end there, and the paint takes the height of the surface it lies on
+  const surfaces = new SurfaceIndex();
+  const streets: { p: XY[]; top: number[]; g: number[]; r: RoadNetSample['roads'][number] }[] = [];
   for (const r of net.roads) {
-    if (r.bridge || r.line.length < 2) continue;
-    const line = r.line.map(toLocal);
-    if (r.cls === 'steps') {
-      // a flight of steps from end to end: up to a deck end it reaches (a footbridge's), else from the ground to the ground
-      const endTop = (e: XY, next: XY) => {
-        const deck = nearestEnd(e[0], e[1], 3);
-        if (deck) return deck.z;
-        const l = Math.hypot(next[0] - e[0], next[1] - e[1]) || 1;
-        return topAt(e[0], e[1], (next[0] - e[0]) / l, (next[1] - e[1]) / l, PATH_TOP);
-      };
-      const n = line.length;
-      stats.stairs += buildSteps(out, line, endTop(line[0]!, line[1]!), endTop(line[n - 1]!, line[n - 2]!), ground, r.width, pal) > 0 ? 1 : 0;
-      continue;
-    }
-    const { p, t } = streetLine(line);
+    if (r.bridge || r.line.length < 2 || r.cls === 'steps') continue;
+    const { p, t } = streetLine(r.line.map(toLocal));
     const g = p.map(([x, y]) => ground(x, y));
     const base = r.path ? PATH_TOP : ROAD_TOP;
     const top = p.map(([x, y], i) => Math.max(g[i]! + base, lifts.at(x, y, t[i]![0], t[i]![1], true) ?? -Infinity));
+    surfaces.add(streets.length, p, top, r.width / 2);
+    streets.push({ p, top, g, r });
+  }
+  const isPath = streets.map((x) => x.r.path);
+  out.upright = true;
+  streets.forEach(({ p, top, g, r }, id) => {
+    const n = p.length;
+    // a round end where the street ends free (a dead end), not where it runs into another one or onto a deck
+    const free = (e: XY) => {
+      if (nearestEnd(e[0], e[1], 1.5)) return false;
+      const on = surfaces.at(e[0], e[1], 0.2, id);
+      return !on || (!r.path && isPath[on.id]!);
+    };
     const surface = r.cls === 'cycle' ? pal.cycle : r.path ? pal.path : pal.road;
     const kerbRgb = r.path ? undefined : p.map(([x, y], i) => (top[i]! - g[i]! > 0.5 ? pal.kerb : kerbNear(pal, nearestEnd(x, y, 20)?.d ?? Infinity)));
-    buildStreet(out, { p, top, ground: g, half: r.width / 2, kerb: !r.path, surface, kerbRgb }, pal);
+    buildStreet(out, { p, top, ground: g, half: r.width / 2, kerb: !r.path, surface, kerbRgb, caps: [free(p[0]!), free(p[n - 1]!)] }, pal);
     stats.streets++;
+  });
+  out.upright = false;
+  for (const r of net.roads) {
+    if (r.bridge || r.line.length < 2 || r.cls !== 'steps') continue;
+    const line = r.line.map(toLocal);
+    // a flight of steps from end to end: up to a deck end it reaches (a footbridge's), else from the ground to the ground
+    const endTop = (e: XY, next: XY) => {
+      const deck = nearestEnd(e[0], e[1], 3);
+      if (deck) return deck.z;
+      const l = Math.hypot(next[0] - e[0], next[1] - e[1]) || 1;
+      return topAt(e[0], e[1], (next[0] - e[0]) / l, (next[1] - e[1]) / l, PATH_TOP);
+    };
+    const n = line.length;
+    stats.stairs += buildSteps(out, line, endTop(line[0]!, line[1]!), endTop(line[n - 1]!, line[n - 2]!), ground, r.width, pal) > 0 ? 1 : 0;
   }
-  const roadTop = (x: number, y: number, tx: number, ty: number) => topAt(x, y, tx, ty, ROAD_TOP);
-  for (const m of net.marks) if (!m.bridge && m.line.length >= 2) buildDashes(out, m.line.map(toLocal), m.mid, roadTop, pal);
-  for (const a of net.arrows) {
-    if (a.bridge) continue;
-    const at = toLocal(a.at), rot = (a.rot * Math.PI) / 180;
-    buildArrow(out, at, a.rot, roadTop(at[0], at[1], Math.sin(rot), Math.cos(rot)), pal);
-  }
-  for (const zb of net.zebras) {
-    if (zb.bridge || !zb.stripes.length) continue;
-    const stripes = zb.stripes.map((q) => q.map(toLocal));
-    const q = stripes[Math.floor(stripes.length / 2)]!;
-    const cx = q.reduce((v, c) => v + c[0], 0) / q.length, cy = q.reduce((v, c) => v + c[1], 0) / q.length;
-    // the stripes run along the road: their long side is its heading
-    const [a, b, c] = [q[0]!, q[1]!, q[2]!];
-    const [ux, uy] = Math.hypot(b[0] - a[0], b[1] - a[1]) > Math.hypot(c[0] - b[0], c[1] - b[1]) ? [b[0] - a[0], b[1] - a[1]] : [c[0] - b[0], c[1] - b[1]];
-    const l = Math.hypot(ux, uy) || 1;
-    buildZebra(out, stripes, roadTop(cx, cy, ux / l, uy / l), pal);
-  }
+  // paint: on the highest street surface at its place (a little beyond the edge for the ends of a stripe), else on the ground
+  const paintAt = (x: number, y: number) => surfaces.at(x, y, 0.5)?.z ?? ground(x, y) + ROAD_TOP;
+  out.upright = true;
+  for (const m of net.marks) if (!m.bridge && m.line.length >= 2) buildDashes(out, m.line.map(toLocal), m.mid, paintAt, pal);
+  for (const a of net.arrows) if (!a.bridge) buildArrow(out, toLocal(a.at), a.rot, paintAt, pal);
+  for (const zb of net.zebras) if (!zb.bridge && zb.stripes.length) buildZebra(out, zb.stripes.map((q) => q.map(toLocal)), paintAt, pal);
   return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor), piers: 0 };
 }
 

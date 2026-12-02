@@ -20,6 +20,12 @@ export const END_RISE: Record<Kind, number> = { road: 7, path: 4.5, rail: 8 };
 export const LIFT_M = 0.12;
 /** least clearance of the top over the terrain between the ends (m) */
 export const MIN_CLEAR_M = 1.0;
+/**
+ * A bridge up to this long that meets the ground at both ends crosses water as the street it carries (a city bridge over a river between quay
+ * walls): the water's headroom raises it no more than a flat arch, FLAT_ARCH of its length at the middle (m, share).
+ */
+export const SHORT_BRIDGE_M = 160;
+export const FLAT_ARCH = 0.02;
 /** headroom over the deck of a lower bridge (m) */
 export const STACK_CLEAR_M = 5.2;
 
@@ -108,10 +114,19 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
   const edges: { a: number; b: number; len: number; grade: number }[] = [];
   pieces.forEach((pc, k) => {
     const n = pc.p.length;
-    const needAt = (s: number) => {
-      let clr = -Infinity;
-      for (const r of pc.needs) if (s >= r.from - 1e-6 && s <= r.to + 1e-6) clr = Math.max(clr, r.clr);
-      return clr;
+    const total = pc.s[n - 1]!;
+    // a short bridge on the ground at both ends: over water no higher than a flat arch over the line between its ends
+    const short = pc.grounded[0] && pc.grounded[1] && total <= SHORT_BRIDGE_M;
+    const bank = Math.min(pc.ground[0]!, pc.ground[n - 1]!) + LIFT_M;
+    const needAt = (s: number, gi: number) => {
+      let top = -Infinity;
+      for (const r of pc.needs) {
+        if (s < r.from - 1e-6 || s > r.to + 1e-6) continue;
+        let t = gi + r.clr + pc.thick;
+        if (short && r.on === 'water') t = Math.min(t, Math.max(gi + MIN_CLEAR_M, bank + FLAT_ARCH * Math.min(s, total - s)));
+        top = Math.max(top, t);
+      }
+      return top;
     };
     for (let i = 0; i < n; i++) {
       const v = node(k, i);
@@ -121,8 +136,7 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
       // ends on the ground)
       const fromEnd = Math.min(pc.grounded[0] ? pc.s[i]! : Infinity, pc.grounded[1] ? pc.s[n - 1]! - pc.s[i]! : Infinity);
       let r = gi + Math.min(MIN_CLEAR_M, LIFT_M + GRADE[pc.kind] * fromEnd);
-      const clr = needAt(pc.s[i]!);
-      if (clr > -Infinity) r = Math.max(r, gi + clr + pc.thick);
+      r = Math.max(r, needAt(pc.s[i]!, gi));
       const low = pc.below?.(i);
       if (low !== undefined) r = Math.max(r, low + STACK_CLEAR_M + pc.thick);
       need[v] = Math.max(need[v]!, r);
@@ -215,12 +229,54 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
     for (let v = 0; v < count; v++) if (live(v) && !fixed[v]) z[v] = Math.min(roof[v]!, Math.max(next[v]!, need[v]!));
   }
 
-  // the grades eased into vertical curves (the ends of every piece hold, so the joints stay where the graph put them)
-  pieces.forEach((pc, k) => {
-    const raw = pc.p.map((_, i) => z[node(k, i)]!);
-    const eased = easeCurves(raw, pc.s);
-    out.set(pc.id, eased.map((v, i) => { const n = node(k, i); return Math.min(roof[n]!, Math.max(v, need[n]!)); }));
-  });
+  // The grades eased into vertical curves, along chains of pieces that meet two at a joint (a bridge mapped in several ways is one curve, not a
+  // kink at every joint); a joint where more meet, or that rests on the ground, holds. Eased a few times, each time held over the needs: the
+  // corner at a need turns into a curve over it instead of a kink where the curve is cut off.
+  const atNode = new Map<number, { k: number; end: 0 | 1 }[]>();
+  pieces.forEach((pc, k) => { for (const end of [0, 1] as const) { const v = node(k, end === 0 ? 0 : pc.p.length - 1); (atNode.get(v) ?? atNode.set(v, []).get(v)!).push({ k, end }); } });
+  const through = (v: number) => atNode.get(v)!.length === 2 && !onGround.has(v);
+  const taken = new Uint8Array(pieces.length);
+  for (let k0 = 0; k0 < pieces.length; k0++) {
+    if (taken[k0]) continue;
+    // walk to the start of the chain, then along it
+    let k = k0, back: 0 | 1 = 0;
+    for (let guard = 0; guard < pieces.length; guard++) {
+      const v = node(k, back === 0 ? 0 : pieces[k]!.p.length - 1);
+      if (!through(v)) break;
+      const o = atNode.get(v)!.find((e) => e.k !== k);
+      if (!o || o.k === k0) break;
+      k = o.k;
+      back = o.end === 0 ? 1 : 0;
+    }
+    const chain: { k: number; rev: boolean }[] = [];
+    let rev = back === 1;
+    for (let guard = 0; guard <= pieces.length; guard++) {
+      if (taken[k]) break;
+      taken[k] = 1;
+      chain.push({ k, rev });
+      const pc = pieces[k]!;
+      const v = node(k, rev ? 0 : pc.p.length - 1);
+      if (!through(v)) break;
+      const o = atNode.get(v)!.find((e) => e.k !== k);
+      if (!o) break;
+      k = o.k;
+      rev = o.end === 1;
+    }
+    const ids: number[] = [], ss: number[] = [];
+    for (const { k: c, rev: r } of chain) {
+      const pc = pieces[c]!;
+      const n = pc.p.length, len = pc.s[n - 1]!;
+      const off = ss.length ? ss[ss.length - 1]! : 0;
+      for (let j = ids.length ? 1 : 0; j < n; j++) {
+        const i = r ? n - 1 - j : j;
+        ids.push(node(c, i));
+        ss.push(off + (r ? len - pc.s[i]! : pc.s[i]!));
+      }
+    }
+    const eased = easeCurves(lifted(ids.map((v) => z[v]!), ss, CHAIN_CURVE_M), ss, CHAIN_CURVE_M);
+    ids.forEach((v, j) => { z[v] = Math.min(roof[v]!, Math.max(eased[j]!, need[v]!)); });
+  }
+  pieces.forEach((pc, k) => out.set(pc.id, pc.p.map((_, i) => z[node(k, i)]!)));
   return out;
 }
 
@@ -228,6 +284,8 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
 export const GROUND_SPAN_M = 12;
 /** length of the vertical curves the grades are eased into (m) */
 export const VERTICAL_CURVE_M = 90;
+/** the curves along a chain of pieces, raised over the needs first (shorter: the raising steepens the climb out of a ground end) */
+const CHAIN_CURVE_M = 50;
 
 /** The ground under a line read steadily: the median of the ground within GROUND_SPAN_M each side (less near the ends, which keep their own). */
 export function steadyGround(ground: readonly number[], s: readonly number[]): number[] {
@@ -239,6 +297,23 @@ export function steadyGround(ground: readonly number[], s: readonly number[]): n
     for (let k = i + 1; k < ground.length && s[k]! - s[i]! <= half; k++) near.push(ground[k]!);
     near.sort((a, b) => a - b);
     return near[near.length >> 1]!;
+  });
+}
+
+/**
+ * A profile raised to the highest of it within half a curve's length each side (less toward the ends, which keep their own): eased afterwards
+ * it lies over the profile everywhere, so a corner at a need becomes a curve over it, not a kink where the curve would dip under it.
+ */
+export function lifted(z: readonly number[], s: readonly number[], span = VERTICAL_CURVE_M): number[] {
+  const n = z.length;
+  const total = s[n - 1] ?? 0;
+  return z.map((_, i) => {
+    // half as far toward an end: the climb out of a ground end keeps its grade
+    const half = Math.min(span / 2, s[i]! / 2, (total - s[i]!) / 2);
+    let m = z[i]!;
+    for (let k = i - 1; k >= 0 && s[i]! - s[k]! <= half; k--) m = Math.max(m, z[k]!);
+    for (let k = i + 1; k < n && s[k]! - s[i]! <= half; k++) m = Math.max(m, z[k]!);
+    return m;
   });
 }
 
