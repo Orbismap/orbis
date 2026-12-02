@@ -1,6 +1,6 @@
 // "3D-Gebäude": the collection point for everything 3D-building-like (the plain houses and landmark models, OSM buildings with their
 // colours, photo mesh, LOD models and more later). The option "Typ" picks what is shown:
-//   normal   the plain houses: the basemap's 2.5D buildings and, with Orbis Pro, our own landmark models. Nothing is replaced here.
+//   normal   the plain houses: the basemap's 2.5D buildings. Nothing is replaced here. (Landmark models: own layer or switch of "Gelände".)
 //   osm      OSM buildings from the OpenFreeMap tiles (source `ofm`, shared with the basemap): building parts at their own height,
 //            outlines with parts hidden (`hide_3d`), the colour OSM knows (`colour`: building:colour / colour). It replaces the
 //            plain 2.5D buildings of the basemap switch.
@@ -37,7 +37,7 @@ export default defineLayer({
   id: 'gebaeude3d',
   category: 'infrastruktur',
   title: '3D-Gebäude',
-  summary: 'Gebäude in 3D: die normalen Häuser der Karte mit Wahrzeichen als Modellen, OSM-Dächer mit ihren Farben oder Japan als Stadtmodell (Plateau)',
+  summary: 'Gebäude in 3D: die normalen Häuser der Karte, OSM-Dächer mit ihren Farben oder Japan als Stadtmodell (Plateau)',
   icon: 'building',
   color: COLOR,
   form: 'areas',
@@ -58,7 +58,6 @@ export default defineLayer({
         o.farben === false
           ? { color: PLAIN, label: 'Häuser der Karte (2.5D, einfarbig)', shape: 'square' as const }
           : { color: OSM_COLORED, label: 'Häuser der Karte (2.5D, Farbe aus OSM)', shape: 'square' as const },
-        { color: COLOR, label: 'Wahrzeichen als 3D-Modell (mit Orbis Pro)', shape: 'square' },
       ] }
     : asTyp(o.typ) === 'plateau'
       ? { type: 'classes', items: [{ color: PLATEAU_COLOR, label: 'Stadtmodell Japan (mit Orbis Pro)', shape: 'square' }] }

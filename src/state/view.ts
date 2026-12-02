@@ -36,6 +36,8 @@ export const buildingsColoured = signal(false);
 export const buildingsLayerOn = signal(false);
 /** The layer "Landmarks" is on: close up the 3D models show on every basemap (features/landmarks/source.ts). Written by the layer. */
 export const landmarksLayerOn = signal(false);
+/** The layer "Gelände" has its switch "Landmarks" on: the 3D models show close up too. Written by the layer. */
+export const terrainLandmarksOn = signal(false);
 /** The layer's type "Gebäude" wants the basemap's plain 2.5D buildings even where the Karte mode (Daten/Fahren) hides them. Written by the layer. */
 export const buildingsPlainWanted = signal(false);
 /** A replay (Live-Wiederholungen) is open: the map shows aerial images (Esri Weltbilder) and no 3D terrain, whatever the Karte says. Written by state/replay. */
