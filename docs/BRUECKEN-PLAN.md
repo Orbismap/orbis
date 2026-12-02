@@ -1,6 +1,6 @@
 # Brücken, Tunnel und Treppen: neuer Renderer (Plan)
 
-Stand 2026-12-02, Fassung 2 (globale Abdeckung, Fork bewertet). Baut auf dem Branch
+Stand 2026-12-02, Fassung 3 (globale Abdeckung, Fork als Grundlage). Baut auf dem Branch
 `caveman/hier-beuen-wir-ein-gro-es-feature-tunnel-5a0240` (Stand `3008cf5`, nicht in `main`) auf und übernimmt, was sich bei
 Parchment/Barrelman (alexwohlbruck) bewährt hat.
 
@@ -62,9 +62,10 @@ dieselbe. Jede Änderung ist in `FORK.md` beschrieben.
 - Jedes Upstream-Update hängt am Fork.
 - Lizenz: BSD wie Upstream, unproblematisch.
 
-**Empfehlung:** Jetzt nicht als Grundlage nehmen, aber **früh testen** (Phase 0b). Wenn Karte, Navi und Wetter mit dem Fork unverändert
-laufen, sparen uns die Höhenprofile den halben Straßen-Renderer. Die Entscheidung fällt vor Phase 4, weil sie bestimmt, was die Bühne
-zeichnen muss.
+**Entscheidung (2026-12-02): Der Fork ist die Grundlage** ([Orbismap/orbis#114](https://github.com/Orbismap/orbis/pull/114)).
+Getestet mit einer Linie an der Spree (`line-elevation-profile`): Sie schwebte 10 m über dem Gelände und lief 9 m darunter. Karten,
+Navigation, Wetter, Bus & Bahn, Find und die 3D-Gebäude liefen unverändert. Tests und Build sind grün; das MapLibre-Bundle ist 83 KB
+größer. Updates von MapLibre kommen ab jetzt über neue Fork-Tags.
 
 ## 4. Grundentscheidung: global, ohne großen Server
 
@@ -120,7 +121,7 @@ Bis dahin gilt:
   Heute schlägt er fehl, und genau das ist die Messlatte.
 - Entscheiden, ob `5a0240` als Zwischenstand nach `main` darf (hinter Pro und Ebene aus) oder erst mit Phase 1.
 
-### Phase 0b: Fork ausprobieren (klein, parallel)
+### Phase 0b: Fork ausprobieren ✓ (erledigt 2026-12-02, #114)
 - Eigener Branch: `maplibre-gl` auf den Fork-Tag setzen, Build, alle Apps durchklicken (Karten, Navi, Wetter, Bus & Bahn, Find).
 - Eine Brücke von Hand mit `line-elevation-profile` zeichnen: Fahrbahn und Markierung auf Deckhöhe.
 - Ergebnis: geht/geht nicht, Bundle-Größe, Bildrate.
@@ -171,22 +172,32 @@ Bis dahin gilt:
 - Danach fallen weg: 2.5D-Platten für Straßen am Boden, Tiefen-Zug zur Kamera, „Gehweg auf Straßenhöhe ziehen“.
 - Nur mit Pro und aktiver Ebene. Ohne die Ebene läuft die normale DEM-Kachel (Cache-Schlüssel trennen).
 
-### Phase 4: Renderer
-- **Decks und Rampen**: `deck.ts` bleibt, gebaut aus den gelösten Profilen. LOD:
-  - z14: Platte;
-  - z15: Brüstung und Pfeiler;
-  - z17: Markierungen und Schienen (oder per Fork als MapLibre-Linien).
-- **Übergang**: flache Brücken stummschalten (Fork) oder Deckkraft 0. Decks ersetzen sie erst, wenn alle Gruppen des Views fertig sind
-  (Logik wie `cover.ts`). Labels über Decks ausblenden.
-- **Tunnel**: Die Einfahrt ist das geformte Gelände; die Karte zeichnet Straße und Markierung hinein. Die Bühne stellt dazu:
-  - Stützmauern;
-  - Stirnwand;
-  - die ersten 40 m Röhre, dunkel werdend, gezeichnet nur durch den Mund (Stencil wie Parchment).
+### Phase 4: Renderer (mit dem Fork)
+Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet die Bühne.**
 
-  Flache Tunnel bleiben unter z15. Darüber werden sie bei `layer < 0` stummgeschaltet.
+- **Fahrbahn, Markierungen, Gehwege, Radwege auf Brücken** sind die vorhandenen Ebenen von `strassenmarkierungen`, mit
+  `line-elevation-profile`. Das Profil kommt aus Phase 1 als Feature-Eigenschaft `elevation`, absolut (Höhe über NN, wie das DGM):
+  - die Rampen davor als Teil desselben Profils, damit es keine Sprünge gibt;
+  - am Boden kein Profil: Die Linie liegt dann auf dem (geformten) Gelände.
+
+  Damit fallen in `roads.ts` weg: die Straßenplatten am Boden, die Markierungen auf den Decks, die Rampen-Fahrbahn.
+- **Die Bühne baut nur noch Volumen** (`deck.ts`): Deckplatte unter der Fahrbahn, Brüstung, Pfeiler, Widerlager, Rampenwände;
+  Tunnel-Stützmauern und Stirnwand; Treppenstufen. Sie zeichnet mit `depthRangeFor3D` im selben Tiefenbereich wie Gebäude und Linien.
+  Der Tiefen-Zug zur Kamera entfällt. Die Fahrbahnlinie liegt 2 m näher zur Kamera auf der Platte, das macht der Fork selbst.
+- **Übergang**: Flache Brückenlinien ohne Profil werden mit `setLayerMuted` stummgeschaltet (laden weiter), sobald die Gruppen des
+  Views fertig sind (Logik wie `cover.ts`). Brückenlabels bekommen `symbol-elevation-profile` und stehen auf dem Deck, statt
+  ausgeblendet zu werden.
+- **Tunnel**:
+  - Die Einfahrt ist das geformte Gelände (Phase 3).
+  - Die Fahrbahn läuft mit einem Profil unter die Erde. Der Unterirdisch-Pass des Forks zeichnet sie dort, mit
+    `line-depth-occlusion-factor` gedimmt statt verdeckt.
+  - Die Bühne stellt Stützmauern, Stirnwand und die dunkle Röhre (Stencil-Mund wie Parchment).
+  - Flache Tunnel bleiben unter z15; darüber werden sie bei `layer < 0` stummgeschaltet.
 - **Treppen**:
-  - 2D sofort und für alle (auch ohne Pro): Stufen-Strichel-Layer ab z17 in der Randfarbe, auch auf Brücken.
-  - 3D: echte Stufen aus den gelösten Endhöhen und `step_count`; Geländer bei `handrail=*`.
+  - 2D für alle (auch ohne Pro): Stufen-Strichel-Layer ab z17 in der Randfarbe.
+  - 3D: Die Strichel bekommen das Profil der Treppe; die Bühne baut die Stufenkörper und das Geländer (`handrail=*`).
+- **Später** (gleiches Werkzeug): Navi-Route und ÖPNV-Linien auf Brücken und in Tunneln, Schatten der Decks über `setShading`
+  (mit dem Branch `3d-renderer-lighting-shadows` abstimmen).
 
 ### Phase 5: Aussehen
 - Bauform nach `bridge:structure`: Bogen, Fachwerk, Hänge-/Schrägseilbrücke mit Pylonen aus `bridge:support=pylon`.
@@ -201,10 +212,10 @@ Bis dahin gilt:
 | Phase 1 (deterministisch lösen) | mittel | stabile Brücken weltweit, weniger Sonderregeln |
 | Phase 2 (Hinweis-Kacheln) | mittel | echte Höhen, wo OSM sie kennt |
 | Phase 3 (Gelände formen) | mittel | Rampen, Einschnitte und Straßen am Boden passen |
-| Phase 4 (Renderer, Tunnel-Mund) | mittel | echte Tunnel, weniger Dreiecke |
+| Phase 4 (Renderer mit Fork, Tunnel-Mund) | mittel | Linien auf Decks und in Tunneln, deutlich weniger Dreiecke |
 | Phase 5 | offen | Optik |
 
 ## 7. Offene Entscheidungen
 1. ~~`5a0240` jetzt mergen?~~ Ja: gemergt hinter der Option „3D-Brücken, Treppen und Tunnel (Beta)“ der Ebene Straßen & Brücken, standardmäßig aus.
-2. Fork: nach Phase 0b entscheiden. Er ändert, ob die Bühne Fahrbahn und Markierungen selbst zeichnet.
+2. ~~Fork?~~ Ja, Grundlage (#114). Die Bühne zeichnet nur noch Volumen, Linien kommen von MapLibre.
 3. Hinweis-Kacheln: mit allen Treppen, oder nur mit getaggten (`step_count`/`handrail`)?
