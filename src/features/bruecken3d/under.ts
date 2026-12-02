@@ -203,29 +203,51 @@ export function bridgeNeeds(pieces: readonly NeedPiece[], under: LineIndex | nul
 /** how far the road on from a bridge end is followed for its ramp (m) */
 const APPROACH_M = 260;
 
+/** a road that goes on at a node must keep at least this straight (cosine of the turn) to be followed further */
+const ON_COS = 0.7;
+
 /**
  * The line at ground level that goes on from a bridge's end (starting at the end): of the ground lines that meet the end, the one that goes on
- * most straight. Null where none does. The ramp up to a bridge is built along it, so it is followed for some 260 m.
+ * most straight, and on across the nodes where the road is split into several ways (the straightest that goes on), for some 260 m. Null where
+ * none goes on. The ramp up to a bridge is built along it. It stops at the end of another bridge (`stops`: their keys): the stretch between two
+ * bridges is one link, not two ramps.
  */
-export function approachAt(line: readonly LngLat[], end: 0 | 1, ground: ReadonlyMap<string, readonly (readonly LngLat[])[]>, kx: number, ky: number): LngLat[] | null {
+export function approachAt(line: readonly LngLat[], end: 0 | 1, ground: ReadonlyMap<string, readonly (readonly LngLat[])[]>, kx: number, ky: number, stops: ReadonlySet<string> = new Set()): LngLat[] | null {
   const n = line.length;
   const [p, q] = end === 0 ? [line[0]!, line[1]!] : [line[n - 1]!, line[n - 2]!];
-  const ox = (p[0] - q[0]) * kx, oy = (p[1] - q[1]) * ky;
-  const ol = Math.hypot(ox, oy) || 1;
-  let best: LngLat[] | null = null, bestDot = 0.3;
-  for (const g of ground.get(endKey(p)) ?? []) {
-    if (g.length < 2) continue;
-    const forward = endKey(g[0]!) === endKey(p) ? g : [...g].reverse();
-    const dx = (forward[1]![0] - forward[0]![0]) * kx, dy = (forward[1]![1] - forward[0]![1]) * ky;
-    const dot = (dx * ox + dy * oy) / ((Math.hypot(dx, dy) || 1) * ol);
-    if (dot > bestDot) { bestDot = dot; best = forward as LngLat[]; }
-  }
-  if (!best) return null;
-  const out: LngLat[] = [best[0]!];
+  /** the ground line from `at` that goes on most straight from the heading (ox, oy), oriented away from `at` */
+  const next = (at: LngLat, ox: number, oy: number, min: number, from?: readonly LngLat[]): readonly LngLat[] | null => {
+    const ol = Math.hypot(ox, oy) || 1;
+    let best: readonly LngLat[] | null = null, bestDot = min;
+    for (const g of ground.get(endKey(at)) ?? []) {
+      if (g.length < 2 || g === from) continue;
+      const forward = endKey(g[0]!) === endKey(at) ? g : [...g].reverse();
+      const dx = (forward[1]![0] - forward[0]![0]) * kx, dy = (forward[1]![1] - forward[0]![1]) * ky;
+      const dot = (dx * ox + dy * oy) / ((Math.hypot(dx, dy) || 1) * ol);
+      if (dot > bestDot) { bestDot = dot; best = forward; }
+    }
+    return best;
+  };
+  let cur = next(p, (p[0] - q[0]) * kx, (p[1] - q[1]) * ky, 0.3);
+  if (!cur) return null;
+  const out: LngLat[] = [cur[0]!];
+  const seen = new Set<string>([endKey(p)]);
   let d = 0;
-  for (let i = 1; i < best.length && d < APPROACH_M; i++) {
-    d += Math.hypot((best[i]![0] - best[i - 1]![0]) * kx, (best[i]![1] - best[i - 1]![1]) * ky);
-    out.push(best[i]!);
+  for (;;) {
+    let i = 1;
+    for (; i < cur.length && d < APPROACH_M; i++) {
+      d += Math.hypot((cur[i]![0] - cur[i - 1]![0]) * kx, (cur[i]![1] - cur[i - 1]![1]) * ky);
+      out.push(cur[i]!);
+    }
+    const last = out[out.length - 1]!;
+    const k = endKey(last);
+    // the whole way followed, short of the length: on at its end node, unless a bridge starts there (or it runs in a circle)
+    if (i < cur.length || d >= APPROACH_M || stops.has(k) || seen.has(k)) break;
+    seen.add(k);
+    const prev = out[out.length - 2]!;
+    const on = next(last, (last[0] - prev[0]) * kx, (last[1] - prev[1]) * ky, ON_COS, cur);
+    if (!on) break;
+    cur = on;
   }
   return out;
 }

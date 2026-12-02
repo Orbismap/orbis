@@ -145,9 +145,11 @@ export function bridgeSamples(features: readonly Feature[], box: Box, ground: Re
     const lines = under.lines?.length ? new LineIndex(under.lines, kx, ky) : null;
     const water = under.water?.length ? waterIndex(under.water) : null;
     const needs = bridgeNeeds(bridges, lines, water, kx, ky);
+    // the ends of the bridges: a ramp that reaches one stops there (the stretch between two bridges is a link)
+    const stops = new Set(bridges.flatMap((b) => [endKey(b.line[0]!), endKey(b.line[b.line.length - 1]!)]));
     for (const b of bridges) {
       b.needs = needs.get(b.id) ?? [];
-      b.approach = [b.grounded[0] ? approachAt(b.line, 0, ground, kx, ky) : null, b.grounded[1] ? approachAt(b.line, 1, ground, kx, ky) : null];
+      b.approach = [b.grounded[0] ? approachAt(b.line, 0, ground, kx, ky, stops) : null, b.grounded[1] ? approachAt(b.line, 1, ground, kx, ky, stops) : null];
     }
   }
   return out;

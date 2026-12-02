@@ -7,7 +7,7 @@ import type { Stage, StagePart } from '../world3d/stage';
 import { MAPTERHORN } from '../../map/dem-protocol';
 import { exaggeration, groundAt } from '../world3d/terrain';
 import { coveredByLandmark } from './covered';
-import { buildDeck, buildPortal, densify, MERGE_GAP_M, palette, sideNormals, THICKNESS, type Palette, type XY } from './deck';
+import { buildDeck, buildPortal, densify, MERGE_GAP_M, palette, sideNormals, STEP_M, THICKNESS, type Palette, type XY } from './deck';
 import { StableGround, tilesOfBox, webReader } from './ground';
 import { roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
 
@@ -205,6 +205,10 @@ export class BrueckenPart implements StagePart {
     joinSideBySide(pieces);
     const stations = placePiers(pieces);
 
+    // the grounded ends of the decks, where a ramp that runs on to one becomes a link between the two
+    const ends = pieces.flatMap((pc) => ([0, 1] as const).filter((e) => pc.b.grounded[e]).map((e) => ({ pc, e, at: pc.p[e === 0 ? 0 : pc.p.length - 1]! })));
+    const linked = new Set<string>();
+
     pieces.forEach((pc, k) => {
       const { b } = pc;
       const deck = buildDeck({ p: pc.p, s: pc.s, top: pc.z, ground: pc.ground, width: b.widthM, kind: b.kind, mid: b.mid, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, piers: stations[k], pierKind: b.kind === 'path' && (pc.wallL.some((w) => !w) || pc.wallR.some((w) => !w)) ? 'road' : b.kind, pal });
@@ -214,8 +218,22 @@ export class BrueckenPart implements StagePart {
         const i = end === 0 ? 0 : pc.p.length - 1;
         const rise = pc.z[i]! - pc.ground[i]!;
         const road = b.approach[end];
-        if (!b.grounded[end] || rise < RAMP_FROM_M || !road || road.length < 2) continue;
-        const ramp = buildRamp(road.map(toLocal), pc.z[i]!, b, ground, pal);
+        if (!b.grounded[end] || !road || road.length < 2) continue;
+        const local = road.map(toLocal);
+        const far = local[local.length - 1]!;
+        const other = ends.find((o) => o.pc !== pc && Math.hypot(o.at[0] - far[0], o.at[1] - far[1]) < 1);
+        if (other) {
+          // two bridges with a short stretch of road between: one link from deck to deck (both ramps would end in the air over each other)
+          const j = other.e === 0 ? 0 : other.pc.p.length - 1;
+          const key = [`${b.id}:${end}`, `${other.pc.b.id}:${other.e}`].sort().join('|');
+          if (linked.has(key) || Math.max(rise, other.pc.z[j]! - other.pc.ground[j]!) < RAMP_FROM_M) continue;
+          linked.add(key);
+          const link = buildLink(local, pc.z[i]!, other.pc.z[j]!, b, ground, pal);
+          if (link) { parts.push(link); this.ramps++; }
+          continue;
+        }
+        if (rise < RAMP_FROM_M) continue;
+        const ramp = buildRamp(local, pc.z[i]!, b, ground, pal);
         if (ramp) { parts.push(ramp); this.ramps++; }
       }
     });
@@ -419,8 +437,9 @@ export function joinSideBySide(pieces: Piece[]) {
       });
     });
   });
-  pieces.forEach((pc, k) => {
-    pc.z = raise[k]!;
+  pieces.forEach((pc, k) => { pc.z = raise[k]!; });
+  clearOverlaps(pieces);
+  pieces.forEach((pc) => {
     // a short stretch of parapet between two joined ones is a stub: left out
     for (const wall of [pc.wallL, pc.wallR]) {
       let i = 0;
@@ -434,6 +453,47 @@ export function joinSideBySide(pieces: Piece[]) {
       }
     }
   });
+}
+
+/** a parapet this far inside another deck's edge stands on that deck (m) */
+const ON_DECK_M = 0.3;
+/** a deck that lies on a wider one sinks this far under its surface, so that the two do not flicker through each other (m) */
+const UNDER_M = 0.04;
+
+/**
+ * Where two decks overlap at one height (one forks off another or merges into it, two cross at a junction), the parapet of one that stands on the
+ * other is left out, and where one overlaps a wider one (the slip road at the gore) it sinks a few centimetres under it.
+ */
+export function clearOverlaps(pieces: Piece[]) {
+  const grid = new Grid<DeckPoint>(30);
+  let widest = 0;
+  pieces.forEach((pc, k) => {
+    widest = Math.max(widest, pc.half);
+    pc.p.forEach(([x, y], i) => grid.add({ x, y, z: pc.z[i]!, half: pc.half, layer: pc.b.layer, piece: k, i, tx: pc.t[i]![0], ty: pc.t[i]![1], rail: pc.b.kind === 'rail' }));
+  });
+  const along = STEP_M / 2 + 0.5;
+  /** the deck point of another piece whose surface holds (x, y) at height z at least `inset` inside its edge */
+  const holder = (k: number, x: number, y: number, z: number, inset: number) => {
+    for (const o of grid.near(x, y, widest + along)) {
+      if (o.piece === k || Math.abs(o.z - z) > JOIN_STEP_M) continue;
+      const dx = x - o.x, dy = y - o.y;
+      if (Math.abs(dx * o.tx + dy * o.ty) > along) continue;
+      if (Math.abs(dy * o.tx - dx * o.ty) < o.half - inset) return o;
+    }
+    return undefined;
+  };
+  const sink = pieces.map((pc) => pc.z.map(() => false));
+  pieces.forEach((pc, k) => {
+    pc.p.forEach(([x, y], i) => {
+      const [nx, ny] = pc.n[i]!, z = pc.z[i]!;
+      if (pc.wallL[i] && holder(k, x + nx * pc.half, y + ny * pc.half, z, ON_DECK_M)) pc.wallL[i] = false;
+      if (pc.wallR[i] && holder(k, x - nx * pc.half, y - ny * pc.half, z, ON_DECK_M)) pc.wallR[i] = false;
+      // the two surfaces overlap where the centre lines are closer than the half widths together
+      const o = holder(k, x, y, z, 0.1 - pc.half);
+      if (o && (o.half > pc.half || (o.half === pc.half && o.piece < k))) sink[k]![i] = true;
+    });
+  });
+  pieces.forEach((pc, k) => { pc.z = pc.z.map((z, i) => (sink[k]![i] ? z - UNDER_M : z)); });
 }
 
 /** how far apart piers stand by the height of the deck over the ground: low decks on short spans, high ones on long (m) */
@@ -515,4 +575,23 @@ function buildRamp(road: XY[], top: number, b: BridgeSample, ground: (x: number,
   const n = last + 1;
   if (n < 2) return null;
   return buildDeck({ p: p.slice(0, n), s: s.slice(0, n), top: z.slice(0, n), ground: g.slice(0, n), width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal });
+}
+
+/**
+ * The road between two raised bridge ends, from one deck to the other: each end comes down no steeper than RAMP_GRADE and the road between
+ * rests on the ground where it reaches it. Where the two ramps would meet in the air the stretch is too short to come down: it runs straight
+ * from one deck to the other (a viaduct mapped with a piece at ground level between).
+ */
+export function linkProfile(s: readonly number[], g: readonly number[], a: number, b: number): number[] {
+  const len = s[s.length - 1]!;
+  const v = s.map((d, i) => Math.max(a - RAMP_GRADE * d, b - RAMP_GRADE * (len - d), g[i]! + 0.05));
+  const lands = s.some((d, i) => Math.max(a - RAMP_GRADE * d, b - RAMP_GRADE * (len - d)) <= g[i]! + 0.05);
+  return lands ? v : s.map((d, i) => Math.max(a + ((b - a) * d) / (len || 1), g[i]! + 0.05));
+}
+
+function buildLink(road: XY[], a: number, b: number, bridge: BridgeSample, ground: (x: number, y: number) => number, pal: Palette) {
+  const { p, s } = densify(roundLine(road), 4);
+  if (p.length < 2) return null;
+  const g = steadyGround(p.map(([x, y]) => ground(x, y)), s);
+  return buildDeck({ p, s, top: linkProfile(s, g, a, b), ground: g, width: bridge.widthM, kind: bridge.kind, mid: bridge.mid, solid: true, pal });
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
-import { alignCompanions, joinSideBySide, pierSpacing, placePiers, type Piece } from './bruecken';
+import { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacing, placePiers, type Piece } from './bruecken';
 import { densify, sideNormals, type XY } from './deck';
 
 /** a straight deck along x at y, `h` over the ground */
@@ -84,5 +84,57 @@ describe('joinSideBySide, a footway beside a road', () => {
     const road = piece('r', 0, { h: 62 }), walk = piece('w', 40, { h: 62, width: 2.8, kind: 'path' });
     joinSideBySide([road, walk]);
     expect(walk.wallR.every(Boolean)).toBe(true);
+  });
+});
+
+/** a deck from (x0, y0) to (x1, y1) */
+const deckAlong = (id: string, a: XY, b: XY, width: number, h = 6): Piece => {
+  const { p, s } = densify([a, b]);
+  const half = width / 2;
+  const n = sideNormals(p);
+  const bs = { id, kind: 'road', widthM: width, layer: 1, needs: [], line: [], mid: '', tunnel: false, portals: [false, false], grounded: [true, true], joins: [[], []], approach: [null, null] } as unknown as BridgeSample;
+  return { b: bs, p, s, ground: p.map(() => 0), n, t: n.map(([x, y]) => [y, -x] as XY), half, thick: 1.4, z: p.map(() => h), left: p.map(() => half), right: p.map(() => half), wallL: p.map(() => true), wallR: p.map(() => true) };
+};
+
+describe('clearOverlaps', () => {
+  it('leaves out the parapets of a slip road where they stand on the deck it forks off, and sinks it under that deck', () => {
+    const main = deckAlong('main', [0, 0], [200, 0], 10);
+    const slip = deckAlong('slip', [0, 0], [200, -16], 6);
+    clearOverlaps([main, slip]);
+    // at the fork the slip road lies all on the main deck: no parapet of its own, a few centimetres under it
+    expect(slip.wallL[2]).toBe(false);
+    expect(slip.wallR[2]).toBe(false);
+    expect(slip.z[2]).toBeLessThan(main.z[2]!);
+    // the main deck keeps its outer parapets
+    expect(main.wallL[2]).toBe(true);
+    expect(main.wallR[2]).toBe(true);
+    // far out the two are apart: both parapets of the slip road stand, at its own height
+    const last = slip.p.length - 1;
+    expect(slip.wallL[last]).toBe(true);
+    expect(slip.wallR[last]).toBe(true);
+    expect(slip.z[last]).toBe(6);
+  });
+  it('leaves decks at different heights as they are', () => {
+    const low = deckAlong('low', [0, 0], [200, 0], 10, 6), high = deckAlong('high', [0, 2], [200, 2], 10, 14);
+    clearOverlaps([low, high]);
+    expect([...low.wallL, ...low.wallR, ...high.wallL, ...high.wallR].every(Boolean)).toBe(true);
+  });
+});
+
+describe('linkProfile', () => {
+  const s = Array.from({ length: 51 }, (_, i) => i * 4);
+  const flat = s.map(() => 0);
+  it('comes down from both decks and rests on the ground between, where the stretch is long enough', () => {
+    const z = linkProfile(s, flat, 5, 4);
+    expect(z[0]).toBeCloseTo(5);
+    expect(z[z.length - 1]).toBeCloseTo(4);
+    expect(Math.min(...z)).toBeCloseTo(0.05);
+  });
+  it('runs straight from deck to deck where it is too short to come down', () => {
+    const short = s.slice(0, 14);
+    const z = linkProfile(short, short.map(() => 0), 4.6, 4);
+    expect(z[0]).toBeCloseTo(4.6);
+    expect(z[z.length - 1]).toBeCloseTo(4);
+    z.forEach((v, i) => i && expect(v).toBeLessThanOrEqual(z[i - 1]! + 1e-9));
   });
 });

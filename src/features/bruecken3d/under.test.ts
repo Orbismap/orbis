@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LngLat } from './chains';
+import { endKey } from './chains';
 import { approachAt, bridgeNeeds, CLEARANCE, frameAt, insideArea, LineIndex, segmentHit, waterClearance, waterIndex, wetStretches } from './under';
 
 const { kx, ky } = frameAt(52);
@@ -74,5 +75,15 @@ describe('approachAt', () => {
     const ground = new Map([[`${Math.round(end[0] * 1e7)},${Math.round(end[1] * 1e7)}`, [side, straight]]]);
     const road = approachAt([at(0), end], 1, ground, kx, ky)!;
     expect(road[road.length - 1]).toEqual(at(300));
+  });
+  it('goes on across the nodes where the road is split into several ways, and stops at the end of another bridge', () => {
+    const k = (p: readonly number[]) => endKey(p as [number, number]);
+    const end = at(100);
+    const first = [end, at(150)], second = [at(150), at(200)], third = [at(200), at(250)];
+    const ground = new Map<string, [number, number][][]>();
+    for (const g of [first, second, third]) for (const p of [g[0]!, g[g.length - 1]!]) (ground.get(k(p)) ?? ground.set(k(p), []).get(k(p))!).push(g);
+    expect(approachAt([at(0), end], 1, ground, kx, ky)!.at(-1)).toEqual(at(250));
+    // a bridge starts at 200: the ramp ends there
+    expect(approachAt([at(0), end], 1, ground, kx, ky, new Set([k(at(200))]))!.at(-1)).toEqual(at(200));
   });
 });
