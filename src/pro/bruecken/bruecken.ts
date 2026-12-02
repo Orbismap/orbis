@@ -4,24 +4,25 @@ import type { Map as MlMap } from 'maplibre-gl';
 import type { BridgeSample, RoadColours } from '../../ext/types';
 import type { GeoFrame } from '../world3d/frame';
 import type { Stage, StagePart } from '../world3d/stage';
-import { exaggeration, groundAt, idleThrottle } from '../world3d/terrain';
+import { MAPTERHORN } from '../../map/dem-protocol';
+import { exaggeration } from '../world3d/terrain';
 import { coveredByLandmark } from './covered';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, palette, sideNormals, THICKNESS, type Palette, type XY } from './deck';
+import { StableGround, tilesOfBox, webReader } from './ground';
 import { roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
 
 // 3D bridges and tunnels: a deck (slab, kerbs and centre line, parapets, piers) on every bridge the base publishes (`features/bruecken3d/source.ts`),
 // the ramp on the road that leads up to a raised end, and a portal at the ground end of every tunnel (the tunnel itself runs under the terrain).
 // All of it is ONE mesh in metres around one origin. The heights in the mesh are the real heights of the terrain model; the vertex shader
 // multiplies them by the exaggeration of the moment, so the decks move with the terrain when the camera tilts, without a rebuild. When
-// elevation tiles arrive after the bridges (or a finer one replaces a coarse one), the idle handler rebuilds.
+// The ground comes from tiles of its own at a fixed zoom (`ground.ts`), not from the terrain the map has loaded at the moment (which changes with the
+// camera): a build waits for the tiles under its bridges, and the same bridge always stands the same.
 //
 // The steps of a build: the lines rounded and sampled, the ground read steadily under them; the heights solved for every run of pieces that
 // hang together (lowest layers first, so a deck over another clears it); decks side by side (one way per direction) joined into one; piers
 // placed (in line across joined decks, clear of the roads and rivers under them); then the meshes.
 
 const M_PER_DEG = 111_200;
-/** the ground under a bridge counts as changed from this much (m) */
-const TERRAIN_STEP_M = 0.75;
 /** a new origin when the map centre lies this far from the old one (m) */
 const ORIGIN_RESET_M = 4000;
 /** decks side by side are joined where their heights differ by less than this (m) */
@@ -102,8 +103,9 @@ export class BrueckenPart implements StagePart {
   private drawn = false;
   private dark = true;
   private stopDark?: () => void;
-  /** ground height of every bridge's ends when it was built: a change means the terrain moved */
-  private probes: { lng: number; lat: number; z: number }[] = [];
+  private ground = new StableGround(webReader(MAPTERHORN));
+  /** the newest rebuild: one that waited for tiles and finds a newer one gives up */
+  private generation = 0;
   private height: HeightUniforms = { uEx: { value: 1 } };
 
   constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS) {
@@ -131,8 +133,6 @@ export class BrueckenPart implements StagePart {
     if (on === this.active) return;
     this.active = on;
     this.object.visible = on;
-    if (on) this.map.on('idle', this.onIdle);
-    else this.map.off('idle', this.onIdle);
     this.stage.wake();
   }
 
@@ -157,19 +157,31 @@ export class BrueckenPart implements StagePart {
     this.rebuild();
   }
 
-  /** All decks, ramps and portals into one geometry, standing on the terrain as it is now. */
+  /** All decks, ramps and portals into one geometry, standing on the ground: once the tiles under the bridges are there (the old mesh stays until then). */
   private rebuild() {
-    const first = this.items[0]?.line[0];
-    if (!first) { this.clearMesh(); return; }
+    const gen = ++this.generation;
+    if (!this.items[0]?.line[0]) { this.clearMesh(); return; }
+    const tiles = new Map<string, [number, number]>();
+    for (const b of this.items) {
+      const pts = [...b.line, ...(b.approach[0] ?? []), ...(b.approach[1] ?? [])];
+      const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of pts) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
+      for (const t of tilesOfBox(box)) tiles.set(`${t[0]}/${t[1]}`, [t[0], t[1]]);
+    }
+    const missing = [...tiles.values()].filter(([x, y]) => !this.ground.has(x, y));
+    if (!missing.length) { this.build(); return; }
+    void this.ground.load(missing).then(() => { if (gen === this.generation) this.build(); });
+  }
+
+  private build() {
     const c = this.map.getCenter();
     if (!this.origin || Math.hypot((c.lng - this.origin[0]) * Math.cos((c.lat * Math.PI) / 180), c.lat - this.origin[1]) * M_PER_DEG > ORIGIN_RESET_M) this.origin = [c.lng, c.lat];
     const [lng0, lat0] = this.origin;
     const kx = M_PER_DEG * Math.cos((lat0 * Math.PI) / 180);
     const toLocal = (p: readonly [number, number]): XY => [(p[0] - lng0) * kx, (p[1] - lat0) * M_PER_DEG];
-    const ground = (x: number, y: number) => groundAt(this.map, lng0 + x / kx, lat0 + y / M_PER_DEG);
+    const ground = (x: number, y: number) => this.ground.at(lng0 + x / kx, lat0 + y / M_PER_DEG) ?? 0;
     const pal = palette(this.roads[this.dark ? 'dark' : 'light'], this.dark);
     const parts: { pos: Float32Array; col: Float32Array; nor: Float32Array }[] = [];
-    this.probes = [];
     this.piers = 0;
     this.ramps = 0;
 
@@ -191,7 +203,6 @@ export class BrueckenPart implements StagePart {
         const ramp = buildRamp(road.map(toLocal), pc.z[i]!, b, ground, pal);
         if (ramp) { parts.push(ramp); this.ramps++; }
       }
-      for (const end of [b.line[0]!, b.line[b.line.length - 1]!]) this.probes.push({ lng: end[0], lat: end[1], z: groundAt(this.map, end[0], end[1]) });
     });
 
     for (const b of this.items) {
@@ -205,8 +216,6 @@ export class BrueckenPart implements StagePart {
         const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
         if (l < 0.1) return;
         parts.push(buildPortal({ at: p, into: [(q[0] - p[0]) / l, (q[1] - p[1]) / l], width: b.widthM, kind: b.kind, ground: ground(p[0], p[1]), pal }));
-        const end = b.line[at]!;
-        this.probes.push({ lng: end[0], lat: end[1], z: groundAt(this.map, end[0], end[1]) });
       });
     }
 
@@ -277,21 +286,12 @@ export class BrueckenPart implements StagePart {
 
   private clearMesh() {
     this.origin = null;
-    this.probes = [];
     this.triangles = 0;
     this.piers = 0;
     this.ramps = 0;
     this.mesh.geometry.dispose();
     this.mesh.geometry = new THREE.BufferGeometry();
   }
-
-  /** Terrain tiles arrive after the bridges: when the ground under their ends changed, the decks are built again. */
-  private onIdle = idleThrottle(() => this.stage.wake(), () => {
-    if (!this.items.length) return;
-    for (const p of this.probes) {
-      if (Math.abs(groundAt(this.map, p.lng, p.lat) - p.z) > TERRAIN_STEP_M) { this.rebuild(); return; }
-    }
-  });
 
   update(frame: GeoFrame): boolean {
     this.drawn = false;
@@ -313,7 +313,6 @@ export class BrueckenPart implements StagePart {
 
   dispose() {
     this.stopDark?.();
-    this.map.off('idle', this.onIdle);
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
   }
