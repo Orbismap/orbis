@@ -3,7 +3,6 @@ import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, ExpressionSpecification, LayerSpecification, SourceSpecification } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { effect } from '@preact/signals';
-import { installForkProbe } from './fork-probe';
 import { throttle } from '../core/scheduler';
 import { buildingsChannel } from '../ext/channels';
 import { closeKarteDetail } from '../state/hud';
@@ -193,7 +192,6 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
       if (timer !== undefined) clearTimeout(timer);
       ml.off('load', check);
       try { resolveReady(); } catch (e) { console.error('ready resolveReady error', e); }
-      installForkProbe(ml);
       resolve();
     }
     function check() { if (ml.isStyleLoaded()) finish(); }
