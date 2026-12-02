@@ -1,5 +1,5 @@
 // Camera state. map/engine.ts writes it (throttled, ~10 Hz) and applies changes made from outside.
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import type { BBox } from '../core/geo';
 
 export interface CameraState { lng: number; lat: number; zoom: number; bearing: number; pitch: number }
@@ -42,8 +42,15 @@ export const terrainLandmarksOn = signal(false);
 export const buildingsPlainWanted = signal(false);
 /** A replay (Live-Wiederholungen) is open: the map shows aerial images (Esri Weltbilder) and no 3D terrain, whatever the Karte says. Written by state/replay. */
 export const replayLook = signal(false);
-/** The layer "Gelände" is on: it forces the terrain height map on, whatever the basemap mode asks for. Written by the layer. */
-export const terrainLayerOn = signal(false);
+/** Layers that need the terrain height map ("Gelände", "Brücken & Tunnel"): while at least one holds a claim the terrain is on, whatever the basemap mode asks for. */
+const terrainClaims = signal(0);
+export const terrainLayerOn = computed(() => terrainClaims.value > 0);
+/** Claims the terrain for a layer; returns the function that gives the claim back (once). */
+export function claimTerrain(): () => void {
+  terrainClaims.value++;
+  let held = true;
+  return () => { if (held) { held = false; terrainClaims.value--; } };
+}
 /** The colour the 2.5D buildings of the shown basemap have (dark on the dark map, light on the light one): buildings without a colour of their own get it, also with Orbis Pro. Written by the map engine. */
 export const buildingColour = signal('#d6dae3');
 /** Visible bounds and size in px; undefined before the map is ready. */

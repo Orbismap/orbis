@@ -3,7 +3,7 @@
 import { computed, effect, signal } from '@preact/signals';
 import { getJSON, setJSON } from '../core/storage';
 import { resolveBasemapId } from '../map/basemaps';
-import { hasLayer } from '../layers/registry';
+import { currentLayerId, hasLayer } from '../layers/registry';
 import type { OptionValues } from '../layers/types';
 import type { BasemapId } from '../map/types';
 import type { IconName } from '../ui/icons/names';
@@ -21,10 +21,12 @@ export function validateKarte(raw: unknown, known: (id: string) => boolean = has
   const seen = new Set<string>();
   const layers: KarteLayer[] = [];
   for (const l of Array.isArray(r.layers) ? r.layers : []) {
-    if (!l || typeof l.id !== 'string' || !known(l.id) || seen.has(l.id)) continue;
-    seen.add(l.id);
+    if (!l || typeof l.id !== 'string') continue;
+    const id = currentLayerId(l.id);
+    if (!known(id) || seen.has(id)) continue;
+    seen.add(id);
     layers.push({
-      id: l.id,
+      id,
       visible: l.visible !== false,
       opacity: clamp01(l.opacity),
       ...(l.options && typeof l.options === 'object' ? { options: l.options as OptionValues } : {}),

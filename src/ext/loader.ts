@@ -14,8 +14,10 @@ import { shotAt } from '../replay/director';
 import { onReplayFrame, replayEffectiveSpeed, replayFocus, setReplayFocus, replayEvent, replayPhase, replayPlaying, replaySeeks, replayT } from '../state/replay';
 import { buildingHeightFactor } from '../map/buildings-tilt';
 import type { MapEngine } from '../map/types';
-import { balloonsChannel, buildingsChannel, followCurrent, followWanted, landmarksChannel, powerChannel, shipsChannel, tilesetsChannel, tilesetsState, tracksChannel, treesChannel, windTurbinesChannel } from './channels';
+import { balloonsChannel, bridgesChannel, roadsChannel, buildingsChannel, followCurrent, followWanted, landmarksChannel, powerChannel, shipsChannel, tilesetsChannel, tilesetsState, tracksChannel, treesChannel, windTurbinesChannel } from './channels';
 import { proEnabled } from './licence';
+import { ROAD_COLOURS } from '../render/roadcolours';
+import { MAPTERHORN } from '../map/dem-protocol';
 import type { ExtensionHost, OrbisExtension } from './types';
 
 const modules = import.meta.glob<{ default?: OrbisExtension; extension?: OrbisExtension }>('../pro/index.ts');
@@ -45,6 +47,7 @@ function makeHost(engine: MapEngine): ExtensionHost {
     },
     projection,
     mapDark,
+    roadColours: ROAD_COLOURS,
     tracks: tracksChannel,
     ships: shipsChannel,
     power: powerChannel,
@@ -52,6 +55,9 @@ function makeHost(engine: MapEngine): ExtensionHost {
     windTurbines: windTurbinesChannel,
     balloons: balloonsChannel,
     buildings: buildingsChannel,
+    bridges: bridgesChannel,
+    roads: roadsChannel,
+    elevationTiles: MAPTERHORN,
     landmarks: landmarksChannel,
     tilesets: tilesetsChannel,
     replay: { event: replayEvent, t: replayT, playing: replayPlaying, phase: replayPhase, seeks: replaySeeks, speed: replayEffectiveSpeed, focus: replayFocus, setFocus: setReplayFocus, shot: () => { const ev = replayEvent.peek(); return ev ? shotAt(ev, replayT.peek(), replayFocus.peek()) : null; }, onFrame: onReplayFrame },

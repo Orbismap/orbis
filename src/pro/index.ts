@@ -5,6 +5,7 @@ import { effect } from '@preact/signals';
 import type { ExtensionHost, FollowRef, OrbisExtension, TracksChannel } from '../ext/types';
 import { BaeumePart } from './baeume/baeume';
 import { BalloonsPart } from './balloons/balloons';
+import { BrueckenPart } from './bruecken/bruecken';
 import { GebaeudePart } from './gebaeude/gebaeude';
 import { LandmarksPart } from './landmarks/landmarks';
 import { PlanesPart } from './planes/planes';
@@ -40,6 +41,7 @@ export const extension: OrbisExtension = {
     const power = new StromnetzPart(map, stage);
     const turbines = new WindkraftPart(map, stage, (id) => host.windTurbines.select(id), host.reducedMotion);
     const trees = new BaeumePart(map, stage);
+    const bridges = new BrueckenPart(map, stage, host.mapDark, host.roadColours, host.elevationTiles);
     const buildings = new GebaeudePart(map, stage, host.buildingHeightFactor);
     const landmarks = new LandmarksPart(map, stage, host.buildingHeightFactor, host.mapDark, host.landmarkLabels, host.landmarkTierLimit);
     let tilesPresent = false;
@@ -65,6 +67,7 @@ export const extension: OrbisExtension = {
     stage.add(turbines);
     stage.add(power);
     stage.add(trees);
+    stage.add(bridges);
     stage.add(ships);
     stage.add(balloons);
     stage.add(planes);
@@ -214,8 +217,32 @@ export const extension: OrbisExtension = {
       evaluateBuildings();
     });
     // Landmarks: published from zoom 13 by the base (no layer), an empty list below. They are drawn above the buildings: the model has priority.
+    // Bridges: published by the base from zoom 14.5 (an empty list below); the flat bridge of the basemap stays under the deck.
+    // While decks are drawn the flat road surface and markings of the bridges step aside (`bridgesChannel.presented`).
+    // Streets: the network of the road markings (one sample), stood on the same ground as the bridges; once they are built the flat roads step aside.
+    let bridgesRelease: (() => void) | null = null;
+    let roadsRelease: (() => void) | null = null;
+    let haveBridges = false, haveRoads = false;
+    const stopBridges = host.bridges.subscribe((items) => {
+      bridges.feed(items);
+      haveBridges = items.length > 0;
+      bridges.setActive(haveBridges || haveRoads);
+      const show = items.some((b) => !b.tunnel);
+      if (show && !bridgesRelease) bridgesRelease = host.bridges.present();
+      else if (!show && bridgesRelease) { bridgesRelease(); bridgesRelease = null; }
+    });
+    bridges.onStreets = (built) => {
+      if (built && !roadsRelease) roadsRelease = host.roads.present();
+      else if (!built && roadsRelease) { roadsRelease(); roadsRelease = null; }
+    };
+    const stopRoads = host.roads.subscribe((items) => {
+      haveRoads = items.length > 0;
+      bridges.feedRoads(items[0] ?? null);
+      bridges.setActive(haveBridges || haveRoads);
+    });
     const stopLandmarks = host.landmarks.subscribe((items) => {
       landmarks.feed(items);
+      bridges.setLandmarks(items.map((l) => l.bounds));
       landmarks.setActive(items.length > 0);
     });
     const stopTiles = host.tilesets.subscribe((items) => tiles.feed(items));
@@ -232,6 +259,10 @@ export const extension: OrbisExtension = {
       unbindTurbines();
       stopBuildings();
       stopLandmarks();
+      stopBridges();
+      bridgesRelease?.();
+      stopRoads();
+      roadsRelease?.();
       stopTiles();
       tilesRelease?.();
       buildingsRelease?.();

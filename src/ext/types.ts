@@ -166,6 +166,67 @@ export interface BuildingSample {
   tags: Record<string, string>;
 }
 
+/**
+ * One bridge or tunnel as the road network has it (`brunnel=bridge|tunnel` of the vector tiles): its centre line and what the extension needs to stand a deck on it.
+ * Pieces cut at tile borders are already joined. OpenStreetMap carries no heights, the extension works them out from the terrain.
+ */
+export interface BridgeSample {
+  /** stable for the same bridge while it stays in view */
+  id: string;
+  /** the centre line, [lng, lat], in driving direction */
+  line: [number, number][];
+  kind: 'road' | 'path' | 'rail';
+  /** width of the carriageway in metres */
+  widthM: number;
+  /** OSM `layer`: 1 and up on a bridge (1 when untagged), -1 and down in a tunnel */
+  layer: number;
+  /** the pattern of the centre line (as the flat road markings have it: dash and gap by road class), empty: none */
+  mid: '' | 'a' | 'b' | 'c' | 'd';
+  /** a tunnel: nothing of it shows but its portals */
+  tunnel: boolean;
+  /** a tunnel: whether it comes up to the ground at the start and at the end of `line` (a portal is built there) */
+  portals: [boolean, boolean];
+  /** a bridge: whether the start and the end of `line` meet a road or track at ground level (the deck rests on the ground there) */
+  grounded: [boolean, boolean];
+  /** a bridge: the ends of other bridges that meet the start and the end of `line` (a long bridge is mapped in several ways, and the deck runs on through them) */
+  joins: [{ id: string; end: 0 | 1 }[], { id: string; end: 0 | 1 }[]];
+  /** a bridge: stretches of the line (metres from its start) and the headroom under the deck each needs, metres above the ground (a road, a railway, a river, open water under it) */
+  needs: { from: number; to: number; clr: number; on: 'line' | 'water' }[];
+  /** a bridge: the road or track at ground level that goes on from the start and from the end (starting there, [lng, lat]); the ramp up to the deck is built along it */
+  approach: [[number, number][] | null, [number, number][] | null];
+  /** a bridge mapped as an area too (`man_made=bridge`): its outline [lng, lat], which the deck fills out to (the sidewalks, the width of the structure); null: none */
+  area: [number, number][] | null;
+}
+
+/**
+ * The streets at ground level of the view as the road markings draw them (`layers/verkehr/strassenmarkierungen.ts`): smoothed, joined at their
+ * junctions, with the markings already cut where they must stop. The extension stands them on its ground as one system with the bridges, the
+ * ramps up to them and the steps. Lines are [lng, lat]; widths in metres. `level` is the OSM layer (-1 below ground, 0 ground, 1+ raised);
+ * `bridge` lines are the bridges of `BridgeSample` again (a deck is built for those).
+ */
+export interface RoadNetSample {
+  id: string;
+  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd'; level: number; path: boolean; bridge: boolean }[];
+  /** centre lines, already cut at junctions, crossings and arrows */
+  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd'; level: number; bridge: boolean }[];
+  /** oneway arrows: `rot` in degrees clockwise from north */
+  arrows: { at: [number, number]; rot: number; level: number; bridge: boolean }[];
+  /** zebra crossings: the stripes, each a ring of four corners */
+  zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
+}
+
+/** The colours of a road at street scale, sRGB hex. */
+export interface RoadColours {
+  asphalt: string;
+  /** white paint: centre lines, arrows */
+  mark: string;
+  foot: string;
+  cycle: string;
+  /** the kerb beside the asphalt, at ground level and on a bridge */
+  kerb: string;
+  bridgeKerb: string;
+}
+
 /** One 3D landmark model (a low-poly GLB that stands in for the OpenStreetMap building(s) at its place). */
 export interface LandmarkSample {
   id: string;
@@ -311,6 +372,12 @@ export interface ExtensionHost {
   readonly windTurbines: TracksChannel<WindTurbineSample>;
   /** Channel for building footprints with their roof and height tags (`features/buildings3d/roofs-source.ts`, no layer). */
   readonly buildings: TracksChannel<BuildingSample>;
+  /** Channel for bridges (`features/bruecken3d/source.ts`, no layer). */
+  readonly bridges: TracksChannel<BridgeSample>;
+  /** Channel for the streets of the view (layer `strassenmarkierungen`, one sample): while the extension presents them, the flat roads step aside. */
+  readonly roads: TracksChannel<RoadNetSample>;
+  /** The elevation tiles (Terrarium, 512 px, `{base}/{z}/{x}/{y}.webp`) the terrain is drawn from: a part that stands things on the ground reads them itself. */
+  readonly elevationTiles: string;
   /** Channel for 3D landmark models (`features/landmarks/source.ts`, no layer: they are always drawn, in front of OSM buildings). */
   readonly landmarks: TracksChannel<LandmarkSample>;
   /** Replay mode: rewatching a past event as a 3D animation. */
@@ -329,6 +396,8 @@ export interface ExtensionHost {
   buildingHeightFactor(): number;
   /** True while the basemap is a dark one: models light their windows, lamps and signs then. */
   readonly mapDark: ReadonlySignal<boolean>;
+  /** The colours of roads at street scale on a dark and on a light map (`render/roadcolours.ts`): a bridge deck has the asphalt of the road it carries. */
+  readonly roadColours: Readonly<Record<'dark' | 'light', RoadColours>>;
   /** True while map place labels are on (basemap POIs or the "Orte und Läden" layer): the landmark badges follow it. */
   readonly landmarkLabels: ReadonlySignal<boolean>;
   /** MapLibre filter expression (tier <= limit at the current zoom and tilt): a landmark badge with `tier` 1 (biggest) .. 5 (smallest) shows when it holds. Same staggering as the places. */

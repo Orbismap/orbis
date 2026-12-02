@@ -1,18 +1,20 @@
 // Turns the road lines of the OpenFreeMap tiles (as queried from the map) into what the street-scale rendering draws:
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
+import { ROAD_COLOURS } from './roadcolours';
 import { cutLine, junctionZones, localFrame, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
-export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][] }
+/** bridge: a `brunnel=bridge` way (not just a raised `layer`): Orbis Pro stands a 3D deck on it, which carries the surface and the markings, so the flat ones leave out `br` features */
+export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][]; bridge?: boolean }
 /** mid: dash pattern of the centre line ('' none): a/b/c/d are rising dash lengths */
 export type Mid = '' | 'a' | 'b' | 'c' | 'd';
 /** pth: 1 for footways and cycle ways (no kerb) */
-export interface RoadProps { cls: string; rank: number; w: number; ow: number; mid: Mid; lv: number; pth: number }
+export interface RoadProps { cls: string; rank: number; w: number; ow: number; mid: Mid; lv: number; pth: number; br: number }
 export const PATH_CLASSES = ['foot', 'cycle', 'steps', 'ped'];
 export type RoadFC = FeatureCollection<LineString, RoadProps>;
-export type KerbFC = FeatureCollection<Polygon, { lv: number; c: string }>;
-export type MarkFC = FeatureCollection<LineString, { mid: Mid; lv: number }>;
+export type KerbFC = FeatureCollection<Polygon, { lv: number; c: string; br: number }>;
+export type MarkFC = FeatureCollection<LineString, { mid: Mid; lv: number; br: number }>;
 
 const SPEC: Record<string, { rank: number; w: number; mid: Mid }> = {
   // footways, cycle ways, steps, pedestrian streets: drawn under the roads, without kerb or markings
@@ -54,7 +56,7 @@ export const roadSpec = (cls: string, oneway: number) => {
 /** extra width of the kerb beyond the surface (metres): ground roads, and the middle of a bridge */
 export const GROUND_KERB = 1, BRIDGE_KERB = 2.4;
 /** kerb colours: normal road and bridge; the kerb blends from one to the other on the road leading to a bridge */
-export const KERB_GROUND = '#364058', KERB_BRIDGE = '#56627f';
+export const KERB_GROUND = ROAD_COLOURS.dark.kerb, KERB_BRIDGE = ROAD_COLOURS.dark.bridgeKerb;
 const TAPER = 14;
 const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 export const lerpColour = (a: string, b: string, t: number) => `#${hex(a).map((v, i) => Math.round(v + (hex(b)[i]! - v) * t).toString(16).padStart(2, '0')).join('')}`;
@@ -83,7 +85,7 @@ export function mergeChains(runs: Run[]): Run[] {
     if (!cur || cur.length !== 2 || cur[0] === cur[1]) continue;
     const [ia, ib] = cur as [number, number];
     const a = lines[ia], b = lines[ib];
-    if (!a || !b || a.r.cls !== b.r.cls || a.r.level !== b.r.level || a.r.oneway !== b.r.oneway) continue;
+    if (!a || !b || a.r.cls !== b.r.cls || a.r.level !== b.r.level || !!a.r.bridge !== !!b.r.bridge || a.r.oneway !== b.r.oneway) continue;
     const aEnd = endKey(a.pts[a.pts.length - 1]!) === k, bStart = endKey(b.pts[0]!) === k;
     let pts: XY[];
     if (aEnd && bStart) pts = [...a.pts, ...b.pts.slice(1)];
@@ -105,7 +107,7 @@ export function mergeChains(runs: Run[]): Run[] {
   return lines.filter((l): l is Run => !!l);
 }
 
-export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[] }> } {
+export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
   const fr = localFrame(lon0, lat0);
   // tiles overlap in their buffers: the same segment can arrive twice, so lines are cut where a segment was already seen
   const seen = new Set<string>();
@@ -130,7 +132,7 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
   const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec }));
   const roads: Feature<LineString, RoadProps>[] = lines.map(({ r, pts, spec }) => ({
     type: 'Feature', geometry: { type: 'LineString', coordinates: pts.map(fr.from) },
-    properties: { cls: r.cls, rank: spec.rank, w: spec.w, ow: r.oneway, mid: spec.mid, lv: r.level, pth: PATH_CLASSES.includes(r.cls) ? 1 : 0 },
+    properties: { cls: r.cls, rank: spec.rank, w: spec.w, ow: r.oneway, mid: spec.mid, lv: r.level, pth: PATH_CLASSES.includes(r.cls) ? 1 : 0, br: r.bridge ? 1 : 0 },
   }));
   // footways do not interrupt the markings of the roads they cross
   const roadIdx: number[] = [];
@@ -170,7 +172,7 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
     }
     return [e, [e[0] + dir[0] * TAPER, e[1] + dir[1] * TAPER]];
   };
-  const kerbs: Feature<Polygon, { lv: number; c: string }>[] = [];
+  const kerbs: Feature<Polygon, { lv: number; c: string; br: number }>[] = [];
   lines.forEach(({ r, pts, spec }, li) => {
     if (r.level < 1 || pts.length < 2 || PATH_CLASSES.includes(r.cls)) return;
     const unit = (a: XY, b: XY): XY => { const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; };
@@ -181,14 +183,14 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
     const from = lineLength([...head.slice(1).reverse(), pts[0]!]);
     const to = from + lineLength(pts);
     for (const q of kerbStrips(center, spec.w / 2, from, to, BRIDGE_KERB / 2, GROUND_KERB / 2, TAPER)) {
-      kerbs.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [q.ring.map(fr.from)] }, properties: { lv: r.level, c: lerpColour(KERB_BRIDGE, KERB_GROUND, q.t) } });
+      kerbs.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [q.ring.map(fr.from)] }, properties: { lv: r.level, c: lerpColour(KERB_BRIDGE, KERB_GROUND, q.t), br: r.bridge ? 1 : 0 } });
     }
   });
   // Zebra crossings where a footway crosses a street on the same level, along the footway (the layer drops those that OpenStreetMap maps itself)
   const CROSSED = new Set(['minor', 'tertiary', 'secondary', 'primary', 'trunk']);
   const roadList = lines.map((l, i) => ({ l, i })).filter(({ l }) => CROSSED.has(l.r.cls));
   const footList = lines.filter((l) => l.r.cls === 'foot');
-  const zebras: Feature<MultiPolygon, { lv: number; mid: number[] }>[] = [];
+  const zebras: Feature<MultiPolygon, { lv: number; mid: number[]; br: number }>[] = [];
   for (const c of pathCrossings(footList.map((l) => ({ pts: l.pts, level: l.r.level })), roadList.map(({ l }) => ({ pts: l.pts, level: l.r.level })))) {
     const road = roadList[c.road]!.l;
     const stripes = zebraStripes(c.p, c.dir, c.tan, road.spec.w / 2);
@@ -196,11 +198,11 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
     // the markings of the street stop around the crossing (the band reaches further along the street when the footway is slanted)
     const along = 1.5 + ((road.spec.w / 2) * Math.abs(c.dir[0] * c.tan[0] + c.dir[1] * c.tan[1])) / Math.max(0.3, Math.abs(c.dir[1] * c.tan[0] - c.dir[0] * c.tan[1])) + 0.8;
     addZone(roadList[c.road]!.i, c.roadS - along, c.roadS + along);
-    zebras.push({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: stripes.map((p) => [[...p, p[0]!].map(fr.from)]) }, properties: { lv: road.r.level, mid: fr.from(c.p) } });
+    zebras.push({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: stripes.map((p) => [[...p, p[0]!].map(fr.from)]) }, properties: { lv: road.r.level, mid: fr.from(c.p), br: road.r.bridge ? 1 : 0 } });
   }
   // Oneway arrows, placed here (not by the renderer) so that they only appear where there is space: not at junctions,
   // not on a crossing; and the dashes of a centre line stop around them.
-  const arrows: Feature<Point, { rot: number; lv: number }>[] = [];
+  const arrows: Feature<Point, { rot: number; lv: number; br: number }>[] = [];
   const ARROW_CLASSES = new Set(['primary', 'secondary', 'tertiary', 'minor']);
   const clear = (i: number, s: number, r: number) => !(zonesAll.get(i) ?? []).some(([a, b]) => a < s + r && b > s - r);
   lines.forEach(({ r, pts }, i) => {
@@ -211,13 +213,13 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
       const at = pointAlong(pts, s);
       if (!at) continue;
       addZone(i, s - 2.4, s + 2.4);
-      arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from(at.p) }, properties: { rot: Math.round((at.bearing + (r.oneway < 0 ? 180 : 0)) % 360), lv: r.level } });
+      arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from(at.p) }, properties: { rot: Math.round((at.bearing + (r.oneway < 0 ? 180 : 0)) % 360), lv: r.level, br: r.bridge ? 1 : 0 } });
     }
   });
-  const marks: Feature<LineString, { mid: Mid; lv: number }>[] = [];
+  const marks: Feature<LineString, { mid: Mid; lv: number; br: number }>[] = [];
   lines.forEach(({ r: r0, pts, spec }, i) => {
     if (!spec.mid || r0.level < 0) return;
-    for (const part of cutLine(pts, zonesAll.get(i) ?? [], 3)) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: part.map(fr.from) }, properties: { mid: spec.mid, lv: r0.level } });
+    for (const part of cutLine(pts, zonesAll.get(i) ?? [], 3)) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: part.map(fr.from) }, properties: { mid: spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 } });
   });
   return { arrows: { type: 'FeatureCollection', features: arrows }, zebras: { type: 'FeatureCollection', features: zebras }, kerbs: { type: 'FeatureCollection', features: kerbs }, roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
 }
