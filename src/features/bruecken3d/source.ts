@@ -68,7 +68,7 @@ export function waterwayLines(features: readonly Feature[]): UnderLine[] {
   for (const f of features) {
     const c = f.properties?.class;
     const clr = c === 'river' || c === 'canal' ? CLEARANCE.river : CLEARANCE.stream;
-    for (const line of partsOf(f)) out.push({ line, clr });
+    for (const line of partsOf(f)) out.push({ line, clr, water: true });
   }
   return out;
 }
@@ -85,7 +85,7 @@ export function waterAreas(features: readonly Feature[]): WaterArea[] {
 }
 
 /** what lies under the bridges: the ground lines and the water of the loaded tiles */
-export interface Under { lines?: readonly UnderLine[]; water?: readonly WaterArea[] }
+export interface Under { lines?: readonly UnderLine[]; water?: readonly WaterArea[]; areas?: readonly LngLat[][] }
 
 /**
  * Samples from tile features: pieces grouped by what they are, joined, linked to the pieces they meet. `ground` are the lines at ground level by
@@ -115,7 +115,7 @@ export function bridgeSamples(features: readonly Feature[], box: Box, ground: Re
       all.push({
         // both ends: two ways that fork from one node and have as many points are two bridges
         id: `${g.tunnel ? 't' : 'b'}${g.kind}${g.layer}:${Math.round(a[0] * 1e5)},${Math.round(a[1] * 1e5)}:${Math.round(z[0] * 1e5)},${Math.round(z[1] * 1e5)}:${line.length}`,
-        line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []], needs: [], approach: [null, null],
+        line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []], needs: [], approach: [null, null], area: null,
       });
     }
   }
@@ -148,6 +148,7 @@ export function bridgeSamples(features: readonly Feature[], box: Box, ground: Re
     // the ends of the bridges: a ramp that reaches one stops there (the stretch between two bridges is a link)
     const stops = new Set(bridges.flatMap((b) => [endKey(b.line[0]!), endKey(b.line[b.line.length - 1]!)]));
     for (const b of bridges) {
+      b.area = areaOf(b.line, under.areas ?? []);
       b.needs = needs.get(b.id) ?? [];
       b.approach = [b.grounded[0] ? approachAt(b.line, 0, ground, kx, ky, stops) : null, b.grounded[1] ? approachAt(b.line, 1, ground, kx, ky, stops) : null];
     }
@@ -176,6 +177,28 @@ export function linkBridges(samples: BridgeSample[], ground: ReadonlyMap<string,
   }
 }
 
+/** The outline of the bridge area the middle of a bridge's line lies in (the half way point by length), or null. */
+export function areaOf(line: readonly LngLat[], areas: readonly LngLat[][]): [number, number][] | null {
+  if (!areas.length || line.length < 2) return null;
+  const k = Math.cos((line[0]![1] * Math.PI) / 180);
+  const seg = line.slice(1).map((c, i) => Math.hypot((c[0] - line[i]![0]) * k, c[1] - line[i]![1]));
+  let half = seg.reduce((a, b) => a + b, 0) / 2;
+  let mid: LngLat = line[0]!;
+  for (let i = 0; i < seg.length; i++) {
+    if (half <= seg[i]!) { const t = seg[i]! ? half / seg[i]! : 0; mid = [line[i]![0] + (line[i + 1]![0] - line[i]![0]) * t, line[i]![1] + (line[i + 1]![1] - line[i]![1]) * t]; break; }
+    half -= seg[i]!;
+  }
+  for (const ring of areas) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i]!, [xj, yj] = ring[j]!;
+      if (yi > mid[1] !== yj > mid[1] && mid[0] < ((xj - xi) * (mid[1] - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) return ring.map((c) => [c[0], c[1]]);
+  }
+  return null;
+}
+
 /** how often the tiles are read again for open bridge ends (a bridge of 7 km crosses four tiles) */
 const COMPLETE_ROUNDS = 5;
 /** most tiles read for the ends of bridges, besides those of the view */
@@ -189,7 +212,7 @@ export function bridgesOfTiles(tiles: readonly TileData[], box: Box): { shown: B
   const bridges = tiles.flatMap((t) => t.bridges);
   if (!bridges.length) return { shown: [], more: [] };
   const atGround = tiles.flatMap((t) => t.ground);
-  const shown = bridgeSamples(bridges, box, groundEnds(atGround), { lines: [...groundLines(atGround), ...waterwayLines(tiles.flatMap((t) => t.waterway))], water: waterAreas(tiles.flatMap((t) => t.water)) })
+  const shown = bridgeSamples(bridges, box, groundEnds(atGround), { lines: [...groundLines(atGround), ...waterwayLines(tiles.flatMap((t) => t.waterway))], water: waterAreas(tiles.flatMap((t) => t.water)), areas: tiles.flatMap((t) => t.areas ?? []) })
     .filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
   // the ends that are cut off at a tile edge (not on the ground, not met by another bridge)
   const more = new Map<string, [number, number]>();
@@ -243,7 +266,7 @@ export function startBridgeSource(ml: MlMap): () => void {
     const lacking = [...wanted.values()].filter(([x, y]) => !cachedTile(x, y));
     if (lacking.length) void Promise.all(lacking.map(([x, y]) => loadTile(x, y))).then(() => { if (!dead) schedule(); });
     let sum = 0;
-    for (const b of shown) sum = (sum + hash(`${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}`)) >>> 0;
+    for (const b of shown) sum = (sum + hash(`${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}|${b.area?.length ?? 0}`)) >>> 0;
     const sig = `${shown.length}:${sum}`;
     if (published && sig === lastSig) return;
     lastSig = sig;

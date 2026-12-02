@@ -21,8 +21,8 @@ const SIDEWALK_GAP_M = 16;
 const PARAPET_RUN_M = 15;
 /** how steep the ramp on the road beyond a raised end comes down (rise per metre) */
 const RAMP_GRADE = 0.06;
-/** a ramp is built where the end of the deck stands this high over the ground (m) */
-const RAMP_FROM_M = 0.5;
+/** a ramp is built where the end of the deck stands this high over the street (m): even a step of a few centimetres is ramped over, the street meets the deck */
+const RAMP_FROM_M = 0.04;
 
 /** what a build is made of: the bridges, the streets (or none), the place all is measured from, the colours */
 export interface SceneInput { items: readonly BridgeSample[]; net: RoadNetSample | null; origin: [number, number]; pal: Palette }
@@ -88,6 +88,8 @@ export interface Piece {
   right: number[];
   wallL: boolean[];
   wallR: boolean[];
+  /** the outline of the bridge area it lies in (local metres), or null */
+  area?: XY[] | null;
 }
 
 /** points of the decks in a grid of cells, to find the deck beside, over or under a place */
@@ -268,7 +270,7 @@ function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, number]) =>
     b, p, s, ground: g, n, t: n.map(([x, y]) => [y, -x] as XY), half, thick: THICKNESS[b.kind], z: [],
     // the half widths along the miter normals of deck.ts: a corner is as wide as a straight
     left: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)), right: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)),
-    wallL: p.map(() => true), wallR: p.map(() => true),
+    wallL: p.map(() => true), wallR: p.map(() => true), area: b.area ? b.area.map(toLocal) : null,
   };
 }
 
@@ -395,6 +397,7 @@ export function joinSideBySide(pieces: Piece[]) {
     });
   });
   pieces.forEach((pc, k) => { pc.z = raise[k]!; });
+  fitToAreas(pieces);
   clearOverlaps(pieces);
   pieces.forEach((pc) => {
     // a short stretch of parapet between two joined ones is a stub: left out
@@ -410,6 +413,49 @@ export function joinSideBySide(pieces: Piece[]) {
       }
     }
   });
+}
+
+/** a deck reaches out to its area's outline up to this far beyond its own edge, and is narrowed to it down to this share of its width (m, share) */
+const AREA_REACH_M = 25;
+const AREA_LEAST = 0.6;
+
+/** how far from (x, y) along (dx, dy) the outline is crossed first, or Infinity */
+function toOutline(ring: readonly XY[], x: number, y: number, dx: number, dy: number): number {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j]!, [bx, by] = ring[i]!;
+    const ex = bx - ax, ey = by - ay;
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((ax - x) * ey - (ay - y) * ex) / den;
+    const u = ((ax - x) * dy - (ay - y) * dx) / den;
+    if (t > 0 && u >= 0 && u <= 1) best = Math.min(best, t);
+  }
+  return best;
+}
+
+/**
+ * A bridge mapped as an area too: on every side where a deck has its own edge (no deck beside it), the deck reaches out to the outline (the
+ * sidewalks and the structure the map draws), its parapet standing there; where the outline is narrower, the deck is narrowed to it.
+ */
+export function fitToAreas(pieces: Piece[]) {
+  for (const pc of pieces) {
+    const ring = pc.area;
+    if (!ring || ring.length < 4) continue;
+    pc.p.forEach(([x, y], i) => {
+      const [nx, ny] = pc.n[i]!;
+      // the half widths are along the corner's miter: the share of a straight one
+      const miter = pc.left[i]! / pc.half;
+      for (const side of [1, -1]) {
+        const own = side > 0 ? pc.wallL[i] : pc.wallR[i];
+        if (!own) continue;
+        const d = toOutline(ring, x, y, nx * side, ny * side);
+        if (!Number.isFinite(d) || d > pc.half + AREA_REACH_M) continue;
+        const reach = Math.max(pc.half * AREA_LEAST, d) * miter;
+        if (side > 0) pc.left[i] = reach; else pc.right[i] = reach;
+      }
+    });
+  }
 }
 
 /** a parapet this far inside another deck's edge stands on that deck (m) */

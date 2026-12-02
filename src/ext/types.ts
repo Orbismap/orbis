@@ -194,6 +194,8 @@ export interface BridgeSample {
   needs: { from: number; to: number; clr: number; on: 'line' | 'water' }[];
   /** a bridge: the road or track at ground level that goes on from the start and from the end (starting there, [lng, lat]); the ramp up to the deck is built along it */
   approach: [[number, number][] | null, [number, number][] | null];
+  /** a bridge mapped as an area too (`man_made=bridge`): its outline [lng, lat], which the deck fills out to (the sidewalks, the width of the structure); null: none */
+  area: [number, number][] | null;
 }
 
 /**

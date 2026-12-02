@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
 import { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacing, placePiers, type Piece } from './bruecken';
+import { fitToAreas } from './scene';
 import { densify, sideNormals, type XY } from './deck';
 
 /** a straight deck along x at y, `h` over the ground */
@@ -136,5 +137,16 @@ describe('linkProfile', () => {
     expect(z[0]).toBeCloseTo(4.6);
     expect(z[z.length - 1]).toBeCloseTo(4);
     z.forEach((v, i) => i && expect(v).toBeLessThanOrEqual(z[i - 1]! + 1e-9));
+  });
+});
+
+describe('bridge areas', () => {
+  it('a deck fills out to its mapped outline (sidewalks), and is narrowed where the outline is narrower', () => {
+    const pc = piece('a', 0, { width: 9 });
+    // 13 m to the north, 2.5 m (narrower than the deck's 4.5) to the south
+    pc.area = [[-5, -2.5], [305, -2.5], [305, 13], [-5, 13]];
+    fitToAreas([pc]);
+    expect(pc.left[20]).toBeCloseTo(13);
+    expect(pc.right[20]).toBeCloseTo(4.5 * 0.6);
   });
 });

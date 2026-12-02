@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { endKey } from './chains';
-import { bridgeLook, bridgeSamples, groundEnds, groundLines } from './source';
+import { bridgeLook, bridgeSamples, groundEnds, groundLines, areaOf } from './source';
 
 const feature = (props: Record<string, unknown>, coordinates: number[][]) => ({ properties: props, geometry: { type: 'LineString', coordinates } });
 const BOX: [number, number, number, number] = [13, 52, 13.01, 52.01];
@@ -95,5 +95,13 @@ describe('bridge ids', () => {
     const ids = bridgeSamples([a, b, c], BOX).map((s) => s.id);
     expect(ids).toHaveLength(3);
     expect(new Set(ids).size).toBe(3);
+  });
+});
+
+describe('bridge areas', () => {
+  it('finds the area a bridge lies in by the middle of its line', () => {
+    const ring: [number, number][] = [[13.398, 52.517], [13.4, 52.517], [13.4, 52.518], [13.398, 52.518], [13.398, 52.517]];
+    expect(areaOf([[13.3985, 52.5175], [13.3995, 52.5175]], [ring])).not.toBeNull();
+    expect(areaOf([[13.5, 52.5175], [13.501, 52.5175]], [ring])).toBeNull();
   });
 });

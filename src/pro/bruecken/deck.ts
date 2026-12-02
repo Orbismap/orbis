@@ -242,8 +242,16 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
       const kerbL = wallL[i] && wallL[j], kerbR = wallR[i] && wallR[j];
       const [li, lj, ri, rj] = [kerbL ? cw : L[i]!, kerbL ? cw : L[j]!, kerbR ? cw : R[i]!, kerbR ? cw : R[j]!];
       out.quad(at(i, li, zi), at(i, -ri, zi), at(j, -rj, zj), at(j, lj, zj), surface, UP);
-      if (kerbL) out.quad(at(i, L[i]!, zi), at(i, cw, zi), at(j, cw, zj), at(j, L[j]!, zj), C.kerb, UP);
-      if (kerbR) out.quad(at(i, -cw, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -cw, zj), C.kerb, UP);
+      // the kerb, and beyond it (a deck filled out to its mapped area) a sidewalk up to the parapet
+      const kerbTo = (h: number) => Math.min(h, w);
+      if (kerbL) {
+        out.quad(at(i, kerbTo(L[i]!), zi), at(i, cw, zi), at(j, cw, zj), at(j, kerbTo(L[j]!), zj), C.kerb, UP);
+        if (L[i]! > w + 0.05 || L[j]! > w + 0.05) out.quad(at(i, Math.max(w, L[i]!), zi), at(i, w, zi), at(j, w, zj), at(j, Math.max(w, L[j]!), zj), C.path, UP);
+      }
+      if (kerbR) {
+        out.quad(at(i, -cw, zi), at(i, -kerbTo(R[i]!), zi), at(j, -kerbTo(R[j]!), zj), at(j, -cw, zj), C.kerb, UP);
+        if (R[i]! > w + 0.05 || R[j]! > w + 0.05) out.quad(at(i, -w, zi), at(i, -Math.max(w, R[i]!), zi), at(j, -Math.max(w, R[j]!), zj), at(j, -w, zj), C.path, UP);
+      }
     } else out.quad(at(i, L[i]!, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, L[j]!, zj), surface, UP);
     if (input.solid) {
       // a ramp: walls down into the ground

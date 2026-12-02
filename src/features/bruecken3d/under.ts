@@ -8,7 +8,8 @@ import { endKey, type LngLat } from './chains';
 /** a stretch of a bridge's line (metres from its start) and the headroom under the deck it needs, metres above the ground */
 export interface Need { from: number; to: number; clr: number; on: 'line' | 'water' }
 /** a line at ground level the bridge may cross, and the headroom it needs */
-export interface UnderLine { line: readonly LngLat[]; clr: number }
+/** a line under a bridge: a road or railway, or a river (`water`: the headroom is over water, which a short city bridge spans flat) */
+export interface UnderLine { line: readonly LngLat[]; clr: number; water?: boolean }
 /** a water area: its rings (outer and holes, even-odd) */
 export type WaterArea = readonly (readonly LngLat[])[];
 
@@ -47,12 +48,12 @@ export function stations(line: readonly LngLat[], kx: number, ky: number): numbe
 
 /** Segments of the lines under, in a grid of cells, so that a bridge looks only at those near it. */
 export class LineIndex {
-  private cells = new Map<string, { ax: number; ay: number; bx: number; by: number; clr: number }[]>();
+  private cells = new Map<string, { ax: number; ay: number; bx: number; by: number; clr: number; water?: boolean }[]>();
   constructor(lines: readonly UnderLine[], private kx: number, private ky: number, private cell = 80) {
     for (const u of lines) {
       for (let i = 1; i < u.line.length; i++) {
         const a = u.line[i - 1]!, b = u.line[i]!;
-        const seg = { ax: a[0] * kx, ay: a[1] * ky, bx: b[0] * kx, by: b[1] * ky, clr: u.clr };
+        const seg = { ax: a[0] * kx, ay: a[1] * ky, bx: b[0] * kx, by: b[1] * ky, clr: u.clr, water: u.water };
         for (const k of this.keys(seg.ax, seg.ay, seg.bx, seg.by)) (this.cells.get(k) ?? this.cells.set(k, []).get(k)!).push(seg);
       }
     }
@@ -65,8 +66,8 @@ export class LineIndex {
   }
 
   /** The places (m along the line) where `line` crosses a line of the index, with the headroom each needs. */
-  crossings(line: readonly LngLat[]): { s: number; clr: number }[] {
-    const out: { s: number; clr: number }[] = [];
+  crossings(line: readonly LngLat[]): { s: number; clr: number; water: boolean }[] {
+    const out: { s: number; clr: number; water: boolean }[] = [];
     let s0 = 0;
     for (let i = 1; i < line.length; i++) {
       const ax = line[i - 1]![0] * this.kx, ay = line[i - 1]![1] * this.ky, bx = line[i]![0] * this.kx, by = line[i]![1] * this.ky;
@@ -77,7 +78,7 @@ export class LineIndex {
           if (seen.has(g)) continue;
           seen.add(g);
           const t = segmentHit(ax, ay, bx, by, g.ax, g.ay, g.bx, g.by);
-          if (t !== null) out.push({ s: s0 + t * len, clr: g.clr });
+          if (t !== null) out.push({ s: s0 + t * len, clr: g.clr, water: !!g.water });
         }
       }
       s0 += len;
@@ -168,7 +169,7 @@ export function bridgeNeeds(pieces: readonly NeedPiece[], under: LineIndex | nul
     const len = s[s.length - 1]!;
     lengths.set(p.id, len);
     const needs: Need[] = [];
-    if (under) for (const c of under.crossings(p.line)) needs.push({ from: Math.max(0, c.s - CROSS_HALF_M), to: Math.min(len, c.s + CROSS_HALF_M), clr: c.clr, on: 'line' });
+    if (under) for (const c of under.crossings(p.line)) needs.push({ from: Math.max(0, c.s - CROSS_HALF_M), to: Math.min(len, c.s + CROSS_HALF_M), clr: c.clr, on: c.water ? 'water' : 'line' });
     out.set(p.id, needs);
     if (water) wet.set(p.id, wetStretches(p.line, water, kx, ky));
   }

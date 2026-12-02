@@ -30,6 +30,8 @@ export interface TileData {
   water: Feature[];
   /** rivers, canals, brooks (not those in a culvert) */
   waterway: Feature[];
+  /** the outlines of bridges mapped as areas (`man_made=bridge`), those whole in the tile (one cut at its edge is whole in the next) */
+  areas?: LngLat[][];
 }
 
 const cache = new Map<string, TileData>();
@@ -66,10 +68,28 @@ export function decodeTile(data: Uint8Array, x: number, y: number, z = TILE_ZOOM
       into({ properties: f.properties, geometry: g.geometry as unknown as Feature['geometry'] });
     }
   };
-  read('transportation', (f) => { const b = f.properties?.brunnel; (b === 'bridge' || b === 'tunnel' ? out.bridges : out.ground).push(f); });
+  const [w, n] = tileCorner(x, y, z), [e, s] = tileCorner(x + 1, y + 1, z);
+  const inside = (c: number[]) => c[0]! >= w && c[0]! <= e && c[1]! >= s && c[1]! <= n;
+  out.areas = [];
+  read('transportation', (f) => {
+    const b = f.properties?.brunnel;
+    if (f.properties?.class === 'bridge') {
+      const g = f.geometry;
+      const polys = g.type === 'Polygon' ? [g.coordinates as number[][][]] : g.type === 'MultiPolygon' ? (g.coordinates as number[][][][]) : [];
+      for (const poly of polys) if (poly[0] && poly[0].length >= 4 && poly[0].every(inside)) out.areas!.push(poly[0].map((c) => [c[0]!, c[1]!] as LngLat));
+      return;
+    }
+    (b === 'bridge' || b === 'tunnel' ? out.bridges : out.ground).push(f);
+  });
   read('water', (f) => out.water.push(f));
   read('waterway', (f) => { if (f.properties?.brunnel !== 'tunnel') out.waterway.push(f); });
   return out;
+}
+
+/** the north-west corner of a tile [lng, lat] */
+function tileCorner(x: number, y: number, z: number): [number, number] {
+  const n = 2 ** z;
+  return [(x / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI];
 }
 
 /** Loads a tile (once; a failed one is tried again after a while). Resolves when it is in the cache, or has failed. */
