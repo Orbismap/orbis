@@ -231,11 +231,14 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     const [zi, zj] = [top[i]!, top[j]!];
     const out3 = [nm[i]![0], nm[i]![1], 0], in3 = [-nm[i]![0], -nm[i]![1], 0];
     if (kind === 'road' && w > 1.6) {
-      // the asphalt of the carriageway, the light kerb of a bridge either side of it (as the flat road markings draw a bridge)
+      // the asphalt of the carriageway, the light kerb of a bridge on the sides that are the bridge's edge (as the flat road markings draw a bridge);
+      // where the deck was widened to meet the one beside it, that side has no kerb and the widening is road
       const cw = w - 0.7;
-      out.quad(at(i, cw, zi), at(i, -cw, zi), at(j, -cw, zj), at(j, cw, zj), surface, UP);
-      out.quad(at(i, L[i]!, zi), at(i, cw, zi), at(j, cw, zj), at(j, L[j]!, zj), C.kerb, UP);
-      out.quad(at(i, -cw, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -cw, zj), C.kerb, UP);
+      const kerbL = wallL[i] && wallL[j], kerbR = wallR[i] && wallR[j];
+      const [li, lj, ri, rj] = [kerbL ? cw : L[i]!, kerbL ? cw : L[j]!, kerbR ? cw : R[i]!, kerbR ? cw : R[j]!];
+      out.quad(at(i, li, zi), at(i, -ri, zi), at(j, -rj, zj), at(j, lj, zj), surface, UP);
+      if (kerbL) out.quad(at(i, L[i]!, zi), at(i, cw, zi), at(j, cw, zj), at(j, L[j]!, zj), C.kerb, UP);
+      if (kerbR) out.quad(at(i, -cw, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -cw, zj), C.kerb, UP);
     } else out.quad(at(i, L[i]!, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, L[j]!, zj), surface, UP);
     if (input.solid) {
       // a ramp: walls down into the ground

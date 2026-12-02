@@ -7,13 +7,13 @@ import type { BridgeSample } from '../../ext/types';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
+import { cachedTile, loadTile, tileBeyond, tileKey, tilesCovering, type Feature, type TileData } from './tiles';
 import { approachAt, bridgeNeeds, CLEARANCE, frameAt, LineIndex, waterIndex, type UnderLine, type WaterArea } from './under';
 
 const SOURCE = 'ofm';
 /** bridges and tunnels are modelled from here on (the street-scale rendering starts about here too) */
 export const BRIDGE_MIN_ZOOM = 14.5;
 const SCAN_DELAY_MS = 250;
-const MAX_WAIT_MS = 1500;
 const MARGIN = 0.25;
 const MAX_BRIDGES = 600;
 const RAIL_WIDTH_M = 4.6;
@@ -24,7 +24,6 @@ const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; 
 
 type Kind = BridgeSample['kind'];
 interface Group { kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][] }
-type Feature = { properties?: Record<string, unknown> | null; geometry: { type: string; coordinates: unknown } };
 
 /** The kind, deck width and centre line pattern of a `transportation` feature, or null for what is not modelled (ferries, aerialways, subway tunnels, footway tunnels …). */
 export function bridgeLook(p: Record<string, unknown>, tunnel = false): { kind: Kind; widthM: number; mid: BridgeSample['mid'] } | null {
@@ -175,15 +174,42 @@ export function linkBridges(samples: BridgeSample[], ground: ReadonlyMap<string,
   }
 }
 
+/** how often the tiles are read again for open bridge ends (a bridge of 7 km crosses four tiles) */
+const COMPLETE_ROUNDS = 5;
+/** most tiles read for the ends of bridges, besides those of the view */
+const MAX_EXTRA_TILES = 14;
+
+/**
+ * The bridges of a set of tiles. Where one is cut off at a tile edge and the tile beyond is not among them, that tile is asked for (`more`): the
+ * caller loads it and asks again, until the bridge is whole.
+ */
+export function bridgesOfTiles(tiles: readonly TileData[], box: Box): { shown: BridgeSample[]; more: [number, number][] } {
+  const bridges = tiles.flatMap((t) => t.bridges);
+  if (!bridges.length) return { shown: [], more: [] };
+  const atGround = tiles.flatMap((t) => t.ground);
+  const shown = bridgeSamples(bridges, box, groundEnds(atGround), { lines: [...groundLines(atGround), ...waterwayLines(tiles.flatMap((t) => t.waterway))], water: waterAreas(tiles.flatMap((t) => t.water)) })
+    .filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
+  // the ends that are cut off at a tile edge (not on the ground, not met by another bridge)
+  const more = new Map<string, [number, number]>();
+  for (const b of shown) {
+    if (b.tunnel) continue;
+    for (const end of [0, 1] as const) {
+      if (b.grounded[end] || b.joins[end].length) continue;
+      const n = b.line.length;
+      const t = end === 0 ? tileBeyond(b.line[0]!, b.line[1]!) : tileBeyond(b.line[n - 1]!, b.line[n - 2]!);
+      if (t) more.set(tileKey(t[0], t[1]), t);
+    }
+  }
+  return { shown, more: [...more.values()] };
+}
+
 /** Publishes the bridges and tunnels of the view on the channel while it runs (the layer `bruecken` starts it); returns the function that stops it. */
 export function startBridgeSource(ml: MlMap): () => void {
   let dead = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let published = false;
-  let waitingSince = 0;
   let lastSig = '';
   let covered: Box | undefined;
-
   const clear = () => {
     if (published) { published = false; lastSig = ''; covered = undefined; bridgesChannel.reset(); }
   };
@@ -191,24 +217,29 @@ export function startBridgeSource(ml: MlMap): () => void {
     timer = undefined;
     if (dead) return;
     if (ml.getZoom() < BRIDGE_MIN_ZOOM || !ml.getSource(SOURCE)) { clear(); return; }
-    const now = performance.now();
-    if (!ml.isSourceLoaded(SOURCE)) {
-      waitingSince ||= now;
-      if (now - waitingSince < MAX_WAIT_MS) { schedule(); return; }
-    }
-    waitingSince = 0;
     const view = reachBox(ml);
     const padW = (view[2] - view[0]) * MARGIN, padH = (view[3] - view[1]) * MARGIN;
     const box: Box = [view[0] - padW, view[1] - padH, view[2] + padW, view[3] + padH];
-    const features = ml.querySourceFeatures(SOURCE, { sourceLayer: 'transportation', filter: ['in', ['get', 'brunnel'], ['literal', ['bridge', 'tunnel']]] }) as unknown as Feature[];
+    const wanted = new Map(tilesCovering(box).map((t) => [tileKey(t[0], t[1]), t] as const));
+    const inView = [...wanted.values()];
+    /** the tiles beyond the view that bridges are cut off at (found again at every scan: the tiles are cached) */
+    const extra = new Map<string, [number, number]>();
+    // the tiles of the view first: nothing is published until they are there
+    const missingView = inView.filter(([x, y]) => !cachedTile(x, y));
+    if (missingView.length) { void Promise.all(missingView.map(([x, y]) => loadTile(x, y))).then(() => { if (!dead) schedule(); }); return; }
     let shown: BridgeSample[] = [];
-    if (features.length) {
-      const atGround = ml.querySourceFeatures(SOURCE, { sourceLayer: 'transportation', filter: ['all', ['!=', ['get', 'brunnel'], 'bridge'], ['!=', ['get', 'brunnel'], 'tunnel']] }) as unknown as Feature[];
-      const water = ml.querySourceFeatures(SOURCE, { sourceLayer: 'water' }) as unknown as Feature[];
-      const waterways = ml.querySourceFeatures(SOURCE, { sourceLayer: 'waterway', filter: ['!=', ['get', 'brunnel'], 'tunnel'] }) as unknown as Feature[];
-      shown = bridgeSamples(features, box, groundEnds(atGround), { lines: [...groundLines(atGround), ...waterwayLines(waterways)], water: waterAreas(water) })
-        .filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
+    for (let round = 0; round < COMPLETE_ROUNDS; round++) {
+      const have = [...wanted.values()].map(([x, y]) => cachedTile(x, y)).filter((t): t is TileData => !!t);
+      const r = bridgesOfTiles(have, box);
+      shown = r.shown;
+      const fresh = r.more.filter(([x, y]) => !wanted.has(tileKey(x, y)) && extra.size < MAX_EXTRA_TILES);
+      if (!fresh.length) break;
+      for (const t of fresh) { wanted.set(tileKey(t[0], t[1]), t); extra.set(tileKey(t[0], t[1]), t); }
+      // the new ones are not here yet: they are loaded, and the scan runs again when they are
+      if (fresh.some(([x, y]) => !cachedTile(x, y))) break;
     }
+    const lacking = [...wanted.values()].filter(([x, y]) => !cachedTile(x, y));
+    if (lacking.length) void Promise.all(lacking.map(([x, y]) => loadTile(x, y))).then(() => { if (!dead) schedule(); });
     let sum = 0;
     for (const b of shown) sum = (sum + hash(`${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}`)) >>> 0;
     const sig = `${shown.length}:${sum}`;
@@ -220,14 +251,11 @@ export function startBridgeSource(ml: MlMap): () => void {
   };
   const schedule = () => { if (timer === undefined) timer = setTimeout(scan, SCAN_DELAY_MS); };
   const onMoveEnd = () => { if (!covered || !boxInside(covered, reachBox(ml))) schedule(); };
-  const onSource = (e: { sourceId?: string }) => { if (e.sourceId === SOURCE) schedule(); };
-  ml.on('sourcedata', onSource as never);
   ml.on('moveend', onMoveEnd);
   schedule();
   return () => {
     dead = true;
     clearTimeout(timer);
-    ml.off('sourcedata', onSource as never);
     ml.off('moveend', onMoveEnd);
     bridgesChannel.reset();
   };
