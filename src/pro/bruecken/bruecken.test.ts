@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
-import { joinSideBySide, pierSpacing, placePiers, type Piece } from './bruecken';
+import { alignCompanions, joinSideBySide, pierSpacing, placePiers, type Piece } from './bruecken';
 import { densify, sideNormals, type XY } from './deck';
 
 /** a straight deck along x at y, `h` over the ground */
@@ -44,5 +44,45 @@ describe('placePiers', () => {
   it('stands the piers of joined decks in line', () => {
     const [a, b] = placePiers([piece('a', 7, { len: 320 }), piece('b', -7)]);
     for (const d of b!) expect(a!.some((e) => Math.abs(e - d) < 1)).toBe(true);
+  });
+});
+
+describe('alignCompanions', () => {
+  it('puts a footway along a road at the height of the road, not on a profile of its own', () => {
+    const road = piece('r', 0, { h: 62 }), walk = piece('w', 8, { h: 40, width: 2.8, kind: 'path' });
+    alignCompanions([road, walk]);
+    walk.z.forEach((z) => expect(z).toBeCloseTo(62));
+  });
+  it('lets a footway that leaves the road go back to its own height, over a stretch', () => {
+    const road = piece('r', 0, { h: 62, len: 150 }), walk = piece('w', 8, { h: 40, width: 2.8, kind: 'path', len: 300 });
+    alignCompanions([road, walk]);
+    expect(walk.z[0]).toBeCloseTo(62);
+    expect(walk.z[walk.z.length - 1]).toBeCloseTo(40);
+    for (let i = 1; i < walk.z.length; i++) expect(Math.abs(walk.z[i]! - walk.z[i - 1]!)).toBeLessThan(7);
+  });
+  it('leaves a footway alone that is far from every road, or on another layer', () => {
+    const road = piece('r', 0, { h: 62 }), far = piece('f', 60, { h: 40, kind: 'path' }), other = piece('o', 8, { h: 40, kind: 'path' });
+    other.b.layer = 2;
+    alignCompanions([road, far, other]);
+    expect(far.z[0]).toBeCloseTo(40);
+    expect(other.z[0]).toBeCloseTo(40);
+  });
+});
+
+describe('joinSideBySide, a footway beside a road', () => {
+  it('joins it to the road over a gap of a dozen metres, the footway reaching to the road\'s edge, the road as it is', () => {
+    const road = piece('r', 0, { h: 62 }), walk = piece('w', 16, { h: 62, width: 2.8, kind: 'path' });
+    joinSideBySide([road, walk]);
+    const i = 20;
+    // 16 m between the middles, the road's half width 4.5: the footway reaches over 11.5 m to its edge
+    expect(walk.right[i]).toBeCloseTo(16 - 4.5 + 0.05, 1);
+    expect(walk.wallR[i]).toBe(false);
+    expect(road.left[i]).toBeCloseTo(4.5, 1);
+    expect(road.wallL[i]).toBe(false);
+  });
+  it('leaves a footway far from the road alone', () => {
+    const road = piece('r', 0, { h: 62 }), walk = piece('w', 40, { h: 62, width: 2.8, kind: 'path' });
+    joinSideBySide([road, walk]);
+    expect(walk.wallR.every(Boolean)).toBe(true);
   });
 });

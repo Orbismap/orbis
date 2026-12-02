@@ -79,6 +79,18 @@ describe('easeCurves', () => {
 });
 
 describe('roundLine', () => {
+  it('does not swing a long stretch out to the side because a short one beside it turns', () => {
+    // a point every 15 m, then 940 m on without one: the stretch has to stay on its straight line
+    const a: XY = [0, 0], b: XY = [15, 0], c: XY = [15 + 940 * Math.cos(0.35), 940 * Math.sin(0.35)];
+    const out = roundLine([a, b, c]);
+    const dx = c[0] - b[0], dy = c[1] - b[1], l = Math.hypot(dx, dy);
+    // distance of every point to the straight stretch b-c, and to the line a-b extended
+    for (const q of out) {
+      const t = Math.max(0, Math.min(1, ((q[0] - b[0]) * dx + (q[1] - b[1]) * dy) / (l * l)));
+      const toBC = Math.hypot(q[0] - (b[0] + dx * t), q[1] - (b[1] + dy * t));
+      expect(Math.min(toBC, Math.abs(q[1]))).toBeLessThan(2);
+    }
+  });
   it('rounds a bend into short turns and leaves a straight line alone', () => {
     expect(roundLine([[0, 0], [50, 0], [100, 0]])).toHaveLength(3);
     const bent = roundLine([[0, 0], [50, 0], [80, 30]]);

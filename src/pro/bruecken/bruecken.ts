@@ -26,6 +26,8 @@ const TERRAIN_STEP_M = 0.75;
 const ORIGIN_RESET_M = 4000;
 /** decks side by side are joined where their heights differ by less than this (m) */
 const JOIN_STEP_M = 1.5;
+/** a footway beside a road is joined to it over a gap up to this (m) */
+const SIDEWALK_GAP_M = 16;
 /** a parapet between two joined stretches shorter than this is left out (m) */
 const PARAPET_RUN_M = 15;
 /** how steep the ramp on the road beyond a raised end comes down (rise per metre) */
@@ -81,7 +83,7 @@ class Grid<T extends { x: number; y: number }> {
   }
 }
 
-interface DeckPoint { x: number; y: number; z: number; half: number; layer: number; piece: number; i: number; tx: number; ty: number; rail: boolean }
+interface DeckPoint { x: number; y: number; z: number; half: number; layer: number; piece: number; i: number; tx: number; ty: number; rail: boolean; path?: boolean }
 
 export class BrueckenPart implements StagePart {
   readonly object = new THREE.Group();
@@ -270,7 +272,7 @@ export class BrueckenPart implements StagePart {
         pc.z = z.get(pc.b.id) ?? pc.ground.map((g) => g + 0.12);
         pc.p.forEach(([x, y], i) => solved.add({ x, y, z: pc.z[i]!, half: pc.half, layer: pc.b.layer, piece: k, i, tx: pc.t[i]![0], ty: pc.t[i]![1], rail: pc.b.kind === 'rail' }));
       }
-    }
+    }    alignCompanions(pieces);
   }
 
   private clearMesh() {
@@ -317,6 +319,53 @@ export class BrueckenPart implements StagePart {
   }
 }
 
+/** a footway within this of a road runs along it (m) */
+const COMPANION_M = 22;
+/** over this much of its length (share) it must run along a road to be taken as its sidewalk */
+const COMPANION_SHARE = 0.5;
+/** where a sidewalk leaves its road, the height it took from it fades out over this long (m) */
+const COMPANION_FADE_M = 60;
+
+/**
+ * A footway or cycle way that runs along a road of the same layer is its sidewalk: it is as high as the road, not on a profile of its own (it
+ * would climb faster, and stand some 40 m over the road at the foot of a long bridge). Where it leaves the road, the height it took fades into
+ * its own over COMPANION_FADE_M. Heights are those of the road's top.
+ */
+export function alignCompanions(pieces: Piece[]) {
+  const roads = new Grid<{ x: number; y: number; z: number; layer: number }>(30);
+  let any = false;
+  for (const pc of pieces) {
+    if (pc.b.kind !== 'road') continue;
+    any = true;
+    pc.p.forEach(([x, y], i) => roads.add({ x, y, z: pc.z[i]!, layer: pc.b.layer }));
+  }
+  if (!any) return;
+  for (const pc of pieces) {
+    if (pc.b.kind !== 'path') continue;
+    const n = pc.p.length;
+    const delta: (number | null)[] = pc.p.map(([x, y], i) => {
+      let best: { d: number; z: number } | null = null;
+      for (const o of roads.near(x, y, COMPANION_M)) {
+        if (o.layer !== pc.b.layer) continue;
+        const d = Math.hypot(o.x - x, o.y - y);
+        if (!best || d < best.d) best = { d, z: o.z };
+      }
+      return best ? best.z - pc.z[i]! : null;
+    });
+    const covered: number[] = [];
+    delta.forEach((v, i) => { if (v !== null) covered.push(i); });
+    if (covered.length < 3 || covered.length < n * COMPANION_SHARE) continue;
+    const own = pc.z.slice();
+    for (let i = 0; i < n; i++) {
+      if (delta[i] !== null) { pc.z[i] = own[i]! + delta[i]!; continue; }
+      let j = covered[0]!;
+      for (const c of covered) if (Math.abs(pc.s[c]! - pc.s[i]!) < Math.abs(pc.s[j]! - pc.s[i]!)) j = c;
+      const w = Math.max(0, 1 - Math.abs(pc.s[j]! - pc.s[i]!) / COMPANION_FADE_M);
+      pc.z[i] = own[i]! + delta[j]! * w;
+    }
+  }
+}
+
 /**
  * Decks side by side as one: a bridge with a way per direction (and a footway beside them) is mapped as several lines a few metres apart. Where a
  * deck's edge comes within MERGE_GAP_M of another's, at about its height and running the same way, each widens to the middle between them, both
@@ -324,28 +373,33 @@ export class BrueckenPart implements StagePart {
  */
 export function joinSideBySide(pieces: Piece[]) {
   const grid = new Grid<DeckPoint>(30);
-  pieces.forEach((pc, k) => pc.p.forEach(([x, y], i) => grid.add({ x, y, z: pc.z[i]!, half: pc.half, layer: pc.b.layer, piece: k, i, tx: pc.t[i]![0], ty: pc.t[i]![1], rail: pc.b.kind === 'rail' })));
+  pieces.forEach((pc, k) => pc.p.forEach(([x, y], i) => grid.add({ x, y, z: pc.z[i]!, half: pc.half, layer: pc.b.layer, piece: k, i, tx: pc.t[i]![0], ty: pc.t[i]![1], rail: pc.b.kind === 'rail', path: pc.b.kind === 'path' })));
   const raise: number[][] = pieces.map((pc) => pc.z.slice());
+  type Hit = { d: number; z: number; /** 'walk': this is the footway beside a road, 'road': this is the road with the footway beside it */ with: 'walk' | 'road' | null; half: number };
   pieces.forEach((pc, k) => {
     const rail = pc.b.kind === 'rail';
+    const path = pc.b.kind === 'path';
     pc.p.forEach(([x, y], i) => {
       const [nx, ny] = pc.n[i]!, [tx, ty] = pc.t[i]!;
-      const best: [{ d: number; z: number } | null, { d: number; z: number } | null] = [null, null];
-      for (const o of grid.near(x, y, pc.half + 2 * MERGE_GAP_M + 12)) {
+      const best: [Hit | null, Hit | null] = [null, null];
+      for (const o of grid.near(x, y, pc.half + 2 * SIDEWALK_GAP_M + 12)) {
         if (o.piece === k || o.rail !== rail) continue;
         if (Math.abs(o.tx * tx + o.ty * ty) < 0.85 || Math.abs(o.z - pc.z[i]!) > JOIN_STEP_M) continue;
         const dx = o.x - x, dy = o.y - y;
         if (Math.abs(dx * tx + dy * ty) > 3.5) continue;
         const lateral = dx * nx + dy * ny;
         const gap = Math.abs(lateral) - pc.half - o.half;
-        if (Math.abs(lateral) < 1 || gap > MERGE_GAP_M) continue;
+        // a footway and a road: the footway is the road's sidewalk (on a long bridge it hangs on the outside of the cables, a dozen metres off)
+        const sidewalk = !rail && (path !== !!o.path);
+        if (Math.abs(lateral) < 1 || gap > (sidewalk ? SIDEWALK_GAP_M : MERGE_GAP_M)) continue;
         const side = lateral > 0 ? 0 : 1;
-        if (!best[side] || Math.abs(lateral) < best[side]!.d) best[side] = { d: Math.abs(lateral), z: o.z };
+        if (!best[side] || Math.abs(lateral) < best[side]!.d) best[side] = { d: Math.abs(lateral), z: o.z, with: sidewalk ? (path ? 'walk' : 'road') : null, half: o.half };
       }
       const miter = 1 / (pc.half ? pc.left[i]! / pc.half : 1);
       best.forEach((hit, side) => {
         if (!hit) return;
-        const reach = Math.max(pc.half, hit.d / 2 + 0.05) / miter;
+        // the footway reaches over the whole gap to the road's edge; the road stays as it is; two roads (or two footways) meet in the middle
+        const reach = (hit.with === 'walk' ? Math.max(pc.half, hit.d - hit.half + 0.05) : hit.with === 'road' ? pc.half : Math.max(pc.half, hit.d / 2 + 0.05)) / miter;
         if (side === 0) { pc.left[i] = reach; pc.wallL[i] = false; } else { pc.right[i] = reach; pc.wallR[i] = false; }
         raise[k]![i] = Math.max(raise[k]![i]!, hit.z);
       });

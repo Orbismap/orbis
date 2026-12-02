@@ -262,47 +262,40 @@ export function easeCurves(z: readonly number[], s: readonly number[], span = VE
   });
 }
 
-/** Most a line turns between two points before it is rounded (radians), and most pieces a segment is split into. */
+/** Most a line turns between two points before it is rounded (radians) */
 const ROUND_TURN = (3 * Math.PI) / 180;
-const ROUND_MAX = 4;
+/** most pieces a corner is split into */
+const ROUND_MAX = 24;
+/** how far from a corner the rounding reaches along each side at most (m) */
+export const FILLET_M = 60;
 
 /**
- * A line with its bends rounded: a segment beside a point where the line turns is split along a cubic through its points (the tangent at each
- * point from its neighbours, weighted by distance, so a short segment beside a long one does not overshoot), into pieces that turn no more than
- * 3 degrees each.
+ * A line with its corners rounded. Every corner where the line turns by more than 3 degrees is replaced by a curve (a quadratic one through the
+ * corner) that starts and ends on the two sides, half the shorter side away at most (and FILLET_M at most), split into pieces that turn 3 degrees each.
+ * Only the corner is touched: a long straight stretch between two corners stays straight, whatever its neighbours do (a curve through the whole
+ * stretch would swing out to the side by tens of metres on a bridge mapped with a point every few hundred metres). The ends stay where they are.
  */
 export function roundLine(pts: readonly XY[]): XY[] {
   const n = pts.length;
   if (n < 3) return pts.slice();
-  const tangent = (i: number): XY => {
-    const a = pts[Math.max(0, i - 1)]!, b = pts[Math.min(n - 1, i + 1)]!, p = pts[i]!;
-    const da = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1, db = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
-    // the direction from the neighbours, weighted so that the nearer one counts more
-    const tx = ((p[0] - a[0]) / da) * db + ((b[0] - p[0]) / db) * da, ty = ((p[1] - a[1]) / da) * db + ((b[1] - p[1]) / db) * da;
-    const l = Math.hypot(tx, ty) || 1;
-    return [tx / l, ty / l];
-  };
-  const turn = (i: number) => {
-    if (i <= 0 || i >= n - 1) return 0;
-    const a = pts[i - 1]!, p = pts[i]!, b = pts[i + 1]!;
-    const u = Math.atan2(p[1] - a[1], p[0] - a[0]), v = Math.atan2(b[1] - p[1], b[0] - p[0]);
-    return Math.abs(Math.atan2(Math.sin(v - u), Math.cos(v - u)));
-  };
   const out: XY[] = [pts[0]!];
-  for (let i = 0; i < n - 1; i++) {
-    const a = pts[i]!, b = pts[i + 1]!;
-    const bend = Math.max(turn(i), turn(i + 1));
-    const parts = Math.min(ROUND_MAX, Math.ceil(bend / ROUND_TURN));
-    if (parts > 1) {
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const [ta, tb] = [tangent(i), tangent(i + 1)];
-      for (let k = 1; k < parts; k++) {
-        const t = k / parts, t2 = t * t, t3 = t2 * t;
-        const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
-        out.push([h00 * a[0] + h10 * len * ta[0] + h01 * b[0] + h11 * len * tb[0], h00 * a[1] + h10 * len * ta[1] + h01 * b[1] + h11 * len * tb[1]]);
-      }
+  for (let i = 1; i < n - 1; i++) {
+    const a = pts[i - 1]!, p = pts[i]!, b = pts[i + 1]!;
+    const da = Math.hypot(p[0] - a[0], p[1] - a[1]), db = Math.hypot(b[0] - p[0], b[1] - p[1]);
+    if (da < 1e-6 || db < 1e-6) { out.push(p); continue; }
+    const u: XY = [(p[0] - a[0]) / da, (p[1] - a[1]) / da], v: XY = [(b[0] - p[0]) / db, (b[1] - p[1]) / db];
+    const turn = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    if (turn < ROUND_TURN) { out.push(p); continue; }
+    const r = Math.min(da, db) / 2 > FILLET_M ? FILLET_M : Math.min(da, db) / 2;
+    const s: XY = [p[0] - u[0] * r, p[1] - u[1] * r], e: XY = [p[0] + v[0] * r, p[1] + v[1] * r];
+    const parts = Math.min(ROUND_MAX, Math.ceil(turn / ROUND_TURN));
+    out.push(s);
+    for (let k = 1; k < parts; k++) {
+      const t = k / parts, w = 1 - t;
+      out.push([w * w * s[0] + 2 * w * t * p[0] + t * t * e[0], w * w * s[1] + 2 * w * t * p[1] + t * t * e[1]]);
     }
-    out.push(b);
+    out.push(e);
   }
+  out.push(pts[n - 1]!);
   return out;
 }
