@@ -162,18 +162,23 @@ export function buildDashes(out: Soup, line: readonly XY[], mid: Exclude<Mid, ''
   const n = p.length;
   if (n < 2) return;
   const total = s[n - 1]!;
+  // the dashes run forward along the line: the segment is searched from where the last one was found (linear, not quadratic, in the points)
+  let i = 0;
   const point = (d: number) => {
-    let i = 0;
+    while (i > 0 && s[i]! > d) i--;
     while (i < n - 2 && s[i + 1]! < d) i++;
     const t = Math.min(1, Math.max(0, (d - s[i]!) / ((s[i + 1]! - s[i]!) || 1)));
     const dx = p[i + 1]![0] - p[i]![0], dy = p[i + 1]![1] - p[i]![1];
     const l = Math.hypot(dx, dy) || 1;
-    return { x: p[i]![0] + dx * t, y: p[i]![1] + dy * t, tx: dx / l, ty: dy / l };
+    return { x: p[i]![0] + dx * t, y: p[i]![1] + dy * t, tx: dx / l, ty: dy / l, i };
   };
   const w = MID_W / 2;
   for (let d0 = 0; d0 < total - 0.3; d0 += dash + gap) {
     const d1 = Math.min(total, d0 + dash);
-    const stops = [d0, ...s.filter((v) => v > d0 && v < d1), d1].map(point);
+    const a0 = point(d0);
+    const stops = [a0];
+    for (let k = a0.i + 1; k < n && s[k]! < d1; k++) if (s[k]! > d0) stops.push(point(s[k]!));
+    stops.push(point(d1));
     for (let k = 0; k < stops.length - 1; k++) {
       const a = stops[k]!, b = stops[k + 1]!;
       const za = topAt(a.x, a.y, a.tx, a.ty) + PAINT, zb = topAt(b.x, b.y, b.tx, b.ty) + PAINT;

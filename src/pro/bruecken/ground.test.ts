@@ -84,3 +84,20 @@ describe('tilesOfBox', () => {
     expect(tilesOfBox([8.4, 47.2, 8.6, 47.4]).length).toBeGreaterThan(1);
   });
 });
+
+describe('the local reader', () => {
+  it('reads what `at` reads, in local metres', async () => {
+    const read: TileReader = async (z, x, y) => {
+      const px = new Float32Array(512 * 512);
+      for (let i = 0; i < px.length; i++) px[i] = (i % 512) * 0.5 + Math.floor(i / 512) * 0.25 + x * 1000 + y;
+      return { z, x, y, px };
+    };
+    const g = new StableGround(read);
+    const lng0 = 13.4, lat0 = 52.52, M = 111_200, kx = M * Math.cos((lat0 * Math.PI) / 180);
+    await g.load(tilesOfBox([lng0 - 0.03, lat0 - 0.02, lng0 + 0.03, lat0 + 0.02]));
+    const local = g.localReader(lng0, lat0, kx, M);
+    for (const [x, y] of [[0, 0], [1500, -900], [-1800, 1700], [37.5, 12.25]] as const) {
+      expect(local(x, y)).toBeCloseTo(g.at(lng0 + x / kx, lat0 + y / M)!, 1);
+    }
+  });
+});

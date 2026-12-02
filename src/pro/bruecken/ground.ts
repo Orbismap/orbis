@@ -87,6 +87,35 @@ export class StableGround {
     return sampleTile(t, (u - x + (x % k)) / k, (v - y + (y % k)) / k);
   }
 
+  /**
+   * A fast reader for local metres around an origin (x east, y north; `mPerDeg` metres per degree of latitude, `kx` per degree of longitude): the
+   * same heights as `at`, without the projection per call (the tile row is a quadratic in the latitude, exact to centimetres over kilometres) and
+   * with the tiles looked up by number. Undefined where a tile has not loaded.
+   */
+  localReader(lng0: number, lat0: number, kx: number, mPerDeg: number): (x: number, y: number) => number | undefined {
+    const z = this.zoom, n = 2 ** z;
+    const [u0, v0] = worldTile(lng0, lat0, z);
+    const du = n / 360 / kx;
+    const phi = (lat0 * Math.PI) / 180, rad = Math.PI / 180;
+    // v(lat) = n (1/2 - ln tan(pi/4 + phi/2) / (2 pi)): its first and second derivative by the latitude in degrees
+    const d1 = (-n / (2 * Math.PI)) * rad / Math.cos(phi);
+    const d2 = (-n / (2 * Math.PI)) * rad * rad * Math.tan(phi) / Math.cos(phi);
+    const found = new Map<number, ElevationTile | 'none' | undefined>();
+    return (x, y) => {
+      const u = u0 + du * x;
+      const dl = y / mPerDeg;
+      const v = v0 + d1 * dl + 0.5 * d2 * dl * dl;
+      const tx = Math.floor(u), ty = Math.floor(v);
+      const id = tx * 4194304 + ty;
+      let t = found.get(id);
+      if (t === undefined && !found.has(id)) { t = this.tiles.get(key(z, tx, ty)); found.set(id, t); }
+      if (t === undefined) return undefined;
+      if (t === 'none') return 0;
+      const k = 2 ** (z - t.z);
+      return sampleTile(t, (u - tx + (tx % k)) / k, (v - ty + (ty % k)) / k);
+    };
+  }
+
   has(x: number, y: number): boolean {
     return this.tiles.has(key(this.zoom, x, y));
   }
