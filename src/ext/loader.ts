@@ -16,6 +16,7 @@ import { buildingHeightFactor } from '../map/buildings-tilt';
 import type { MapEngine } from '../map/types';
 import { balloonsChannel, bridgesChannel, buildingsChannel, followCurrent, followWanted, landmarksChannel, powerChannel, shipsChannel, tilesetsChannel, tilesetsState, tracksChannel, treesChannel, windTurbinesChannel } from './channels';
 import { proEnabled } from './licence';
+import { ROAD_COLOURS } from '../render/roadcolours';
 import type { ExtensionHost, OrbisExtension } from './types';
 
 const modules = import.meta.glob<{ default?: OrbisExtension; extension?: OrbisExtension }>('../pro/index.ts');
@@ -45,6 +46,7 @@ function makeHost(engine: MapEngine): ExtensionHost {
     },
     projection,
     mapDark,
+    roadColours: ROAD_COLOURS,
     tracks: tracksChannel,
     ships: shipsChannel,
     power: powerChannel,

@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { densify, type XY } from './deck';
+import { easeCurves, END_RISE, GRADE, LIFT_M, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
+
+/** a straight piece from x0 to x1 over the ground `g(x)` */
+const piece = (id: string, x0: number, x1: number, o: Partial<ProfilePiece> & { g?: (x: number) => number } = {}): ProfilePiece => {
+  const { p, s } = densify([[x0, 0], [x1, 0]] as XY[]);
+  const g = o.g ?? (() => 0);
+  return { id, kind: 'road', thick: 1.4, p, s, ground: p.map(([x]) => g(x)), needs: [], grounded: [true, true], joins: [[], []], ...o };
+};
+const steepest = (z: number[], s: readonly number[]) => Math.max(...z.slice(1).map((v, i) => Math.abs(v - z[i]!) / (s[i + 1]! - s[i]!)));
+
+describe('solveProfiles', () => {
+  it('leaves a bridge over nothing low: it rests on the ground at both ends', () => {
+    const pc = piece('a', 0, 30);
+    const z = solveProfiles([pc]).get('a')!;
+    expect(z[0]).toBeCloseTo(LIFT_M);
+    expect(Math.max(...z)).toBeLessThan(1.5);
+  });
+  it('clears a road under it, standing its ends no higher than an abutment may', () => {
+    const pc = piece('a', 0, 60, { needs: [{ from: 24, to: 36, clr: 4.7 }] });
+    const z = solveProfiles([pc]).get('a')!;
+    const mid = z[pc.s.findIndex((d) => d >= 30)]!;
+    expect(mid).toBeGreaterThanOrEqual(4.7 + 1.4 - 1e-6);
+    expect(z[0]!).toBeLessThanOrEqual(END_RISE.road + 1e-6);
+    expect(z[0]!).toBeGreaterThan(3);
+  });
+  it('rises from the shore over wide water no steeper than a road may climb', () => {
+    const pc = piece('a', 0, 2000, { needs: [{ from: 400, to: 1600, clr: 50 }] });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(z[pc.s.findIndex((d) => d >= 1000)]!).toBeGreaterThan(51);
+    expect(steepest(z, pc.s)).toBeLessThan(GRADE.road * 1.15);
+  });
+  it('spans a valley straight from rim to rim instead of dipping into it', () => {
+    const pc = piece('a', 0, 120, { g: (x) => (x > 20 && x < 100 ? 5 : 50) });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(Math.min(...z)).toBeGreaterThan(45);
+  });
+  it('solves a bridge mapped in two pieces as one: high over the water at the joint, no step there', () => {
+    const a = piece('a', 0, 800, { grounded: [true, false], joins: [[], [{ id: 'b', end: 0 }]], needs: [{ from: 500, to: 800, clr: 40 }] });
+    const b = piece('b', 800, 1600, { grounded: [false, true], joins: [[{ id: 'a', end: 1 }], []], needs: [{ from: 0, to: 300, clr: 40 }] });
+    const out = solveProfiles([a, b]);
+    const za = out.get('a')!, zb = out.get('b')!;
+    expect(za[za.length - 1]!).toBeCloseTo(zb[0]!, 6);
+    expect(zb[0]!).toBeGreaterThan(41);
+  });
+  it('stands a deck over a lower one that it crosses', () => {
+    const pc = piece('a', 0, 600, { below: (i) => (i > 48 && i < 54 ? 8 : undefined) });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(Math.max(...z)).toBeGreaterThanOrEqual(8 + 5.2 + 1.4 - 1e-6);
+  });
+  it('lets an open end (the edge of the loaded tiles) hold the height the bridge has there', () => {
+    const pc = piece('a', 0, 600, { grounded: [true, false], needs: [{ from: 300, to: 600, clr: 30 }] });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(z[z.length - 1]!).toBeGreaterThan(30);
+  });
+});
+
+describe('steadyGround', () => {
+  it('drops a lone spike (a tree, a stray pixel) but keeps a slope', () => {
+    const { s } = densify([[0, 0], [60, 0]] as XY[], 3);
+    const g = s.map((d) => (Math.abs(d - 30) < 2 ? 25 : d * 0.1));
+    const out = steadyGround(g, s);
+    expect(out[s.findIndex((d) => d >= 30)]!).toBeLessThan(4);
+    expect(out[s.length - 1]).toBeCloseTo(6);
+  });
+});
+
+describe('easeCurves', () => {
+  it('keeps the ends and a straight grade where they are, and rounds a crest', () => {
+    const { s } = densify([[0, 0], [300, 0]] as XY[]);
+    const straight = s.map((d) => d * 0.05);
+    easeCurves(straight, s).forEach((v, i) => expect(v).toBeCloseTo(straight[i]!, 6));
+    const crest = s.map((d) => 15 - Math.abs(d - 150) * 0.05);
+    const eased = easeCurves(crest, s);
+    expect(eased[0]).toBeCloseTo(crest[0]!);
+    expect(eased[s.findIndex((d) => d >= 150)]!).toBeLessThan(15);
+  });
+});
+
+describe('roundLine', () => {
+  it('rounds a bend into short turns and leaves a straight line alone', () => {
+    expect(roundLine([[0, 0], [50, 0], [100, 0]])).toHaveLength(3);
+    const bent = roundLine([[0, 0], [50, 0], [80, 30]]);
+    expect(bent.length).toBeGreaterThan(3);
+    expect(bent[0]).toEqual([0, 0]);
+    expect(bent[bent.length - 1]).toEqual([80, 30]);
+  });
+});

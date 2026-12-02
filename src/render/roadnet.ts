@@ -1,6 +1,7 @@
 // Turns the road lines of the OpenFreeMap tiles (as queried from the map) into what the street-scale rendering draws:
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
+import { ROAD_COLOURS } from './roadcolours';
 import { cutLine, junctionZones, localFrame, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
@@ -55,7 +56,7 @@ export const roadSpec = (cls: string, oneway: number) => {
 /** extra width of the kerb beyond the surface (metres): ground roads, and the middle of a bridge */
 export const GROUND_KERB = 1, BRIDGE_KERB = 2.4;
 /** kerb colours: normal road and bridge; the kerb blends from one to the other on the road leading to a bridge */
-export const KERB_GROUND = '#364058', KERB_BRIDGE = '#56627f';
+export const KERB_GROUND = ROAD_COLOURS.dark.kerb, KERB_BRIDGE = ROAD_COLOURS.dark.bridgeKerb;
 const TAPER = 14;
 const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 export const lerpColour = (a: string, b: string, t: number) => `#${hex(a).map((v, i) => Math.round(v + (hex(b)[i]! - v) * t).toString(16).padStart(2, '0')).join('')}`;

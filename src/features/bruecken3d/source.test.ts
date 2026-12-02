@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { endKey } from './chains';
-import { bridgeLook, bridgeSamples, groundEnds } from './source';
+import { bridgeLook, bridgeSamples, groundEnds, groundLines } from './source';
 
 const feature = (props: Record<string, unknown>, coordinates: number[][]) => ({ properties: props, geometry: { type: 'LineString', coordinates } });
 const BOX: [number, number, number, number] = [13, 52, 13.01, 52.01];
@@ -63,5 +63,37 @@ describe('bridge ends', () => {
     expect(lo.joins[1]).toEqual([{ id: hi.id, end: 0 }]);
     expect(hi.joins[0]).toEqual([{ id: lo.id, end: 1 }]);
     expect(b).toBeDefined();
+  });
+});
+
+describe('what lies under a bridge', () => {
+  it('publishes the road the bridge crosses and the road that goes on from its ends', () => {
+    const bridge = feature({ class: 'primary', brunnel: 'bridge', layer: 1 }, [[13.001, 52.005], [13.003, 52.005]]);
+    const before = feature({ class: 'primary' }, [[13.0, 52.005], [13.001, 52.005]]);
+    const after = feature({ class: 'primary' }, [[13.003, 52.005], [13.004, 52.005]]);
+    const under = feature({ class: 'secondary' }, [[13.002, 52.004], [13.002, 52.006]]);
+    const ground = [before, after, under];
+    const [b] = bridgeSamples([bridge], BOX, groundEnds(ground), { lines: groundLines(ground) });
+    expect(b!.grounded).toEqual([true, true]);
+    expect(b!.needs.filter((n) => n.on === 'line')).toHaveLength(1);
+    expect(b!.approach[0]![1]).toEqual([13.0, 52.005]);
+    expect(b!.approach[1]![1]).toEqual([13.004, 52.005]);
+  });
+  it('keeps the whole of a long bridge when only a piece of it is in view', () => {
+    const near = feature({ class: 'primary', brunnel: 'bridge', layer: 1 }, [[13.005, 52.005], [13.02, 52.005]]);
+    const far = feature({ class: 'primary', brunnel: 'bridge', layer: 2 }, [[13.02, 52.005], [13.05, 52.005]]);
+    expect(bridgeSamples([near, far], BOX)).toHaveLength(2);
+  });
+});
+
+describe('bridge ids', () => {
+  it('are one per bridge: ways that fork from one node and have as many points are two bridges', () => {
+    const a = feature({ class: 'primary', brunnel: 'bridge', layer: 1 }, [[13.001, 52.001], [13.002, 52.0015], [13.003, 52.002]]);
+    const b = feature({ class: 'primary', brunnel: 'bridge', layer: 1 }, [[13.001, 52.001], [13.002, 52.0005], [13.003, 52.0]]);
+    const c = feature({ class: 'primary', brunnel: 'bridge', layer: 1 }, [[13.001, 52.001], [13.0005, 52.001]]);
+    // three ways meet at the first node: three bridges, a and b with the same start and as many points
+    const ids = bridgeSamples([a, b, c], BOX).map((s) => s.id);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
   });
 });

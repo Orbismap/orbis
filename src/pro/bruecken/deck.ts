@@ -1,82 +1,63 @@
-// Bridge deck geometry: a road, path or railway line over terrain becomes a slab with parapets and piers.
+// Bridge geometry: a deck (slab with a light fascia, parapets, the markings of the road or the rails of the track) on its profile, piers shaped by
+// their height, the ramps on the roads that lead up to a bridge, and tunnel portals.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
-//
-// Model: the deck runs from the ground at one end to the ground at the other (a straight ramp in height), is lifted where the terrain
-// between would poke through it, and is smoothed. Piers stand where the deck is high over the ground. OpenStreetMap carries no heights
-// of bridges, so this is what a bridge looks like when all one knows is where its ends are.
+// The heights come from profile.ts: this file only builds what it is given.
 
 export type XY = [number, number];
 export type BridgeKind = 'road' | 'path' | 'rail';
 /** the centre line pattern: dash and gap lengths in metres, as the flat road markings have them (layers/verkehr/strassenmarkierungen.ts) */
 export type Mid = '' | 'a' | 'b' | 'c' | 'd';
 export const MID_PATTERN: Record<Exclude<Mid, ''>, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6] };
-/** width of a centre line dash (m) and how far it lies over the surface */
+/** width of the centre line (m, as the flat road markings have it) and how far it lies over the surface */
 export const MID_W = 0.18;
 const MARK_LIFT = 0.03;
 export type Rgb = [number, number, number];
+const scale = (c: Rgb, k: number): Rgb => [c[0] * k, c[1] * k, c[2] * k];
 
-export interface DeckInput {
-  /** the centre line in metres, at least two points */
-  pts: XY[];
-  /** the width of the carriageway (rail: of the track bed) in metres */
-  width: number;
-  kind: BridgeKind;
-  /** the centre line on the surface; empty (or a path, a railway): none */
-  mid?: Mid;
-  /** the height of the deck surface at the start and at the end of the line, where it is not the ground under it (a piece of a longer bridge) */
-  ends?: [number, number];
-  /** terrain height under a place in metres */
-  ground: (x: number, y: number) => number;
-}
-
-export interface DeckMesh {
-  /** triangles, 9 floats each */
-  pos: Float32Array;
-  /** one colour per vertex */
-  col: Float32Array;
-  /** flat normals, one per vertex */
-  nor: Float32Array;
-  /** length of the line in metres */
-  length: number;
-  piers: number;
-}
-
-/** density of the centre line, so that the deck follows the terrain (m) */
+/** density of the centre line, so that the deck follows its profile (m) */
 export const STEP_M = 6;
-/** the deck stands this much above the ground at its ends (m) */
-export const LIFT_M = 0.12;
-/** least clearance between deck top and ground where the terrain would poke through (m) */
-export const MIN_CLEAR_M = 1.0;
-/** the terrain model is flat at 0 on the sea: ground at or below this is open water (m) */
-export const SEA_M = 0.5;
-/** a stretch of sea this long needs ships to pass under: the deck arches over it (m) */
-export const SEA_SPAN_M = 150;
-/** the arch over a stretch of sea: this share of its length, at most so high (m) */
-const ARCH_SHARE = 0.035;
-const ARCH_MAX_M = 45;
-/** over a stretch of sea longer than this there are no piers but near its ends: a long span is hung from towers or arched, not set on legs every 32 m (m) */
-export const OPEN_WATER_M = 300;
-const OPEN_WATER_EDGE_M = 60;
 /** a pier is built where the underside is this high over the ground (m) */
-export const PIER_FROM_M = 2.5;
-/** wanted distance between piers (m); shorter bridges have none */
-export const PIER_SPACING_M = 32;
-const PARAPET_H = 0.95;
-const PARAPET_W = 0.3;
+export const PIER_FROM_M = 2.2;
+/** the gap between two decks side by side that is closed (they are one bridge, mapped as one way per direction) (m) */
+export const MERGE_GAP_M = 6;
 
-/** linear colours, as the stage lights them (they come out about 1.4 times brighter, see LOOK_GAIN in bruecken.ts): the road as dark as the flat asphalt of the map */
-export const COLOURS = {
-  road: [0.013, 0.016, 0.025] as Rgb,
-  path: [0.04, 0.038, 0.036] as Rgb,
-  rail: [0.03, 0.029, 0.029] as Rgb,
-  concrete: [0.13, 0.13, 0.14] as Rgb,
-  parapet: [0.17, 0.17, 0.18] as Rgb,
-  pier: [0.12, 0.12, 0.13] as Rgb,
-  mark: [0.4, 0.42, 0.46] as Rgb,
-  bore: [0.003, 0.003, 0.004] as Rgb,
+/** the colours of a deck, linear, as the stage lights them (see `palette`) */
+export interface Palette {
+  road: Rgb; kerb: Rgb; path: Rgb; mark: Rgb;
+  ballast: Rgb; rail: Rgb; sleeper: Rgb;
+  fascia: Rgb; under: Rgb; parapet: Rgb; railing: Rgb; pier: Rgb; wall: Rgb; concrete: Rgb; bore: Rgb;
+}
+
+/** sRGB hex to linear */
+const linear = (hex: string): Rgb => {
+  const v = (i: number) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  return [v(1), v(3), v(5)];
 };
 
-const THICKNESS: Record<BridgeKind, number> = { road: 1.1, path: 0.6, rail: 1.3 };
+/**
+ * The stage lights (ambient 1 + sun) show a flat top at about 0.68 of its colour: the colours are raised by that much, so the deck's asphalt has
+ * the colour of the flat asphalt it continues (render/roadcolours.ts), the sides come out lighter or darker by the sun.
+ */
+export const TOP_GAIN = 1 / 0.68;
+
+/** The palette of the decks from the road colours and the structure's own: concrete light on a light map, dark on a dark one. */
+export function palette(road: { asphalt: string; mark: string; foot: string; bridgeKerb: string }, dark: boolean): Palette {
+  const k = (hex: string) => scale(linear(hex), TOP_GAIN);
+  const own = dark
+    ? { ballast: '#3b3833', rail: '#8a8c90', sleeper: '#2a2622', fascia: '#717a8f', under: '#1c2029', parapet: '#7d8699', railing: '#5a6274', pier: '#4d5568', wall: '#434a5b', concrete: '#5d6579' }
+    : { ballast: '#a59e93', rail: '#686a6e', sleeper: '#7a7065', fascia: '#e6e8ec', under: '#9aa0aa', parapet: '#f3f4f6', railing: '#8f96a3', pier: '#cdd0d6', wall: '#c2c6cd', concrete: '#d6d9de' };
+  return {
+    road: k(road.asphalt), kerb: k(road.bridgeKerb), path: k(road.foot), mark: k(road.mark),
+    ballast: k(own.ballast), rail: k(own.rail), sleeper: k(own.sleeper), fascia: k(own.fascia), under: k(own.under), parapet: k(own.parapet),
+    railing: k(own.railing), pier: k(own.pier), wall: k(own.wall), concrete: k(own.concrete), bore: [0.002, 0.002, 0.003],
+  };
+}
+
+/** what the tests and a deck without a palette are built with */
+export const DEFAULT_PALETTE = palette({ asphalt: '#262a35', mark: '#c3c9d6', foot: '#3b4660', bridgeKerb: '#56627f' }, true);
+
+/** the slab's thickness by kind (m): the headroom is measured under it */
+export const THICKNESS: Record<BridgeKind, number> = { road: 1.4, path: 0.7, rail: 1.8 };
 
 /** the line cut into pieces of at most `step`, with its length along the line at every point */
 export function densify(pts: readonly XY[], step = STEP_M): { p: XY[]; s: number[] } {
@@ -96,45 +77,6 @@ export function densify(pts: readonly XY[], step = STEP_M): { p: XY[]; s: number
   return { p, s };
 }
 
-/** the height of the deck surface at every point: the ramp between the ground at the ends, lifted over the terrain between, then smoothed with the ends held */
-export function deckLevels(ground: readonly number[], s: readonly number[], ends?: readonly [number, number]): number[] {
-  const n = ground.length;
-  const len = s[n - 1]! || 1;
-  // the ends rest on the ground, unless the piece runs on into another (`ends`: the heights worked out for the whole run, see levels.ts)
-  const g0 = ends ? ends[0] : ground[0]! + LIFT_M, g1 = ends ? ends[1] : ground[n - 1]! + LIFT_M;
-  let z = ground.map((g, i) => (i === 0 ? g0 : i === n - 1 ? g1 : Math.max(g0 + (g1 - g0) * (s[i]! / len), g + MIN_CLEAR_M)));
-  for (let pass = 0; pass < 3; pass++) {
-    const next = z.slice();
-    for (let i = 1; i < n - 1; i++) next[i] = (z[i - 1]! + 2 * z[i]! + z[i + 1]!) / 4;
-    z = next;
-  }
-  // over the open sea ships pass under: the deck arches over every long stretch of it (the ends of the stretch stay where they are)
-  for (const [from, to] of seaRuns(ground, s, SEA_SPAN_M)) {
-    const span = s[to]! - s[from]!;
-    const lift = Math.min(ARCH_MAX_M, ARCH_SHARE * span);
-    for (let i = from; i <= to; i++) z[i] = z[i]! + lift * Math.sin((Math.PI * (s[i]! - s[from]!)) / span);
-  }
-  // a smoothed deck must not sink into the terrain
-  for (let i = 1; i < n - 1; i++) z[i] = Math.max(z[i]!, ground[i]! + MIN_CLEAR_M * 0.6);
-  return z;
-}
-
-/** The index ranges [first, last] of the stretches over open sea (ground at sea level) that are at least `minLength` metres long. */
-export function seaRuns(ground: readonly number[], s: readonly number[], minLength: number): [number, number][] {
-  const out: [number, number][] = [];
-  let from = -1;
-  for (let i = 0; i <= ground.length; i++) {
-    const sea = i < ground.length && ground[i]! <= SEA_M;
-    if (sea && from < 0) from = i;
-    if (!sea && from >= 0) {
-      const last = i - 1;
-      if (last > from && s[last]! - s[from]! >= minLength) out.push([from, last]);
-      from = -1;
-    }
-  }
-  return out;
-}
-
 /** unit normals to the left of the line at every point, joined at the corners (the join is capped, so a sharp bend does not spike) */
 export function sideNormals(p: readonly XY[]): XY[] {
   const n = p.length;
@@ -150,151 +92,265 @@ export function sideNormals(p: readonly XY[]): XY[] {
     const l = Math.hypot(x, y);
     if (l < 1e-6) return a;
     x /= l; y /= l;
-    // the miter length 1/cos, capped
     const k = Math.min(1.6, 1 / Math.max(0.3, x * a[0] + y * a[1]));
     return [x * k, y * k] as XY;
   });
 }
 
-class Soup {
+export class Soup {
   pos: number[] = [];
   col: number[] = [];
   nor: number[] = [];
 
-  /** a triangle whose normal faces `hint` */
-  tri(a: readonly number[], b: readonly number[], c: readonly number[], rgb: Rgb, hint: readonly number[]) {
+  /** a triangle whose normal faces `hint`; one colour, or one per corner */
+  tri(a: readonly number[], b: readonly number[], c: readonly number[], rgb: Rgb | [Rgb, Rgb, Rgb], hint: readonly number[]) {
     const ux = b[0]! - a[0]!, uy = b[1]! - a[1]!, uz = b[2]! - a[2]!;
     const vx = c[0]! - a[0]!, vy = c[1]! - a[1]!, vz = c[2]! - a[2]!;
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const l = Math.hypot(nx, ny, nz);
     if (l < 1e-9) return;
     nx /= l; ny /= l; nz /= l;
-    let [p, q, r] = [a, b, c];
-    if (nx * hint[0]! + ny * hint[1]! + nz * hint[2]! < 0) { [q, r] = [r, q]; nx = -nx; ny = -ny; nz = -nz; }
-    for (const v of [p, q, r]) {
+    const cs: [Rgb, Rgb, Rgb] = typeof rgb[0] === 'number' ? [rgb as Rgb, rgb as Rgb, rgb as Rgb] : (rgb as [Rgb, Rgb, Rgb]);
+    let vs: [readonly number[], readonly number[], readonly number[]] = [a, b, c];
+    let cc = cs;
+    if (nx * hint[0]! + ny * hint[1]! + nz * hint[2]! < 0) { vs = [a, c, b]; cc = [cs[0], cs[2], cs[1]]; nx = -nx; ny = -ny; nz = -nz; }
+    for (let k = 0; k < 3; k++) {
+      const v = vs[k]!, c3 = cc[k]!;
       this.pos.push(v[0]!, v[1]!, v[2]!);
-      this.col.push(rgb[0], rgb[1], rgb[2]);
+      this.col.push(c3[0], c3[1], c3[2]);
       this.nor.push(nx, ny, nz);
     }
   }
 
-  quad(a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], rgb: Rgb, hint: readonly number[]) {
-    this.tri(a, b, c, rgb, hint);
-    this.tri(a, c, d, rgb, hint);
+  quad(a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], rgb: Rgb | [Rgb, Rgb, Rgb, Rgb], hint: readonly number[]) {
+    if (typeof rgb[0] === 'number') { this.tri(a, b, c, rgb as Rgb, hint); this.tri(a, c, d, rgb as Rgb, hint); return; }
+    const q = rgb as [Rgb, Rgb, Rgb, Rgb];
+    this.tri(a, b, c, [q[0], q[1], q[2]], hint);
+    this.tri(a, c, d, [q[0], q[2], q[3]], hint);
   }
 
-  /** a box standing on the line: centre (x, y), `along` its heading (unit), `across` to the left, extent half-sizes, z from `z0` to `z1` */
-  box(x: number, y: number, along: XY, hw: number, hl: number, z0: number, z1: number, rgb: Rgb) {
+  /**
+   * A block standing on a place: centre (x, y), `along` its heading (unit), half-sizes across and along at the bottom (z0) and at the top (z1),
+   * so it can taper. `shade` darkens the bottom (light does not reach the foot of a pier).
+   */
+  prism(x: number, y: number, along: XY, bottom: [number, number], top: [number, number], z0: number, z1: number, rgb: Rgb, shade = 1) {
     const [ax, ay] = along;
     const [nx, ny] = [-ay, ax];
-    const c = (sl: number, sw: number, z: number) => [x + ax * hl * sl + nx * hw * sw, y + ay * hl * sl + ny * hw * sw, z];
+    const c = (sl: number, sw: number, up: boolean) => {
+      const [hw, hl] = up ? top : bottom;
+      return [x + ax * hl * sl + nx * hw * sw, y + ay * hl * sl + ny * hw * sw, up ? z1 : z0];
+    };
+    const lo = scale(rgb, shade);
     const mid = [x, y, (z0 + z1) / 2];
-    const out = (pt: number[]) => [pt[0]! - mid[0]!, pt[1]! - mid[1]!, pt[2]! - mid[2]!];
-    const faces: number[][][] = [
-      [c(-1, -1, z1), c(1, -1, z1), c(1, 1, z1), c(-1, 1, z1)],
-      [c(-1, -1, z0), c(1, -1, z0), c(1, 1, z0), c(-1, 1, z0)],
-      [c(-1, 1, z0), c(1, 1, z0), c(1, 1, z1), c(-1, 1, z1)],
-      [c(-1, -1, z0), c(1, -1, z0), c(1, -1, z1), c(-1, -1, z1)],
-      [c(1, -1, z0), c(1, 1, z0), c(1, 1, z1), c(1, -1, z1)],
-      [c(-1, -1, z0), c(-1, 1, z0), c(-1, 1, z1), c(-1, -1, z1)],
-    ];
-    for (const f of faces) {
-      const centre = [0, 1, 2].map((k) => (f[0]![k]! + f[1]![k]! + f[2]![k]! + f[3]![k]!) / 4);
-      this.quad(f[0]!, f[1]!, f[2]!, f[3]!, rgb, out(centre));
+    const out = (f: number[][]) => [0, 1, 2].map((k) => (f[0]![k]! + f[1]![k]! + f[2]![k]! + f[3]![k]!) / 4 - mid[k]!);
+    const top4 = [c(-1, -1, true), c(1, -1, true), c(1, 1, true), c(-1, 1, true)];
+    this.quad(top4[0]!, top4[1]!, top4[2]!, top4[3]!, rgb, [0, 0, 1]);
+    const sides: [number, number, number, number][] = [[-1, 1, 1, 1], [-1, -1, 1, -1], [1, -1, 1, 1], [-1, -1, -1, 1]];
+    for (const [sl0, sw0, sl1, sw1] of sides) {
+      const f = [c(sl0, sw0, false), c(sl1, sw1, false), c(sl1, sw1, true), c(sl0, sw0, true)];
+      this.quad(f[0]!, f[1]!, f[2]!, f[3]!, [lo, lo, rgb, rgb], out(f));
     }
   }
 }
 
-/** The mesh of one bridge, or null where there is nothing to build (a line shorter than a metre). */
-export function buildDeck(input: DeckInput): DeckMesh | null {
-  const { p, s } = densify(input.pts);
-  if (p.length < 2) return null;
+/** the input of a deck, a ramp or anything laid along a line: the line densified, with the height of the top at every point */
+export interface DeckInput {
+  p: readonly XY[];
+  s: readonly number[];
+  /** the height of the top surface at every point */
+  top: readonly number[];
+  /** the terrain under every point */
+  ground: readonly number[];
+  /** the width of the carriageway (rail: of the track bed) in metres */
+  width: number;
+  kind: BridgeKind;
+  /** the centre line on the surface; empty (or a path, a railway): none */
+  mid?: Mid;
+  /** the half width on the left and on the right of the line at every point (default width / 2): wider where it meets the deck beside it */
+  left?: readonly number[];
+  right?: readonly number[];
+  /** a parapet on the left / on the right at every point (default: everywhere); where there is none the deck meets the one beside it */
+  wallL?: readonly boolean[];
+  wallR?: readonly boolean[];
+  /** a ramp: its sides are walls down to the ground and it has no underside */
+  solid?: boolean;
+  /** where piers stand (m along the line) */
+  piers?: readonly number[];
+  /** the kind the piers are built for (a footway joined to a road stands on the road's piers): `kind` by default */
+  pierKind?: BridgeKind;
+  pal?: Palette;
+}
+
+export interface DeckMesh {
+  /** triangles, 9 floats each */
+  pos: Float32Array;
+  /** one colour per vertex */
+  col: Float32Array;
+  /** flat normals, one per vertex */
+  nor: Float32Array;
+  piers: number;
+}
+
+/** a place along the line: position, height of the top, left normal */
+interface At { x: number; y: number; z: number; nx: number; ny: number; tx: number; ty: number; i: number }
+
+function sampler(p: readonly XY[], s: readonly number[], top: readonly number[], nm: readonly XY[]) {
   const n = p.length;
+  return (d: number): At => {
+    let i = 0;
+    let lo = 0, hi = n - 2;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (s[m]! <= d) { i = m; lo = m + 1; } else hi = m - 1; }
+    i = Math.min(i, n - 2);
+    const t = Math.min(1, Math.max(0, (d - s[i]!) / ((s[i + 1]! - s[i]!) || 1)));
+    const mix = (a: number, b: number) => a + (b - a) * t;
+    const dx = p[i + 1]![0] - p[i]![0], dy = p[i + 1]![1] - p[i]![1];
+    const l = Math.hypot(dx, dy) || 1;
+    return { x: mix(p[i]![0], p[i + 1]![0]), y: mix(p[i]![1], p[i + 1]![1]), z: mix(top[i]!, top[i + 1]!), nx: mix(nm[i]![0], nm[i + 1]![0]), ny: mix(nm[i]![1], nm[i + 1]![1]), tx: dx / l, ty: dy / l, i };
+  };
+}
+
+/** The mesh of a deck or a ramp, or null where there is nothing to build. */
+export function buildDeck(input: DeckInput): DeckMesh | null {
+  const { p, s, top, ground, kind } = input;
+  const n = p.length;
+  if (n < 2 || s[n - 1]! < 1) return null;
   const length = s[n - 1]!;
-  if (length < 1) return null;
-  const ground = p.map(([x, y]) => input.ground(x, y));
-  const top = deckLevels(ground, s, input.ends);
   const nm = sideNormals(p);
   const w = input.width / 2;
-  const thick = THICKNESS[input.kind];
-  const surface = COLOURS[input.kind];
+  const L = input.left ?? p.map(() => w), R = input.right ?? p.map(() => w);
+  const wallL = input.wallL ?? p.map(() => true), wallR = input.wallR ?? p.map(() => true);
+  const thick = THICKNESS[kind];
+  const C = input.pal ?? DEFAULT_PALETTE;
+  const surface = kind === 'rail' ? C.ballast : kind === 'path' ? C.path : C.road;
   const out = new Soup();
-  const L = (i: number, z: number) => [p[i]![0] + nm[i]![0] * w, p[i]![1] + nm[i]![1] * w, z];
-  const R = (i: number, z: number) => [p[i]![0] - nm[i]![0] * w, p[i]![1] - nm[i]![1] * w, z];
+  const at = (i: number, off: number, z: number) => [p[i]![0] + nm[i]![0] * off, p[i]![1] + nm[i]![1] * off, z];
   const UP = [0, 0, 1], DOWN = [0, 0, -1];
 
   for (let i = 0; i < n - 1; i++) {
     const j = i + 1;
-    out.quad(L(i, top[i]!), R(i, top[i]!), R(j, top[j]!), L(j, top[j]!), surface, UP);
-    out.quad(L(i, top[i]! - thick), R(i, top[i]! - thick), R(j, top[j]! - thick), L(j, top[j]! - thick), COLOURS.concrete, DOWN);
-    out.quad(L(i, top[i]!), L(j, top[j]!), L(j, top[j]! - thick), L(i, top[i]! - thick), COLOURS.concrete, [nm[i]![0], nm[i]![1], 0]);
-    out.quad(R(i, top[i]!), R(j, top[j]!), R(j, top[j]! - thick), R(i, top[i]! - thick), COLOURS.concrete, [-nm[i]![0], -nm[i]![1], 0]);
-  }
-
-  // the centre line: dashes laid on the surface, centred on the bridge
-  if (input.mid && input.kind === 'road') {
-    const [dash, gap] = MID_PATTERN[input.mid];
-    const count = Math.floor((length + gap) / (dash + gap));
-    const first = (length - (count * dash + (count - 1) * gap)) / 2;
-    const at = (d: number) => {
-      let i = 0;
-      while (i < n - 2 && s[i + 1]! < d) i++;
-      const t = Math.min(1, Math.max(0, (d - s[i]!) / ((s[i + 1]! - s[i]!) || 1)));
-      const mix = (a: number, b: number) => a + (b - a) * t;
-      return { x: mix(p[i]![0], p[i + 1]![0]), y: mix(p[i]![1], p[i + 1]![1]), z: mix(top[i]!, top[i + 1]!) + MARK_LIFT, nx: mix(nm[i]![0], nm[i + 1]![0]), ny: mix(nm[i]![1], nm[i + 1]![1]) };
-    };
-    for (let k = 0; k < count; k++) {
-      const from = first + k * (dash + gap), to = from + dash;
-      // along the way a dash passes the line's vertices: one strip piece between each
-      const stops = [from, ...s.filter((d) => d > from && d < to), to].map(at);
-      for (let j = 0; j < stops.length - 1; j++) {
-        const [a, b] = [stops[j]!, stops[j + 1]!];
-        const h = MID_W / 2;
-        out.quad([a.x + a.nx * h, a.y + a.ny * h, a.z], [a.x - a.nx * h, a.y - a.ny * h, a.z], [b.x - b.nx * h, b.y - b.ny * h, b.z], [b.x + b.nx * h, b.y + b.ny * h, b.z], COLOURS.mark, UP);
-      }
+    const [zi, zj] = [top[i]!, top[j]!];
+    const out3 = [nm[i]![0], nm[i]![1], 0], in3 = [-nm[i]![0], -nm[i]![1], 0];
+    if (kind === 'road' && w > 1.6) {
+      // the asphalt of the carriageway, the light kerb of a bridge either side of it (as the flat road markings draw a bridge)
+      const cw = w - 0.7;
+      out.quad(at(i, cw, zi), at(i, -cw, zi), at(j, -cw, zj), at(j, cw, zj), surface, UP);
+      out.quad(at(i, L[i]!, zi), at(i, cw, zi), at(j, cw, zj), at(j, L[j]!, zj), C.kerb, UP);
+      out.quad(at(i, -cw, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -cw, zj), C.kerb, UP);
+    } else out.quad(at(i, L[i]!, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, L[j]!, zj), surface, UP);
+    if (input.solid) {
+      // a ramp: walls down into the ground
+      const gi = Math.min(ground[i]!, zi) - 0.4, gj = Math.min(ground[j]!, zj) - 0.4;
+      out.quad(at(i, L[i]!, zi), at(j, L[j]!, zj), at(j, L[j]!, gj), at(i, L[i]!, gi), [C.wall, C.wall, scale(C.wall, 0.6), scale(C.wall, 0.6)], out3);
+      out.quad(at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -R[j]!, gj), at(i, -R[i]!, gi), [C.wall, C.wall, scale(C.wall, 0.6), scale(C.wall, 0.6)], in3);
+    } else {
+      const [bi, bj] = [zi - thick, zj - thick];
+      out.quad(at(i, L[i]!, bi), at(i, -R[i]!, bi), at(j, -R[j]!, bj), at(j, L[j]!, bj), C.under, DOWN);
+      // the fascia: the light face of the slab's edge, what makes a bridge read from afar
+      if (wallL[i] || wallL[j]) out.quad(at(i, L[i]!, zi), at(j, L[j]!, zj), at(j, L[j]!, bj), at(i, L[i]!, bi), C.fascia, out3);
+      if (wallR[i] || wallR[j]) out.quad(at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -R[j]!, bj), at(i, -R[i]!, bi), C.fascia, in3);
     }
   }
 
-  // parapets (a thin railing on a path, none on a railway)
-  if (input.kind !== 'rail') {
-    const pw = input.kind === 'path' ? 0.12 : PARAPET_W;
-    const ph = input.kind === 'path' ? 1.1 : PARAPET_H;
-    for (const side of [1, -1]) {
-      const at = (i: number, off: number, z: number) => [p[i]![0] + nm[i]![0] * side * (w - off), p[i]![1] + nm[i]![1] * side * (w - off), z];
-      for (let i = 0; i < n - 1; i++) {
-        const j = i + 1;
-        const outward = [nm[i]![0] * side, nm[i]![1] * side, 0];
-        const inward = [-outward[0]!, -outward[1]!, 0];
-        out.quad(at(i, 0, top[i]!), at(j, 0, top[j]!), at(j, 0, top[j]! + ph), at(i, 0, top[i]! + ph), COLOURS.parapet, outward);
-        out.quad(at(i, pw, top[i]!), at(j, pw, top[j]!), at(j, pw, top[j]! + ph), at(i, pw, top[i]! + ph), COLOURS.parapet, inward);
-        out.quad(at(i, 0, top[i]! + ph), at(j, 0, top[j]! + ph), at(j, pw, top[j]! + ph), at(i, pw, top[i]! + ph), COLOURS.parapet, UP);
-      }
+  // parapets on the outer sides; where the deck meets the one beside it a low median barrier (roads) or nothing
+  const parapet = kind === 'road' ? { h: 1.0, w: 0.45, rgb: C.parapet } : { h: 1.1, w: 0.1, rgb: C.railing };
+  const tall = (i: number) => !input.solid || top[i]! - ground[i]! > 1.2;
+  for (const side of [1, -1]) {
+    const half = side > 0 ? L : R;
+    const wall = side > 0 ? wallL : wallR;
+    for (let i = 0; i < n - 1; i++) {
+      const j = i + 1;
+      const own = wall[i] && wall[j];
+      if (!own && kind !== 'road') continue;
+      if (own && (!tall(i) || !tall(j))) continue;
+      const spec = own ? parapet : { h: 0.8, w: 0.3, rgb: C.parapet };
+      const o = (k: number, off: number) => side * (half[k]! - off);
+      const outward = [nm[i]![0] * side, nm[i]![1] * side, 0];
+      const inward = [-outward[0]!, -outward[1]!, 0];
+      const [zi, zj] = [top[i]!, top[j]!];
+      out.quad(at(i, o(i, 0), zi), at(j, o(j, 0), zj), at(j, o(j, 0), zj + spec.h), at(i, o(i, 0), zi + spec.h), spec.rgb, outward);
+      out.quad(at(i, o(i, spec.w), zi), at(j, o(j, spec.w), zj), at(j, o(j, spec.w), zj + spec.h), at(i, o(i, spec.w), zi + spec.h), scale(spec.rgb, 0.85), inward);
+      out.quad(at(i, o(i, 0), zi + spec.h), at(j, o(j, 0), zj + spec.h), at(j, o(j, spec.w), zj + spec.h), at(i, o(i, spec.w), zi + spec.h), spec.rgb, UP);
     }
   }
 
-  // piers where the deck is high over the ground
+  // markings: a ribbon from `from` to `to` (m along) at an offset from the line
+  const along = sampler(p, s, top, nm);
+  const ribbon = (from: number, to: number, off: number, half: number, lift: number, rgb: Rgb) => {
+    const stops = [from, ...s.filter((d) => d > from && d < to), to].map(along);
+    for (let k = 0; k < stops.length - 1; k++) {
+      const [a, b] = [stops[k]!, stops[k + 1]!];
+      const pt = (q: At, o: number) => [q.x + q.nx * o, q.y + q.ny * o, q.z + lift];
+      out.quad(pt(a, off + half), pt(a, off - half), pt(b, off - half), pt(b, off + half), rgb, UP);
+    }
+  };
+  if (kind === 'road') {
+    // the centre line where the road has one (the flat road markings draw no edge lines: neither does the deck)
+    if (input.mid) {
+      const [dash, gap] = MID_PATTERN[input.mid];
+      const count = Math.floor((length + gap) / (dash + gap));
+      const first = (length - (count * dash + (count - 1) * gap)) / 2;
+      for (let k = 0; k < count; k++) ribbon(first + k * (dash + gap), first + k * (dash + gap) + dash, 0, MID_W / 2, MARK_LIFT, C.mark);
+    }
+  } else if (kind === 'rail') {
+    // the track: sleepers every 2.4 m (a band, at this scale) and two rails
+    ribbon(0, length, 0, 1.3, 0.08, C.sleeper);
+    for (const sg of [1, -1]) ribbon(0, length, sg * 0.75, 0.05, 0.2, C.rail);
+  }
+
+  // piers, shaped by their height and the width they carry
   let piers = 0;
-  const open = seaRuns(ground, s, OPEN_WATER_M).map(([a, b]) => [s[a]! + OPEN_WATER_EDGE_M, s[b]! - OPEN_WATER_EDGE_M] as [number, number]);
-  if (length >= PIER_SPACING_M * 0.8) {
-    const count = Math.max(1, Math.round(length / PIER_SPACING_M));
-    for (let k = 1; k < count; k++) {
-      const target = (length * k) / count;
-      if (open.some(([a, b]) => target > a && target < b)) continue;
-      let i = 0;
-      while (i < n - 2 && s[i + 1]! < target) i++;
-      const t = Math.min(1, Math.max(0, (target - s[i]!) / ((s[i + 1]! - s[i]!) || 1)));
-      const x = p[i]![0] + (p[i + 1]![0] - p[i]![0]) * t, y = p[i]![1] + (p[i + 1]![1] - p[i]![1]) * t;
-      const z = top[i]! + (top[i + 1]! - top[i]!) * t - thick;
-      const g = input.ground(x, y);
-      if (z - g < PIER_FROM_M) continue;
-      const dx = p[i + 1]![0] - p[i]![0], dy = p[i + 1]![1] - p[i]![1];
-      const l = Math.hypot(dx, dy) || 1;
-      out.box(x, y, [dx / l, dy / l], Math.min(w * 0.55, 3.2), 0.8, g - 0.6, z + 0.05, COLOURS.pier);
-      piers++;
-    }
+  for (const d of input.piers ?? []) {
+    if (input.solid) break;
+    const q = along(d);
+    const i = q.i;
+    const t = Math.min(1, Math.max(0, (d - s[i]!) / ((s[i + 1]! - s[i]!) || 1)));
+    const left = L[i]! + (L[i + 1]! - L[i]!) * t, right = R[i]! + (R[i + 1]! - R[i]!) * t;
+    const g = ground[i]! + (ground[i + 1]! - ground[i]!) * t;
+    const under = q.z - thick;
+    if (under - g < PIER_FROM_M) continue;
+    // the pier stands under the middle of the deck it carries (which is off the line where the deck was widened to one side)
+    const shift = (left - right) / 2;
+    const nl = Math.hypot(q.nx, q.ny) || 1;
+    const cx = q.x + (q.nx / nl) * shift, cy = q.y + (q.ny / nl) * shift;
+    buildPier(out, cx, cy, [q.tx, q.ty], (left + right) / 2, under, g, input.pierKind ?? kind, C);
+    piers++;
   }
 
-  return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor), length, piers };
+  return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor), piers };
+}
+
+/**
+ * One pier: a wall under a low or narrow deck, a column with a hammerhead cap under a high narrow one, two columns with a cap beam under a high
+ * wide one. Columns taper and grow thicker the higher they are.
+ */
+export function buildPier(out: Soup, x: number, y: number, along: XY, half: number, under: number, ground: number, kind: BridgeKind, C: Palette = DEFAULT_PALETTE) {
+  const h = under - ground;
+  const foot = ground - 0.8;
+  const capH = Math.min(2.2, 0.9 + h * 0.03);
+  const capHalf = Math.max(0.8, half - 0.25);
+  const grow = 1 + Math.min(0.5, h * 0.006);
+  if (h < 9 || half < 3 || kind === 'path') {
+    // a wall pier (or a slim column under a footbridge)
+    const across = kind === 'path' ? Math.min(0.35, half * 0.3) : Math.max(0.9, half - 0.5);
+    const th = kind === 'path' ? 0.35 : 0.55;
+    out.prism(x, y, along, [across, th * grow], [across, th], foot, under - (kind === 'path' ? 0 : 0.5), C.pier, 0.45);
+    if (kind !== 'path') out.prism(x, y, along, [capHalf, 0.7], [capHalf, 0.7], under - 0.5, under, C.concrete);
+    return;
+  }
+  const col = Math.min(3.2, 0.75 + h * 0.022);
+  if (half >= 5.5) {
+    // two columns under a wide deck, a cap beam across them
+    const off = half - col - 0.8;
+    const [nx, ny] = [-along[1], along[0]];
+    for (const sg of [1, -1]) out.prism(x + nx * off * sg, y + ny * off * sg, along, [col * grow, col * grow], [col, col], foot, under - capH, C.pier, 0.4);
+    out.prism(x, y, along, [capHalf, 1.1], [capHalf, 1.1], under - capH, under, C.concrete);
+  } else {
+    // one column with a hammerhead cap that widens to the deck
+    const across = Math.min(half * 0.45, col * 1.3);
+    out.prism(x, y, along, [across * grow, col * grow], [across, col], foot, under - capH, C.pier, 0.4);
+    out.prism(x, y, along, [across, col], [capHalf, col], under - capH, under - capH * 0.35, C.concrete);
+    out.prism(x, y, along, [capHalf, col], [capHalf, col], under - capH * 0.35, under, C.concrete);
+  }
 }
 
 /** A portal's input: where the tunnel comes up to the ground. */
@@ -307,42 +363,49 @@ export interface PortalInput {
   kind: BridgeKind;
   /** terrain height at `at` */
   ground: number;
+  pal?: Palette;
 }
 
 /** headroom of the opening and the height of the headwall over the ground (m) */
 const OPENING: Record<BridgeKind, number> = { road: 4.8, path: 3, rail: 5.6 };
 
 /**
- * The structure at a tunnel mouth: a concrete frame (two pillars and a lintel) with the dark bore in it, and a short lining going into the hill.
- * The terrain has no cut here, so the lining keeps the ground behind the opening from showing through where the hillside is low.
+ * The structure at a tunnel mouth: a concrete frame (two pillars and a lintel) with the dark bore in it, wing walls that hold the slope beside it,
+ * and a short lining going into the hill (the terrain has no cut here: the lining keeps the ground behind the opening from showing through).
  */
 export function buildPortal(input: PortalInput): Pick<DeckMesh, 'pos' | 'col' | 'nor'> {
   const { at: [x, y], into, width, kind, ground } = input;
+  const C = input.pal ?? DEFAULT_PALETTE;
   const open = OPENING[kind];
   const w = width / 2 + (kind === 'rail' ? 0.4 : 0.3);
   const out = new Soup();
   const [hx, hy] = into;
-  const side = [-hy, hx];
+  const side: XY = [-hy, hx];
   const slab = 0.7;
-  const top = ground + open + 1.2;
-  const mid = (d: number, o = 0): XY => [x + hx * d + side[0]! * o, y + hy * d + side[1]! * o];
+  const top = ground + open + 1.4;
+  const mid = (d: number, o = 0): XY => [x + hx * d + side[0] * o, y + hy * d + side[1] * o];
   const pillar = 1.1;
   for (const sgn of [1, -1]) {
     const c = mid(slab, sgn * (w + pillar / 2));
-    out.box(c[0], c[1], into, pillar / 2, slab, ground - 0.6, top, COLOURS.concrete);
+    out.prism(c[0], c[1], into, [pillar / 2, slab], [pillar / 2, slab], ground - 0.6, top, C.fascia, 0.6);
+    // the wing wall: from the frame outward and back, falling with the slope
+    const wing = mid(slab * 0.5 - 2.5, sgn * (w + pillar + 2.2));
+    const dir: XY = [hx * 0.6 + side[0] * sgn * 0.8, hy * 0.6 + side[1] * sgn * 0.8];
+    const dl = Math.hypot(dir[0], dir[1]);
+    out.prism(wing[0], wing[1], [dir[0] / dl, dir[1] / dl], [0.35, 2.6], [0.35, 2.6], ground - 0.6, ground + open * 0.7, C.wall, 0.6);
   }
   const lintel = mid(slab);
-  out.box(lintel[0], lintel[1], into, w + pillar, slab, ground + open, top, COLOURS.concrete);
+  out.prism(lintel[0], lintel[1], into, [w + pillar, slab], [w + pillar, slab], ground + open, top, C.fascia);
   // the dark bore, a little inside the frame, facing out
-  const b = (o: number, z: number) => [x + hx * (slab * 1.4) + side[0]! * o, y + hy * (slab * 1.4) + side[1]! * o, z];
-  out.quad(b(-w, ground), b(w, ground), b(w, ground + open), b(-w, ground + open), COLOURS.bore, [-hx, -hy, 0]);
+  const b = (o: number, z: number) => [x + hx * (slab * 1.4) + side[0] * o, y + hy * (slab * 1.4) + side[1] * o, z];
+  out.quad(b(-w, ground), b(w, ground), b(w, ground + open), b(-w, ground + open), C.bore, [-hx, -hy, 0]);
   // the lining: walls and roof going into the hill
-  const len = 9;
+  const len = 12;
   for (const sgn of [1, -1]) {
     const c = mid(slab * 2 + len / 2, sgn * (w + 0.25));
-    out.box(c[0], c[1], into, 0.25, len / 2, ground - 0.3, ground + open + 0.5, COLOURS.pier);
+    out.prism(c[0], c[1], into, [0.25, len / 2], [0.25, len / 2], ground - 0.3, ground + open + 0.5, C.wall);
   }
   const roof = mid(slab * 2 + len / 2);
-  out.box(roof[0], roof[1], into, w + 0.5, len / 2, ground + open, ground + open + 0.5, COLOURS.pier);
+  out.prism(roof[0], roof[1], into, [w + 0.5, len / 2], [w + 0.5, len / 2], ground + open, ground + open + 0.5, C.wall);
   return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor) };
 }

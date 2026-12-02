@@ -190,6 +190,22 @@ export interface BridgeSample {
   grounded: [boolean, boolean];
   /** a bridge: the ends of other bridges that meet the start and the end of `line` (a long bridge is mapped in several ways, and the deck runs on through them) */
   joins: [{ id: string; end: 0 | 1 }[], { id: string; end: 0 | 1 }[]];
+  /** a bridge: stretches of the line (metres from its start) and the headroom under the deck each needs, metres above the ground (a road, a railway, a river, open water under it) */
+  needs: { from: number; to: number; clr: number; on: 'line' | 'water' }[];
+  /** a bridge: the road or track at ground level that goes on from the start and from the end (starting there, [lng, lat]); the ramp up to the deck is built along it */
+  approach: [[number, number][] | null, [number, number][] | null];
+}
+
+/** The colours of a road at street scale, sRGB hex. */
+export interface RoadColours {
+  asphalt: string;
+  /** white paint: centre lines, arrows */
+  mark: string;
+  foot: string;
+  cycle: string;
+  /** the kerb beside the asphalt, at ground level and on a bridge */
+  kerb: string;
+  bridgeKerb: string;
 }
 
 /** One 3D landmark model (a low-poly GLB that stands in for the OpenStreetMap building(s) at its place). */
@@ -357,6 +373,8 @@ export interface ExtensionHost {
   buildingHeightFactor(): number;
   /** True while the basemap is a dark one: models light their windows, lamps and signs then. */
   readonly mapDark: ReadonlySignal<boolean>;
+  /** The colours of roads at street scale on a dark and on a light map (`render/roadcolours.ts`): a bridge deck has the asphalt of the road it carries. */
+  readonly roadColours: Readonly<Record<'dark' | 'light', RoadColours>>;
   /** True while map place labels are on (basemap POIs or the "Orte und Läden" layer): the landmark badges follow it. */
   readonly landmarkLabels: ReadonlySignal<boolean>;
   /** MapLibre filter expression (tier <= limit at the current zoom and tilt): a landmark badge with `tier` 1 (biggest) .. 5 (smallest) shows when it holds. Same staggering as the places. */

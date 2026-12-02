@@ -7,6 +7,7 @@ import type { BridgeSample } from '../../ext/types';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
+import { approachAt, bridgeNeeds, CLEARANCE, frameAt, LineIndex, waterIndex, type UnderLine, type WaterArea } from './under';
 
 const SOURCE = 'ofm';
 /** bridges and tunnels are modelled from here on (the street-scale rendering starts about here too) */
@@ -42,15 +43,57 @@ const partsOf = (f: Feature): LngLat[][] =>
   (f.geometry.type === 'LineString' ? [f.geometry.coordinates as number[][]] : f.geometry.type === 'MultiLineString' ? (f.geometry.coordinates as number[][][]) : [])
     .map((part) => part.map((c) => [c[0]!, c[1]!] as LngLat));
 
-/** The ends of the features at ground level (key per end): a tunnel has a portal where one of them meets its end. */
-export function groundEnds(features: readonly Feature[]): Set<string> {
-  const ends = new Set<string>();
-  for (const f of features) for (const part of partsOf(f)) if (part.length >= 2) { ends.add(endKey(part[0]!)); ends.add(endKey(part[part.length - 1]!)); }
+/** The lines at ground level by their ends (key per end, each line as it is): a tunnel has a portal where one of them meets its end, a bridge rests on the ground there and its ramp runs along it. */
+export function groundEnds(features: readonly Feature[]): Map<string, LngLat[][]> {
+  const ends = new Map<string, LngLat[][]>();
+  const add = (k: string, part: LngLat[]) => (ends.get(k) ?? ends.set(k, []).get(k)!).push(part);
+  for (const f of features) for (const part of partsOf(f)) if (part.length >= 2) { add(endKey(part[0]!), part); add(endKey(part[part.length - 1]!), part); }
   return ends;
 }
 
-/** Samples from tile features: pieces grouped by what they are, joined, those near the box kept. `ground` are the ends of the roads and tracks at ground level (portals). */
-export function bridgeSamples(features: readonly Feature[], box: Box, ground: ReadonlySet<string> = new Set()): BridgeSample[] {
+/** The roads, railways and paths at ground level, with the headroom a bridge over them needs. */
+export function groundLines(features: readonly Feature[]): UnderLine[] {
+  const out: UnderLine[] = [];
+  for (const f of features) {
+    const p = f.properties ?? {};
+    const look = bridgeLook(p);
+    if (!look) continue;
+    for (const line of partsOf(f)) out.push({ line, clr: CLEARANCE[look.kind] });
+  }
+  return out;
+}
+
+/** Rivers, canals, brooks and ditches (the lines of `waterway`): a bridge over them needs headroom. */
+export function waterwayLines(features: readonly Feature[]): UnderLine[] {
+  const out: UnderLine[] = [];
+  for (const f of features) {
+    const c = f.properties?.class;
+    const clr = c === 'river' || c === 'canal' ? CLEARANCE.river : CLEARANCE.stream;
+    for (const line of partsOf(f)) out.push({ line, clr });
+  }
+  return out;
+}
+
+/** The areas of `water` (lakes, rivers, the sea), each as its rings. */
+export function waterAreas(features: readonly Feature[]): WaterArea[] {
+  const out: WaterArea[] = [];
+  for (const f of features) {
+    const g = f.geometry;
+    const polys = g.type === 'Polygon' ? [g.coordinates as number[][][]] : g.type === 'MultiPolygon' ? (g.coordinates as number[][][][]) : [];
+    for (const poly of polys) out.push(poly.map((ring) => ring.map((c) => [c[0]!, c[1]!] as LngLat)));
+  }
+  return out;
+}
+
+/** what lies under the bridges: the ground lines and the water of the loaded tiles */
+export interface Under { lines?: readonly UnderLine[]; water?: readonly WaterArea[] }
+
+/**
+ * Samples from tile features: pieces grouped by what they are, joined, linked to the pieces they meet. `ground` are the lines at ground level by
+ * their ends (portals, the ground ends of bridges, the ramps). A bridge is kept when it, or a bridge it hangs together with, is near the box: a long
+ * bridge whose middle is in view is built from end to end, as far as the tiles reach.
+ */
+export function bridgeSamples(features: readonly Feature[], box: Box, ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}): BridgeSample[] {
   const groups = new Map<string, Group>();
   for (const f of features) {
     const p = f.properties ?? {};
@@ -63,29 +106,59 @@ export function bridgeSamples(features: readonly Feature[], box: Box, ground: Re
     groups.set(k, g);
     g.pieces.push(...partsOf(f));
   }
-  const out: BridgeSample[] = [];
+  const all: BridgeSample[] = [];
   for (const g of groups.values()) {
     for (const line of joinPieces(g.pieces)) {
-      if (!line.some((c) => c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3])) continue;
       const a = line[0]!, z = line[line.length - 1]!;
       const portals: [boolean, boolean] = g.tunnel ? [ground.has(endKey(a)), ground.has(endKey(z))] : [false, false];
       // a tunnel nobody sees come out of the ground has nothing to draw
       if (g.tunnel && !portals[0] && !portals[1]) continue;
-      out.push({
-        id: `${g.tunnel ? 't' : 'b'}${g.kind}${g.layer}:${Math.round(a[0] * 1e5)},${Math.round(a[1] * 1e5)}:${line.length}`,
-        line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []],
+      all.push({
+        // both ends: two ways that fork from one node and have as many points are two bridges
+        id: `${g.tunnel ? 't' : 'b'}${g.kind}${g.layer}:${Math.round(a[0] * 1e5)},${Math.round(a[1] * 1e5)}:${Math.round(z[0] * 1e5)},${Math.round(z[1] * 1e5)}:${line.length}`,
+        line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []], needs: [], approach: [null, null],
       });
     }
   }
-  linkBridges(out, ground);
-  return out.slice(0, MAX_BRIDGES);
+  // an id is one bridge: where two still come out the same (ways laid over each other), the later ones are numbered
+  const taken = new Map<string, number>();
+  for (const b of all) {
+    const n = taken.get(b.id) ?? 0;
+    taken.set(b.id, n + 1);
+    if (n) b.id = `${b.id}#${n}`;
+  }
+  linkBridges(all, ground);
+  const near = (b: BridgeSample) => b.line.some((c) => c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3]);
+  // the bridges that hang together with one near the box
+  const byId = new Map(all.map((b) => [b.id, b]));
+  const keep = new Set<string>();
+  const stack = all.filter(near).map((b) => b.id);
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (keep.has(id)) continue;
+    keep.add(id);
+    for (const j of byId.get(id)!.joins.flat()) if (!keep.has(j.id)) stack.push(j.id);
+  }
+  const out = all.filter((b) => keep.has(b.id)).slice(0, MAX_BRIDGES);
+  const bridges = out.filter((b) => !b.tunnel);
+  if (bridges.length) {
+    const { kx, ky } = frameAt(bridges[0]!.line[0]![1]);
+    const lines = under.lines?.length ? new LineIndex(under.lines, kx, ky) : null;
+    const water = under.water?.length ? waterIndex(under.water) : null;
+    const needs = bridgeNeeds(bridges, lines, water, kx, ky);
+    for (const b of bridges) {
+      b.needs = needs.get(b.id) ?? [];
+      b.approach = [b.grounded[0] ? approachAt(b.line, 0, ground, kx, ky) : null, b.grounded[1] ? approachAt(b.line, 1, ground, kx, ky) : null];
+    }
+  }
+  return out;
 }
 
 /**
  * Sets `grounded` and `joins` of the bridges: whether an end meets a road or track at ground level, and which other bridges meet it. A long bridge is
  * mapped in several ways (spans, approaches) that the deck runs on through; only its ends at the ground rest on the ground.
  */
-export function linkBridges(samples: BridgeSample[], ground: ReadonlySet<string>): void {
+export function linkBridges(samples: BridgeSample[], ground: ReadonlyMap<string, unknown> | ReadonlySet<string>): void {
   const at = new Map<string, { s: BridgeSample; end: 0 | 1 }[]>();
   for (const s of samples) {
     if (s.tunnel) continue;
@@ -128,12 +201,16 @@ export function startBridgeSource(ml: MlMap): () => void {
     const padW = (view[2] - view[0]) * MARGIN, padH = (view[3] - view[1]) * MARGIN;
     const box: Box = [view[0] - padW, view[1] - padH, view[2] + padW, view[3] + padH];
     const features = ml.querySourceFeatures(SOURCE, { sourceLayer: 'transportation', filter: ['in', ['get', 'brunnel'], ['literal', ['bridge', 'tunnel']]] }) as unknown as Feature[];
-    const ground = features.length
-      ? groundEnds(ml.querySourceFeatures(SOURCE, { sourceLayer: 'transportation', filter: ['all', ['!=', ['get', 'brunnel'], 'bridge'], ['!=', ['get', 'brunnel'], 'tunnel']] }) as unknown as Feature[])
-      : new Set<string>();
-    const shown = bridgeSamples(features, box, ground).filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
+    let shown: BridgeSample[] = [];
+    if (features.length) {
+      const atGround = ml.querySourceFeatures(SOURCE, { sourceLayer: 'transportation', filter: ['all', ['!=', ['get', 'brunnel'], 'bridge'], ['!=', ['get', 'brunnel'], 'tunnel']] }) as unknown as Feature[];
+      const water = ml.querySourceFeatures(SOURCE, { sourceLayer: 'water' }) as unknown as Feature[];
+      const waterways = ml.querySourceFeatures(SOURCE, { sourceLayer: 'waterway', filter: ['!=', ['get', 'brunnel'], 'tunnel'] }) as unknown as Feature[];
+      shown = bridgeSamples(features, box, groundEnds(atGround), { lines: [...groundLines(atGround), ...waterwayLines(waterways)], water: waterAreas(water) })
+        .filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
+    }
     let sum = 0;
-    for (const b of shown) sum = (sum + hash(b.id)) >>> 0;
+    for (const b of shown) sum = (sum + hash(`${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}`)) >>> 0;
     const sig = `${shown.length}:${sum}`;
     if (published && sig === lastSig) return;
     lastSig = sig;
