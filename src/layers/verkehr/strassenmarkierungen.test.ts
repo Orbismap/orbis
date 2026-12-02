@@ -1,6 +1,6 @@
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { describe, expect, it } from 'vitest';
-import { metres, pxPerMetre16, roadSignature } from './strassenmarkierungen';
+import { metres, pxPerMetre16, roadNetSample, roadSignature } from './strassenmarkierungen';
 
 describe('Straßenmarkierungen rebuild', () => {
   const road = (x: number, cls = 'residential') => ({ cls, oneway: 0, level: 0, coords: [[x, 48], [x + 0.001, 48.001]] });
@@ -32,5 +32,23 @@ describe('Straßenmarkierungen scale', () => {
       ],
     };
     expect(validateStyleMin(style as never)).toEqual([]);
+  });
+});
+
+describe('Straßen & Brücken: the network for the 3D stage', () => {
+  const line = (x: number, lv = 0) => ({ type: 'Feature' as const, geometry: { type: 'LineString' as const, coordinates: [[x, 48], [x + 0.001, 48]] }, properties: { cls: 'minor', rank: 3, w: 5, ow: 0, mid: 'd' as const, lv, pth: 0, br: 0 } });
+  const net = {
+    roads: { type: 'FeatureCollection' as const, features: [line(2), line(5), line(2, -1)] },
+    marks: { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'LineString' as const, coordinates: [[2, 48], [2.001, 48]] }, properties: { mid: 'd' as const, lv: 0, br: 0 } }] },
+    arrows: { features: [{ geometry: { coordinates: [2.0005, 48] }, properties: { rot: 90, lv: 0, br: 0 } }] },
+    zebras: { features: [{ geometry: { coordinates: [[[[2, 48], [2.0001, 48], [2.0001, 48.0001], [2, 48.0001], [2, 48]]]] }, properties: { lv: 0, br: 0 } }] },
+  };
+  it('takes what lies in the box, leaves out what is below ground, keeps four corners per stripe', () => {
+    const s = roadNetSample(net, [1.9, 47.9, 2.1, 48.1], 'n1');
+    expect(s.roads).toHaveLength(1);
+    expect(s.roads[0]).toMatchObject({ cls: 'minor', width: 5, level: 0, path: false, bridge: false });
+    expect(s.marks).toHaveLength(1);
+    expect(s.arrows[0]!.rot).toBe(90);
+    expect(s.zebras[0]!.stripes[0]).toHaveLength(4);
   });
 });

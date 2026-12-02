@@ -4,7 +4,8 @@ import type { CustomLayerInterface, ExpressionSpecification, LayerSpecification,
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { effect } from '@preact/signals';
 import { throttle } from '../core/scheduler';
-import { buildingsChannel } from '../ext/channels';
+import { bridgesChannel, buildingsChannel } from '../ext/channels';
+import { setFlatBridgesHidden } from './flat-bridges';
 import { closeKarteDetail } from '../state/hud';
 import { routePick } from '../state/routes';
 import { clearSelection, selectPlace, setProbe } from '../state/selection';
@@ -244,6 +245,7 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
       buildingsLayerOn.value;
       buildingsColoured.value;
       buildingsChannel.presented.value;
+      bridgesChannel.presented.value;
       terrainLayerOn.value;
       replayLook.value;
       if (loaded) (applyBuildings(), applyTerrain());
@@ -326,6 +328,8 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
     const shown = isStaticBasemap(basemap) ? basemap : undefined;
     // with Orbis Pro the detailed buildings (roofs-source.ts) include the plain ones: while they are drawn, the 2.5D buildings step aside
     buildingColour.value = buildingColourOf(shown);
+    // bridges with a 3D deck are not drawn flat on the ground as well
+    setFlatBridgesHidden(ml, bridgesChannel.presented.peek());
     const on = buildings3d.peek() && !buildingsReplaced.peek() && (reliefOn() || buildingsPlainWanted.peek()) && !buildingsChannel.presented.peek();
     for (const id of BASEMAP_IDS) for (const l of BASEMAPS[id].topLayers ?? []) setVis(l.id, on && id === shown);
     setVis(GENERIC_BUILDINGS_ID, on && !hasOwnBuildings(shown) && !hasTiles3d(shown));
