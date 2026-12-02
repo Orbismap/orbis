@@ -2,7 +2,7 @@
 // (`scene.worker.ts`) and, where there are no workers, on the main thread. Only the newest request is built: one that finds a newer one
 // arrived while its tiles loaded gives up.
 import { StableGround, webReader, type TileReader } from './ground';
-import { buildScene, localFrame, M_PER_DEG, sceneTiles, type Scene, type SceneInput } from './scene';
+import { buildScene, localFrame, M_PER_DEG, sceneTiles, type GroundAt, type Scene, type SceneInput } from './scene';
 
 export interface SceneRequest { gen: number; input: SceneInput }
 /** the scene, `retry`: a tile could not be read (offline, server error), ask again later; null: a newer request came */
@@ -20,12 +20,13 @@ export function sceneRunner(source: string | TileReader): (req: SceneRequest) =>
       try { await ground.load(missing); } catch { retry = true; }
     }
     if (gen !== newest) return null;
-    const { kx } = localFrame(input.origin);
-    const read = ground.localReader(input.origin[0], input.origin[1], kx, M_PER_DEG);
-    // a place whose tile could not be read takes the height last read (a build never stands anything on sea level by mistake)
-    let last = 0;
-    const at = (x: number, y: number) => { const h = read(x, y); if (h !== undefined) last = h; return last; };
-    const scene = buildScene(input, at);
+    // a place whose tile could not be read takes the height last read (a build never stands anything on sea level by mistake): such a build is not kept
+    const groundAt: GroundAt = (origin) => {
+      const read = ground.localReader(origin[0], origin[1], localFrame(origin).kx, M_PER_DEG);
+      let last = 0;
+      return (x, y) => { const h = read(x, y); if (h !== undefined) last = h; return last; };
+    };
+    const scene = buildScene(input, groundAt, !retry);
     ground.trim(need);
     return { gen, scene, retry };
   };

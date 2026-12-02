@@ -2,13 +2,14 @@
 // ground level with their markings and the steps (`roads.ts`), the tunnel portals. Pure: lines in, typed arrays out, no three.js and no map, so
 // that it runs in a worker (`scene.worker.ts`) and the map keeps its frame rate while a big city is built.
 //
-// The steps of a build: the lines rounded and sampled, the ground read steadily under them; the heights solved for every run of pieces that
-// hang together (lowest layers first, so a deck over another clears it); decks side by side (one way per direction) joined into one; piers
-// placed (in line across joined decks, clear of the roads and rivers under them); the ramps worked out and the streets under them raised into
-// them (a ramp no street takes is built on its own); then the meshes.
+// The steps of a build: the bridges solved group by group (see `solveBridges`): the lines rounded and sampled, the ground read steadily under
+// them; the heights solved for every run of pieces that hang together (lowest layers first, so a deck over another clears it); decks side by
+// side (one way per direction) joined into one; piers placed (in line across joined decks, clear of the roads and rivers under them); then the
+// ramps worked out and the streets under them raised into them (a ramp no street takes is built on its own); then the meshes.
 import type { BridgeSample, RoadNetSample } from '../../ext/types';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, sideNormals, Soup, STEP_M, THICKNESS, type DeckMesh, type Palette, type XY } from './deck';
 import { tilesOfBox, type TileXY } from './ground';
+import { bridgeGroups, type Group } from './groups';
 import { easeCurves, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
 import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, SurfaceIndex, type Lift } from './roads';
 
@@ -109,18 +110,76 @@ class Grid<T extends { x: number; y: number }> {
 
 interface DeckPoint { x: number; y: number; z: number; half: number; layer: number; piece: number; i: number; tx: number; ty: number; rail: boolean; path?: boolean }
 
-export function buildScene(input: SceneInput, ground: (x: number, y: number) => number): Scene {
+/** The ground as a build reads it: for an origin, the height (m) at local metres around it (x east, y north). Every group of bridges is solved in the frame of its own. */
+export type GroundAt = (origin: readonly [number, number]) => (x: number, y: number) => number;
+
+/** a group as it was solved: its pieces (in metres around `anchor`, the first point of its first piece) and where the piers of each stand */
+interface SolvedGroup { anchor: [number, number]; pieces: Piece[]; stations: number[][] }
+
+/** most groups kept solved (a bridge solved once is not solved again while it is among them) */
+const SOLVED_GROUPS = 500;
+const solvedGroups = new Map<string, SolvedGroup>();
+/** forgets what was solved (for tests) */
+export const forgetSolved = () => solvedGroups.clear();
+
+/**
+ * One group solved on its own, in the frame of its anchor: the heights, joined widths, parapets and piers come out the same for the same group
+ * wherever the build's origin is, in what order the pieces came and what else is in view. The ground is read at the places themselves.
+ */
+function solveGroup(g: Group, groundAt: GroundAt): SolvedGroup {
+  const anchor = g.members[0]!.line[0]!;
+  const { toLocal } = localFrame(anchor);
+  const ground = groundAt(anchor);
+  const pieces = g.members.map((b) => samplePiece(b, toLocal, ground));
+  solvePieces(pieces);
+  joinSideBySide(pieces);
+  return { anchor, pieces, stations: placePiers(pieces) };
+}
+
+/**
+ * A solved group in the frame of another origin: the places of its points move (and are scaled by the other frame's metres per degree); heights,
+ * widths and stations stay. The pieces carry the bridges as they are now (`members`: the same as when it was solved, but for what is not solved:
+ * the ramps' roads, the ids).
+ */
+function inFrame(sg: SolvedGroup, members: readonly BridgeSample[], origin: readonly [number, number]): { pieces: Piece[]; stations: number[][] } {
+  const [from, to] = [localFrame(sg.anchor), localFrame(origin)];
+  const scale = to.kx / from.kx, dx = (sg.anchor[0] - origin[0]) * to.kx, dy = (sg.anchor[1] - origin[1]) * M_PER_DEG;
+  const move = (p: XY): XY => [p[0] * scale + dx, p[1] + dy];
+  return { pieces: sg.pieces.map((pc, k) => ({ ...pc, b: members[k]!, p: pc.p.map(move), area: pc.area ? pc.area.map(move) : pc.area })), stations: sg.stations };
+}
+
+/**
+ * The decks of the bridges, solved group by group (`bridgeGroups`), in the groups' order, each on its own; a group that was solved before (same key)
+ * is taken from the cache unless `cache` is false (the ground of the build is incomplete). Pieces and piers come in the frame of `origin`.
+ */
+export function solveBridges(items: readonly BridgeSample[], origin: readonly [number, number], groundAt: GroundAt, cache = true): { pieces: Piece[]; stations: number[][] } {
+  const pieces: Piece[] = [], stations: number[][] = [];
+  for (const g of bridgeGroups(items)) {
+    const had = solvedGroups.get(g.key);
+    const sg = had ?? solveGroup(g, groundAt);
+    // the newest last: what is dropped when the cache is full is what was used longest ago
+    solvedGroups.delete(g.key);
+    if (had || cache) {
+      solvedGroups.set(g.key, sg);
+      if (solvedGroups.size > SOLVED_GROUPS) solvedGroups.delete(solvedGroups.keys().next().value!);
+    }
+    const moved = inFrame(sg, g.members, origin);
+    pieces.push(...moved.pieces);
+    stations.push(...moved.stations);
+  }
+  return { pieces, stations };
+}
+
+export function buildScene(input: SceneInput, groundAt: GroundAt, cache = true): Scene {
 const t0 = performance.now();
 const { pal } = input;
 const { toLocal } = localFrame(input.origin);
+const ground = groundAt(input.origin);
 const stats = { piers: 0, ramps: 0, streets: 0, stairs: 0, msBridges: 0, msStreets: 0, msAssemble: 0, msTotal: 0 };
 const parts: { pos: Float32Array; col: Float32Array; nor: Float32Array }[] = [];
 let streetPart: DeckMesh | null = null;
 
-  const pieces = input.items.filter((b) => !b.tunnel).map((b) => samplePiece(b, toLocal, ground));
-  solvePieces(pieces);
-  joinSideBySide(pieces);
-  const stations = placePiers(pieces);
+  const { pieces, stations } = solveBridges(input.items, input.origin, groundAt, cache);
 
   // the steps of the street network: a bridge end they start at is reached by them, not by a ramp
   const steps = (input.net?.roads ?? []).filter((r) => r.cls === 'steps' && !r.bridge && r.line.length >= 2).map((r) => r.line.map(toLocal));
