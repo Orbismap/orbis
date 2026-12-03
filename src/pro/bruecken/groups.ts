@@ -8,7 +8,7 @@ import type { BridgeSample } from '../../ext/types';
  * Changes whenever the solver (profile.ts, and the steps of scene.ts that make the heights, the widths, the parapets and the piers) gives another
  * result for the same input (2: the hints of the OSM hint tiles, which are part of every key; 3: the ground under a deck is read without the bridge, `freeground.ts`): it is part of every group's key, so that nothing solved before is taken for the new solution.
  */
-export const SOLVER_VERSION = 3;
+export const SOLVER_VERSION = 4;
 
 /** a group of bridges that are solved together: `members` in a fixed order, `key` for the cache */
 export interface Group { key: string; members: BridgeSample[] }
