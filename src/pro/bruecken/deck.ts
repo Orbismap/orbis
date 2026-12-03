@@ -179,6 +179,12 @@ export interface DeckInput {
   wallR?: readonly boolean[];
   /** a ramp: its sides are walls down to the ground and it has no underside */
   solid?: boolean;
+  /**
+   * MapLibre draws the road, kerb, footway and centre line of this deck as lines with a height profile (`lines.ts`): the stage builds the volume only. A
+   * deck keeps its slab, whose top lies LIDS_DROP under the surface the lines are drawn at; a ramp has no top at all (the terrain is shaped up to
+   * its road). A railway is not drawn by MapLibre, it keeps its ballast and track.
+   */
+  lines?: boolean;
   /** where piers stand (m along the line) */
   piers?: readonly number[];
   /** the kind the piers are built for (a footway joined to a road stands on the road's piers): `kind` by default */
@@ -195,6 +201,9 @@ export interface DeckMesh {
   nor: Float32Array;
   piers: number;
 }
+
+/** how far the slab's top lies under the surface of the road line (m): the line is drawn over it, nearer the camera (the fork pulls it) */
+export const LIDS_DROP = 0.1;
 
 /** a place along the line: position, height of the top, left normal */
 interface At { x: number; y: number; z: number; nx: number; ny: number; tx: number; ty: number; i: number }
@@ -235,7 +244,10 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     const j = i + 1;
     const [zi, zj] = [top[i]!, top[j]!];
     const out3 = [nm[i]![0], nm[i]![1], 0], in3 = [-nm[i]![0], -nm[i]![1], 0];
-    if (kind === 'road' && w > 1.6) {
+    if (input.lines && kind !== 'rail') {
+      // the slab's top, in the colour of concrete, under the line that is the road (a ramp has none: it is walls round the terrain's bed)
+      if (!input.solid) out.quad(at(i, L[i]!, zi - LIDS_DROP), at(i, -R[i]!, zi - LIDS_DROP), at(j, -R[j]!, zj - LIDS_DROP), at(j, L[j]!, zj - LIDS_DROP), C.concrete, UP);
+    } else if (kind === 'road' && w > 1.6) {
       // the asphalt of the carriageway, the light kerb of a bridge on the sides that are the bridge's edge (as the flat road markings draw a bridge);
       // where the deck was widened to meet the one beside it, that side has no kerb and the widening is road
       const cw = w - 0.7;
@@ -300,7 +312,9 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
       out.quad(pt(a, off + half), pt(a, off - half), pt(b, off - half), pt(b, off + half), rgb, UP);
     }
   };
-  if (kind === 'road') {
+  if (input.lines && kind !== 'rail') {
+    // nothing is laid on the slab: the lines of the map are the road
+  } else if (kind === 'road') {
     // the centre line where the road has one (the flat road markings draw no edge lines: neither does the deck)
     if (input.mid) {
       const [dash, gap] = MID_PATTERN[input.mid];

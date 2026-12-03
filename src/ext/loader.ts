@@ -14,7 +14,7 @@ import { shotAt } from '../replay/director';
 import { onReplayFrame, replayEffectiveSpeed, replayFocus, setReplayFocus, replayEvent, replayPhase, replayPlaying, replaySeeks, replayT } from '../state/replay';
 import { buildingHeightFactor } from '../map/buildings-tilt';
 import type { MapEngine } from '../map/types';
-import { balloonsChannel, bridgesChannel, roadsChannel, buildingsChannel, followCurrent, followWanted, landmarksChannel, powerChannel, shipsChannel, tilesetsChannel, tilesetsState, tracksChannel, treesChannel, windTurbinesChannel } from './channels';
+import { balloonsChannel, bridgesChannel, deckLines, roadsChannel, buildingsChannel, followCurrent, followWanted, landmarksChannel, powerChannel, shipsChannel, tilesetsChannel, tilesetsState, tracksChannel, treesChannel, windTurbinesChannel } from './channels';
 import { proEnabled } from './licence';
 import { ROAD_COLOURS } from '../render/roadcolours';
 import { MAPTERHORN } from '../map/dem-protocol';
@@ -60,6 +60,7 @@ function makeHost(engine: MapEngine): ExtensionHost {
     bridges: bridgesChannel,
     roads: roadsChannel,
     elevationTiles: MAPTERHORN,
+    deckLines: { set: (lines) => { deckLines.value = lines; } },
     // the elevation tiles the map draws, shaped for as long as a claim is held (the solver reads its own, raw ones: `elevationTiles`)
     terrainShaping: { ...demShaping.api, claim: () => { demShaping.attach(engine.ml, [TERRAIN_SOURCE, HILLSHADE_SOURCE]); return demShaping.api.claim(); } },
     landmarks: landmarksChannel,

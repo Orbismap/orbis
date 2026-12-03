@@ -78,8 +78,8 @@ describe('the Liebknechtbrücke solved', () => {
   });
 });
 
-/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay */
-const MESH_BEFORE_HINTS = 'd4221af643ec3551';
+/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay. Pinned again for Phase 4a, which builds volumes only (the road is a line of the map): d4221af643ec3551 before. */
+const MESH_BEFORE_HINTS = 'e625207e3cc443c7';
 
 describe('the Liebknechtbrücke solved with the hint tiles', () => {
   const hinted = () => liebknechtSamples(true);
