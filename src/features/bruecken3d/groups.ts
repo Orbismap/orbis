@@ -3,7 +3,7 @@
 // A bridge solved with some of its neighbours missing comes out different, so the source works in groups: the pieces that can influence each other
 // by those rules. A group is published whole, once the tiles it stands on are all there, and what comes out depends on nothing but the group.
 // This file knows the reach of the rules (and is generous: two pieces taken for neighbours that are none only make a bigger group).
-import type { BridgeSample } from '../../ext/types';
+import type { BridgeHints, BridgeSample } from '../../ext/types';
 import type { LngLat } from './chains';
 
 /** decks side by side are neighbours up to this gap between their edges (m): the sidewalk of a road (16), a footway along it (22), two carriageways (6) */
@@ -63,8 +63,10 @@ function neighbours(a: Sampled, b: Sampled): boolean {
 
 /** the geometry of a bridge as a string, rounded to 1e-7 degrees (about a centimetre): the same on every run */
 export const lineKey = (line: readonly LngLat[]) => line.map((c) => `${Math.round(c[0] * 1e7)},${Math.round(c[1] * 1e7)}`).join(' ');
-/** what makes a bridge the same bridge: its kind, layer, width and geometry */
-export const memberKey = (b: Pick<BridgeSample, 'kind' | 'layer' | 'widthM' | 'line'>) => `${b.kind}|${b.layer}|${b.widthM}|${lineKey(b.line)}`;
+/** what the hints say of a bridge, as a string: empty without hints (a bridge's key is then what it was before there were any) */
+export const hintKey = (h?: BridgeHints): string => (h ? `|h:${h.outline?.id ?? ''}:${h.height ?? ''}:${h.clearance ?? ''}:${h.structure ?? ''}:${h.support ?? ''}:${h.outline?.rings.map(lineKey).join(';') ?? ''}` : '');
+/** what makes a bridge the same bridge: its kind, layer, width, geometry and what the hints say of it */
+export const memberKey = (b: Pick<BridgeSample, 'kind' | 'layer' | 'widthM' | 'line' | 'hints'>) => `${b.kind}|${b.layer}|${b.widthM}|${lineKey(b.line)}${hintKey(b.hints)}`;
 
 /** FNV-1a, twice with different starts: 64 bits as 16 hex digits */
 export function hash64(s: string): string {
@@ -75,7 +77,7 @@ export function hash64(s: string): string {
 
 /**
  * The groups of bridges that are solved together: pieces that meet end to end (`joins`), and those that lie side by side or overlap (see the top
- * of the file). Tunnels have a group each. Every group comes in the same order whatever the order of the input (members by `memberKey`, groups by
+ * of the file). Tunnels have a group each. Pieces under one outline (`hints`) are one group. Every group comes in the same order whatever the order of the input (members by `memberKey`, groups by
  * their id) and has an id that is the hash of its members' geometry.
  */
 export function bridgeGroups(samples: readonly BridgeSample[]): { id: string; members: BridgeSample[] }[] {
@@ -88,6 +90,9 @@ export function bridgeGroups(samples: readonly BridgeSample[]): { id: string; me
   const index = new Map<string, number>();
   list.forEach((b, k) => { if (!b.tunnel && !index.has(b.id)) index.set(b.id, k); });
   list.forEach((b, k) => { for (const j of b.joins.flat()) { const o = index.get(j.id); if (o !== undefined && !b.tunnel) union(k, o); } });
+  // under one outline (`man_made=bridge`): the pieces of one bridge, whatever lies between them
+  const outlines = new Map<string, number>();
+  list.forEach((b, k) => { const id = b.tunnel ? undefined : b.hints?.outline?.id; if (id === undefined) return; const o = outlines.get(id); if (o === undefined) outlines.set(id, k); else union(k, o); });
 
   // side by side and overlapping: a grid of cells, each line in the cells of its box (widened by the reach), candidates are those that share one
   const sampled = list.map((b) => (b.tunnel ? null : sample(b)));

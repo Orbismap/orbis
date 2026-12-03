@@ -9,6 +9,7 @@ import { OFM_URL } from '../../data/endpoints';
 import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
 import type { LngLat } from './chains';
+import type { HintReader } from './hints';
 import { GROUP_REACH_M } from './groups';
 import { APPROACH_M } from './under';
 
@@ -74,6 +75,8 @@ export function tilesOfGroup(members: readonly BridgeSample[]): [number, number]
       const n = Math.floor(Math.hypot((p[0] - q[0]) * kx, (p[1] - q[1]) * 111_320) / 100);
       for (let k = 1; k <= n; k++) addTiles(out, [q[0] + ((p[0] - q[0]) * k) / (n + 1), q[1] + ((p[1] - q[1]) * k) / (n + 1)], GROUP_REACH_M);
     }
+    // the tiles the outline of the bridge stands on: a piece beyond them under the same outline would join the group
+    for (const t of b.hints?.outline?.tiles ?? []) out.set(tileKey(t[0], t[1]), t);
     if (!b.tunnel) ([0, 1] as const).forEach((end) => { if (b.grounded[end]) addTiles(out, end === 0 ? b.line[0]! : b.line[b.line.length - 1]!, APPROACH_M + GROUP_REACH_M); });
   }
   return [...out.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -115,27 +118,50 @@ function tileCorner(x: number, y: number, z: number): [number, number] {
   return [(x / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI];
 }
 
-/** where the bytes of the tiles go (the bridge index, in a worker or inline): `bytes` null is no tile (open sea) */
-export interface TileSink { add(x: number, y: number, bytes: Uint8Array | null): void; drop(keys: string[]): void }
+/**
+ * where the bytes of the tiles go (the bridge index, in a worker or inline): `bytes` null is no tile (open sea). `useHints` says once, before the first
+ * tile, whether there are hint tiles (`addHints` takes them, null: a place without); where there are none a tile is complete with its own bytes.
+ */
+export interface TileSink {
+  add(x: number, y: number, bytes: Uint8Array | null): void;
+  addHints(x: number, y: number, bytes: Uint8Array | null): void;
+  useHints(on: boolean): void;
+  drop(keys: string[]): void;
+}
 
-/** Fetches the tiles for a sink and remembers which it has (the oldest are dropped past KEEP_TILES). */
+/**
+ * Fetches the tiles for a sink and remembers which it has (the oldest are dropped past KEEP_TILES). With a hint reader every tile comes with its
+ * hint tile: it counts as had when both are there (one that cannot be read counts as none); where the hint file does not exist (`ready()` false, found out once) nothing is asked for.
+ */
 export class TileFeed {
   private known = new Set<string>();
+  private knownHints = new Set<string>();
   private inflight = new Map<string, Promise<void>>();
   private failed = new Map<string, number>();
-  constructor(private sink: TileSink) {}
+  private hinted: Promise<boolean> | undefined;
+  private hintsOn = false;
+  constructor(private sink: TileSink, private hints?: HintReader) {}
 
-  /** whether the sink has the tile */
-  has(x: number, y: number): boolean { return this.known.has(tileKey(x, y)); }
+  /** whether the sink has the tile (and its hint tile, where there are any) */
+  has(x: number, y: number): boolean {
+    const key = tileKey(x, y);
+    return this.known.has(key) && (!this.hintsOn || this.knownHints.has(key));
+  }
+
+  /** whether there are hint tiles: asked once, and told to the sink before anything else */
+  private useHints(): Promise<boolean> {
+    return (this.hinted ??= (this.hints ? this.hints.ready().catch(() => false) : Promise.resolve(false)).then((on) => { this.hintsOn = on; this.sink.useHints(on); return on; }));
+  }
 
   /** Loads a tile (once; a failed one is tried again after a while). Resolves when the sink has it, or it has failed. */
   load(x: number, y: number): Promise<void> {
     const key = tileKey(x, y);
-    if (this.known.has(key)) return Promise.resolve();
+    if (this.has(x, y)) return Promise.resolve();
     const running = this.inflight.get(key);
     if (running) return running;
     if (Date.now() - (this.failed.get(key) ?? -Infinity) < RETRY_MS) return Promise.resolve();
-    const p = (async () => {
+    const bridges = async () => {
+      if (this.known.has(key)) return;
       const pattern = await addressPattern();
       if (!pattern) throw new Error('no tile address');
       const res = await fetch(pattern.replace('{z}', String(TILE_ZOOM)).replace('{x}', String(x)).replace('{y}', String(y)));
@@ -143,9 +169,19 @@ export class TileFeed {
       if (!res.ok && res.status !== 404) throw new Error(`tile ${res.status}`);
       this.sink.add(x, y, res.ok ? new Uint8Array(await res.arrayBuffer()) : null);
       this.known.add(key);
+    };
+    const hints = async () => {
+      if (this.knownHints.has(key)) return;
+      // a hint tile that cannot be read is taken as one without hints: the bridges are not held back by hints that are only a refinement
+      this.sink.addHints(x, y, await this.hints!.read(x, y).catch(() => null));
+      this.knownHints.add(key);
+    };
+    const p = (async () => {
+      const on = await this.useHints();
+      await Promise.all(on ? [bridges(), hints()] : [bridges()]);
       if (this.known.size > KEEP_TILES) {
         const old = [...this.known].slice(0, this.known.size - KEEP_TILES);
-        for (const k of old) this.known.delete(k);
+        for (const k of old) { this.known.delete(k); this.knownHints.delete(k); }
         this.sink.drop(old);
       }
     })().catch(() => { this.failed.set(key, Date.now()); }).finally(() => { this.inflight.delete(key); });

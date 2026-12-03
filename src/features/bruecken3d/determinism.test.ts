@@ -1,14 +1,16 @@
 // The same bridge published, whatever the view and the tiles: a group is published whole, from the tiles it stands on, and what is published of it
 // (the lines, the headroom under it, the ends on the ground, the ramps' roads) depends on nothing else. Runs the real source on the fixtures of
 // Berlin's Liebknechtbrücke (testkit.ts). Its solving, from what is published here, is tested in `pro/bruecken/determinism.test.ts`.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
+import { BridgeIndex } from './bridge-index';
 import type { MultiPolygon } from './footprint';
 import { memberKey } from './groups';
 import { bridgeLook, bridgesOfTiles, type LoadedTile } from './source';
-import { distanceTo, FIXTURE_BOX, fixtureTiles, LIEBKNECHT, liebknecht } from './testkit';
+import { distanceTo, FIXTURE_BOX, FIXTURE_TILES, fixtureTiles, LIEBKNECHT, liebknecht } from './testkit';
 
 /** the box around the whole fixture area, a screen around the bridge, and a tight one around it */
 const ALL: Box = FIXTURE_BOX;
@@ -16,7 +18,8 @@ const VIEW: Box = [LIEBKNECHT[0] - 0.008, LIEBKNECHT[1] - 0.005, LIEBKNECHT[0] +
 const TIGHT: Box = [LIEBKNECHT[0] - 0.0004, LIEBKNECHT[1] - 0.0003, LIEBKNECHT[0] + 0.0004, LIEBKNECHT[1] + 0.0003];
 
 let tiles: LoadedTile[];
-beforeAll(() => { tiles = fixtureTiles(); });
+let hinted: LoadedTile[];
+beforeAll(() => { tiles = fixtureTiles(); hinted = fixtureTiles('on'); });
 
 const shuffled = <T>(list: readonly T[], seed: number) => { const a = list.slice(); let s = seed; for (let i = a.length - 1; i > 0; i--) { s = (s * 1103515245 + 12345) & 0x7fffffff; const j = s % (i + 1); [a[i], a[j]] = [a[j]!, a[i]!]; } return a; };
 /** the samples as the solver gets them, in the order of their keys */
@@ -35,7 +38,10 @@ describe('the Liebknechtbrücke as published', () => {
     expect(ref.some((b) => b.grounded.some(Boolean))).toBe(true);
     expect(ref.some((b) => b.needs.length > 0)).toBe(true);
     // the dump the solver's test reads (`WRITE_SAMPLES=1 pnpm exec vitest run src/features/bruecken3d/determinism.test.ts`)
-    if (process.env.WRITE_SAMPLES) writeFileSync(new URL('../../pro/bruecken/fixtures/liebknecht-samples.json', import.meta.url), `${JSON.stringify(ref)}\n`);
+    if (process.env.WRITE_SAMPLES) {
+      writeFileSync(new URL('../../pro/bruecken/fixtures/liebknecht-samples.json', import.meta.url), `${JSON.stringify(ref)}\n`);
+      writeFileSync(new URL('../../pro/bruecken/fixtures/liebknecht-samples-hinted.json', import.meta.url), `${JSON.stringify(canon(liebknecht(hinted, TIGHT)))}\n`);
+    }
   });
   describe('whatever order the tiles come in', () => {
     for (const [name, order] of [['reversed', tiles0().reverse()], ['shuffled 1', shuffled(tiles0(), 1)], ['shuffled 2', shuffled(tiles0(), 2)], ['shuffled 3', shuffled(tiles0(), 3)]] as const) {
@@ -75,6 +81,67 @@ describe('the Liebknechtbrücke as published', () => {
 });
 
 function tiles0() { return [0, 1, 2, 3, 4, 5, 6, 7, 8]; }
+
+const bytes = (path: string) => new Uint8Array(gunzipSync(readFileSync(new URL(`./fixtures/${path}.pbf.gz`, import.meta.url))));
+/** an index that is given the vector tiles and the hint tiles each in an order of its own (the hint file is there) */
+function indexOf(bridgeOrder: readonly number[], hintOrder: readonly number[], hintsMissing: readonly number[] = []): BridgeIndex {
+  const index = new BridgeIndex();
+  index.useHints(true);
+  for (const i of bridgeOrder) index.add(FIXTURE_TILES[i]![0], FIXTURE_TILES[i]![1], bytes(`${FIXTURE_TILES[i]![0]}-${FIXTURE_TILES[i]![1]}`));
+  for (const i of hintOrder) if (!hintsMissing.includes(i)) index.addHints(FIXTURE_TILES[i]![0], FIXTURE_TILES[i]![1], bytes(`hints/${FIXTURE_TILES[i]![0]}-${FIXTURE_TILES[i]![1]}`));
+  return index;
+}
+const near = (index: BridgeIndex, box: Box) => canon(index.scan(box).shown.filter((b) => !b.tunnel && distanceTo(b, LIEBKNECHT) < 120));
+
+describe('the Liebknechtbrücke with the hint tiles', () => {
+  const reference = () => canon(liebknecht(hinted, TIGHT));
+  const without = () => JSON.parse(readFileSync(new URL('../../pro/bruecken/fixtures/liebknecht-samples.json', import.meta.url)).toString()) as BridgeSample[];
+
+  it('has the outline of the structure, its structure, in one group', () => {
+    const ref = reference();
+    const under = ref.filter((b) => b.hints?.outline);
+    expect(under.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(under.map((b) => b.hints!.outline!.id))).toEqual(new Set(['w339201206']));
+    expect(under.every((b) => b.hints!.structure === 'beam')).toBe(true);
+    expect(new Set(ref.map((b) => b.group)).size).toBe(1);
+  });
+  it('is what it was without hint tiles where there are none: no hint tiles at all, or hint tiles that hold nothing', () => {
+    expect(canon(liebknecht(tiles, TIGHT))).toEqual(without());
+    expect(canon(liebknecht(fixtureTiles('absent'), TIGHT))).toEqual(without());
+    expect(Object.keys(canon(liebknecht(tiles, TIGHT))[0]!)).not.toContain('hints');
+  });
+  it('is the same without the hints in every other respect (the hints only add)', () => {
+    const strip = (list: readonly BridgeSample[]) => list.map((x) => ({ ...x, hints: undefined, group: '' }));
+    expect(strip(canon(liebknecht(hinted, TIGHT)))).toEqual(strip(without()));
+  });
+  describe('whatever order the tiles and their hint tiles come in', () => {
+    for (const [name, a, b] of [['both reversed', tiles0().reverse(), tiles0().reverse()], ['shuffled 1', shuffled(tiles0(), 1), shuffled(tiles0(), 7)], ['shuffled 2', shuffled(tiles0(), 2), shuffled(tiles0(), 8)], ['hints first-ish', tiles0(), tiles0().reverse()]] as const) {
+      it(`${name}, tight box`, () => expect(near(indexOf(a, b), TIGHT)).toEqual(reference()));
+      it(`${name}, the whole area`, () => expect(near(indexOf(a, b), ALL)).toEqual(reference()));
+    }
+    it('a screen around the bridge', () => expect(near(indexOf(tiles0(), shuffled(tiles0(), 3)), VIEW)).toEqual(reference()));
+  });
+  describe('while a hint tile is missing', () => {
+    it('does not publish the bridge, and asks for the tile again, as for a vector tile', () => {
+      // the east tile of the group has no hint tile yet: the group is not whole
+      const east = FIXTURE_TILES.findIndex(([x, y]) => x === 8802 && y === 5373);
+      const index = indexOf(tiles0(), tiles0(), [east]);
+      expect(near(index, TIGHT)).toEqual([]);
+      expect(index.scan(TIGHT).more).toContainEqual([8802, 5373]);
+      index.addHints(8802, 5373, bytes('hints/8802-5373'));
+      expect(near(index, TIGHT)).toEqual(reference());
+    });
+    it('does not depend on a hint tile far from the group', () => {
+      const corner = FIXTURE_TILES.findIndex(([x, y]) => x === 8800 && y === 5372);
+      expect(near(indexOf(tiles0(), tiles0(), [corner]), TIGHT)).toEqual(reference());
+    });
+    it('takes a hint tile that is none (null) as one without hints', () => {
+      const index = indexOf(tiles0(), tiles0());
+      for (const [x, y] of FIXTURE_TILES) index.addHints(x, y, null);
+      expect(near(index, TIGHT)).toEqual(without().filter((b) => !b.tunnel));
+    });
+  });
+});
 
 /** whether a place lies in a ring (ray casting) */
 const inRing = (ring: number[][], [x = 0, y = 0]: number[]) => {

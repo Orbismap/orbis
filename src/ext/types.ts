@@ -202,6 +202,32 @@ export interface BridgeSample {
   approach: [[number, number][] | null, [number, number][] | null];
   /** a bridge mapped as an area too (`man_made=bridge`): its outline [lng, lat], which the deck fills out to (the sidewalks, the width of the structure); null: none */
   area: [number, number][] | null;
+  /** what the OSM hint tiles (`brunnel`, `features/bruecken3d/hints.ts`) say of this piece; undefined: nothing, or there are no hint tiles */
+  hints?: BridgeHints;
+}
+
+/** What the hint tiles say of a bridge piece: it is the first rule of the solver (`pro/bruecken/`), what it wins over is guessed. */
+export interface BridgeHints {
+  /** the outline of the bridge (`man_made=bridge`) the piece lies in: OSM id ('w123', 'r45'), its rings near the piece [lng, lat], and the zoom-14 tiles all of it stands on */
+  outline?: { id: string; rings: [number, number][][]; tiles: [number, number][] };
+  /** height of the bridge (m, `height` of the outline) */
+  height?: number;
+  /** headroom under the deck for ships (m, the larger of the clearances) */
+  clearance?: number;
+  /** `bridge:structure` (beam, arch, suspension, truss …) and `bridge:support`: carried through, used for the looks later */
+  structure?: string;
+  support?: string;
+}
+
+/** What the hint tiles say of a flight of steps, for the direction of its line. */
+export interface StepHints {
+  /** 'up': the end of the line is the top */
+  incline?: 'up' | 'down';
+  stepCount?: number;
+  /** left and right as seen going up */
+  handrail?: 'both' | 'left' | 'right' | 'center' | 'no';
+  /** a ramp beside the steps (bicycles, prams) */
+  ramp?: boolean;
 }
 
 /**
@@ -212,7 +238,7 @@ export interface BridgeSample {
  */
 export interface RoadNetSample {
   id: string;
-  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd'; level: number; path: boolean; bridge: boolean }[];
+  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
   /** centre lines, already cut at junctions, crossings and arrows */
   marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd'; level: number; bridge: boolean }[];
   /** oneway arrows: `rot` in degrees clockwise from north */
