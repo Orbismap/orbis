@@ -36,11 +36,19 @@ export function deckFeatures(lines: DeckLines | null): { roads: Fc; marks: Fc } 
  * The twin of a flat line layer: the same spec (but flat ends: a round cap would overhang the flat road at a bridge end) (paint, layout, filter, zoom range) on another source and with the profile of the feature; its id is the
  * flat layer's with `.deck`. Null for a layer that is not a line, or that reads a source without a twin.
  */
+/** the layout every layer on the deck lines has: the profile of the feature, flat ends (a round cap would overhang the flat road at a bridge end), the joins as they were */
+export const deckLayout = (layout: unknown) => ({ ...(layout as object), 'line-cap': 'butt', 'line-elevation-profile': ELEVATION });
+
+/** A line layer written for the deck lines alone (the kerb of a bridge, whose flat copy is a fill): given the layout of every twin, so it cannot drift from them. */
+export function deckOnly(spec: LayerSpecification): LayerSpecification {
+  return { ...spec, layout: deckLayout(spec.layout) } as unknown as LayerSpecification;
+}
+
 export function deckTwin(spec: LayerSpecification, sources: Readonly<Record<string, string>>, paint?: Readonly<Record<string, unknown>>): LayerSpecification | null {
   if (spec.type !== 'line') return null;
   const source = sources[spec.source as string];
   if (!source) return null;
-  return { ...spec, id: `${spec.id}.deck`, source, layout: { ...(spec.layout as object), 'line-cap': 'butt', 'line-elevation-profile': ELEVATION }, ...(paint ? { paint: { ...(spec.paint as object), ...paint } } : {}) } as unknown as LayerSpecification;
+  return { ...spec, id: `${spec.id}.deck`, source, layout: deckLayout(spec.layout), ...(paint ? { paint: { ...(spec.paint as object), ...paint } } : {}) } as unknown as LayerSpecification;
 }
 
 /** The twin of a road label layer of the basemap (`transportation_name`): the same label, on the features of `source` (which carry the label's properties and a profile). */

@@ -22,7 +22,7 @@ import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
 import { outsideDecks, TUNNEL_TWIN_ZOOM } from '../../map/flat-bridges';
 import { afterDrawn } from '../../features/bruecken3d/deck-draw';
-import { coverOf, coverOfTunnels, deckFeatures, deckTwin, labelFeatures, labelTwin } from '../../features/bruecken3d/deck-twin';
+import { coverOf, coverOfTunnels, deckFeatures, deckOnly, deckTwin, labelFeatures, labelTwin } from '../../features/bruecken3d/deck-twin';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type MarkFC, type RawRoad, type RoadFC } from '../../render/roadnet';
@@ -174,7 +174,7 @@ export default defineLayer({
       if (o.dash) paint['line-dasharray'] = o.dash;
       fades.set(full, { prop: type === 'fill' ? 'fill-opacity' : type === 'symbol' ? 'icon-opacity' : 'line-opacity', z0: o.fade[0], z1: o.fade[1], max: o.fade[2] });
       const made = { ...spec, id: full, type, paint, ...(o.filter ? { filter: o.filter } : {}) } as unknown as LayerSpecification;
-      if (o.deckOnly) twins.push(made);
+      if (o.deckOnly) twins.push(deckOnly(made));
       else specs.push(made);
       if (o.bridge) flatBridge.set(full, o.filter);
       if (o.tunnel) flatTunnel.set(full, o.filter);
