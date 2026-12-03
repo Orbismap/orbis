@@ -43,6 +43,15 @@ describe('the ground without the bridge', () => {
     const g = (_x: number, y: number) => (y > 0 ? 9 : 2);
     expect(groundWithoutBridge(p, n, [0, 10], [9, 9], 4, g, [false, false])).toEqual([2, 2]);
   });
+  it('reads past the sidewalks of a wide bridge: a road with a footway 8 m off on each side still gets the valley', () => {
+    // the ridge of the whole structure is 26 m wide (road and two footways); the road's own sides, 6 and 10 m beyond its edge, are still on it
+    const wide = (x: number, y: number) => (x < 30 || x > 170 ? 10 : Math.abs(y) <= 13 ? 10 : 0);
+    forgetSolved();
+    const dy = 8.3 / 111_200;
+    const foot = (sg: number): BridgeSample => sample({ id: `f${sg}`, kind: 'path', widthM: 2.8, line: [[ORIGIN[0], ORIGIN[1] + sg * dy], [ORIGIN[0] + 200 / kx, ORIGIN[1] + sg * dy]] });
+    const { pieces } = solveBridges([sample(), foot(1), foot(-1)], ORIGIN, () => wide, false);
+    for (const pc of pieces) pc.p.forEach((_, i) => { if (pc.s[i]! > 60 && pc.s[i]! < 140) expect(pc.ground[i]!, `${pc.b.id} at ${pc.s[i]}`).toBeLessThan(0.5); });
+  });
   it('is the same wherever the build\'s origin is', () => {
     forgetSolved();
     const a = solveBridges([sample()], ORIGIN, groundAt, false).pieces[0]!;

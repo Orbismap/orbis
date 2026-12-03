@@ -65,6 +65,23 @@ describe('the bridge taken out of the terrain', () => {
     }
     expect(high).toBe(0);
   });
+  it('leaves no residue of a ridge one pixel wide exactly under the axis (what the axis pixel is lowered to is the bridge-free ground, not the median of the ridge)', () => {
+    const groups = scene().shapes;
+    const [mx, my] = at(100);
+    const z = 17, n = 2 ** z;
+    const tx = Math.floor(((mx + 180) / 360) * n), ty = Math.floor(((1 - Math.log(Math.tan((my * Math.PI) / 180) + 1 / Math.cos((my * Math.PI) / 180)) / Math.PI) / 2) * n);
+    const lat = (j: number) => Math.atan(Math.sinh(Math.PI * (1 - (2 * (ty + (j + 0.5) / DEM_SIZE)) / n))) * (180 / Math.PI);
+    // the row whose centre is nearest the axis
+    let axis = 0;
+    for (let j = 0; j < DEM_SIZE; j++) if (Math.abs(lat(j) - ORIGIN[1]) < Math.abs(lat(axis) - ORIGIN[1])) axis = j;
+    const h = new Float32Array(DEM_SIZE * DEM_SIZE).fill(0);
+    for (let i = 0; i < DEM_SIZE; i++) h[axis * DEM_SIZE + i] = 10;
+    shapeTile(h, z, tx, ty, groups);
+    for (let i = 0; i < DEM_SIZE; i++) {
+      const x = (((tx + (i + 0.5) / DEM_SIZE) / n) * 360 - 180 - ORIGIN[0]) * kx;
+      if (x > 40 && x < 160) expect(h[axis * DEM_SIZE + i]!, `column at ${x.toFixed(0)} m`).toBeLessThan(0.3);
+    }
+  });
   it('keeps the arch of an arch bridge: the model without the ridge leaves room under the deck', () => {
     forgetSolved();
     const { pieces, stations } = solveBridges([sample({ hints: { structure: 'arch' } })], ORIGIN, groundAt, false);

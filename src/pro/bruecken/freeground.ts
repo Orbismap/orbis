@@ -2,7 +2,7 @@
 // the terrain climbs from the water or the street up to the deck's own height (a ridge, a dam). Read as it is, a bridge would have no clearance, no piers and
 // no arch. The rule here, which the terrain shaping (`shapes.ts` `dig`) applies to the terrain as well so that what is drawn is what was solved:
 //
-//   For every point of the line, the ground is read beside the deck, on both sides at MARGINS_M beyond its edge (the half width), where the model holds the
+//   For every point of the line, the ground is read beside the deck, on both sides at MARGINS_M (6 to 20 m: the ridge of a road with sidewalks is as wide as all of them) beyond its edge (the half width), where the model holds the
 //   banks and not the bridge. The lowest of those (a lower envelope: robust against a neighbouring deck, a ramp or a parapet showing up on one side) is the
 //   ground under the deck, but never higher than the ground read at the line itself (only a ridge is taken out, a cutting or a street under the deck stays).
 //   At a end where the deck rests on the ground (`grounded`) the effect fades out over END_FADE_M, so that the abutments and the ramps meet the real ground.
@@ -10,7 +10,7 @@
 import type { XY } from './deck';
 
 /** how far beyond the deck's edge the ground is read (m) */
-export const MARGINS_M: readonly number[] = [6, 10];
+export const MARGINS_M: readonly number[] = [6, 10, 14, 20];
 /** at a grounded end the bridge-free ground returns to the ground itself over this long (m) */
 export const END_FADE_M = 12;
 
