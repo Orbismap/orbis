@@ -13,10 +13,10 @@ import { M_PER_DEG, type SceneMesh, type SceneStats } from './scene';
 
 export { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacing, placePiers, type Piece } from './scene';
 
-// The streets in 3D on Orbis Pro's stage: the VOLUMES of the decks the base publishes (`features/bruecken3d/source.ts`) (slab, parapets, piers, abutments), the
+// The streets in 3D on Orbis Pro's stage: the VOLUMES of the decks the base publishes (`features/bruecken3d/source.ts`) (slab, piers, abutments), the
 // walls of the ramps up to them, the streets at ground level as 2.5D slabs with their markings, the steps and the tunnel portals. What is a line is drawn by
 // MapLibre: the road, kerb, footway and centre line of every deck and ramp as lines with a height profile (`lines.ts`, handed to the base with
-// `host.deckLines`), on terrain shaped by the builds (`ShapeGroup`); the slabs of the streets end where a ramp's line takes over (`roads.ts` `offLifts`). What is built is worked out in scene.ts, in a worker (`scene.worker.ts`): the main thread only hands over the
+// `host.deckLines`), on terrain shaped by the builds (`ShapeGroup`); the slabs of the streets run whole over the ramps and decks (`roads.ts` `LiftIndex`), the map's twins of them step aside. What is built is worked out in scene.ts, in a worker (`scene.worker.ts`): the main thread only hands over the
 // lines and puts the finished arrays on the GPU, so a big city does not stop the map. The old meshes stay until the new ones are there.
 // Two meshes in metres around one origin: what casts shadows (decks, piers, ramp walls, portals) and the streets with the steps (they lie on the ground, cast none).
 // The heights in the mesh are the real heights of the terrain model; the vertex shader multiplies them by the exaggeration of the moment, so

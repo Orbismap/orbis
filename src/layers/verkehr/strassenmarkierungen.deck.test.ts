@@ -1,7 +1,7 @@
 // The layer with Orbis Pro's deck lines: twins derived from the flat bridge layers, nothing at all while the 3D option is off.
 import { signal } from '@preact/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bridgeGroupFootprints, bridgesCovered, deckLines, tunnelFootprints, tunnelsCovered } from '../../ext/channels';
+import { bridgeGroupFootprints, bridgesCovered, deckLines, roadsChannel, tunnelFootprints, tunnelsCovered } from '../../ext/channels';
 import type { DeckLines } from '../../ext/types';
 
 const pro = vi.hoisted(() => ({ on: null as unknown as { value: boolean } }));
@@ -139,6 +139,63 @@ describe('every layer on the deck lines', () => {
       expect(l.layout!['line-elevation-profile'], l.id).toEqual(['get', 'elevation']);
       expect(l.layout!['line-cap'], l.id).toBe('butt');
     }
+    r.handle.destroy();
+  });
+});
+
+describe('the deck twins and the streets of the stage', () => {
+  const SURFACES = ['net.b.case.deck', 'net.c.case.deck', 'net.b.surf.deck', 'net.c.surf.deck', 'net.b.mid-a.deck', 'net.c.mid-d.deck'];
+  const muted = (log: string[]) => log.filter((l) => l.startsWith('mute ')).map((l) => l.slice(5).replace('strassenmarkierungen.', ''));
+  afterEach(() => { roadsChannel.reset(); });
+
+  it('mute the kerb, the surface and the centre lines of the decks while the stage has built the streets, and keep labels, steps and tunnels; they draw again when it has not', () => {
+    const r = rig();
+    deckLines.value = DECK;
+    // no streets on the stage: the twins draw as ever
+    expect(roadsChannel.presented.value).toBe(false);
+    expect(muted(r.log)).toEqual([]);
+    const release = roadsChannel.present();
+    expect(roadsChannel.presented.value).toBe(true);
+    for (const id of SURFACES) expect(muted(r.log), id).toContain(id);
+    // nothing else is muted by it: the dashes of the steps and the tunnel twins stay
+    expect(muted(r.log).filter((id) => id.includes('steps') || id.includes('.t.') || id.includes('label'))).toEqual([]);
+    release();
+    expect(roadsChannel.presented.value).toBe(false);
+    for (const id of SURFACES) expect(r.log, id).toContain(`unmute strassenmarkierungen.${id}`);
+    r.handle.destroy();
+  });
+  it('leave the flat bridge layers without any br feature while the stage has the streets, inside the decks\' corridors or not; the footprint logic is back when it has not', () => {
+    const r = rig();
+    bridgeGroupFootprints.value = { byGroup: new Map([['g', [[[[13, 52], [13.1, 52], [13.1, 52.1], [13, 52]]]]]]), whole: true };
+    vi.useFakeTimers();
+    deckLines.value = DECK;
+    vi.advanceTimersByTime(40);
+    const filter = (id: string) => JSON.stringify(r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!.filter);
+    expect(filter('net.b.surf')).toContain('within');
+    expect(filter('net.b.surf')).not.toContain('["!=",["get","br"],1]');
+    const release = roadsChannel.present();
+    for (const id of ['net.b.surf', 'net.c.surf', 'net.b.mid-a']) {
+      expect(filter(id), id).toContain('["!=",["get","br"],1]');
+      expect(filter(id), id).not.toContain('within');
+    }
+    // the kerb polygons of the bridges go whole
+    expect(filter('net.b.case')).toContain('-9');
+    // the arrows and zebras leave out br features and level 0
+    expect(filter('oneway')).toContain('["!=",["get","br"],1]');
+    expect(filter('oneway')).toContain('["!=",["get","lv"],0]');
+    release();
+    expect(filter('net.b.surf')).toContain('within');
+    expect(filter('net.b.surf')).not.toContain('["!=",["get","br"],1]');
+    vi.useRealTimers();
+    r.handle.destroy();
+  });
+  it('mute the twins that come when the stage already has the streets', () => {
+    const r = rig();
+    const release = roadsChannel.present();
+    expect(muted(r.log)).toEqual([]);
+    deckLines.value = DECK;
+    for (const id of SURFACES) expect(muted(r.log), id).toContain(id);
+    release();
     r.handle.destroy();
   });
 });

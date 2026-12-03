@@ -1,7 +1,7 @@
-// The streets at ground level as part of one system with the bridges: every road a low slab (asphalt on top, the kerb a step lower beside it, its edge
-// going down into the ground, round ends), its markings painted on it, and the steps as real stairs (and the lifts the ends of the steps stand on).
-// What a MapLibre line carries is left to it: the ramp up to a bridge end (or the link between two) is a line with a height profile on terrain that is
-// shaped up to it (`lines.ts`, `shapes.ts`), so a street is built only where no lift carries it (`offLifts`), and meets the line at the foot of the ramp.
+// The street network as ONE system on the stage: every road and footway as a low slab (asphalt on top, the kerb a step lower beside it, its edge going down
+// into the ground, round ends only at dead ends), on the ground, up a ramp and over a bridge deck alike, its markings painted on it, and the steps as real
+// stairs (and the lifts the ends of the steps stand on). The top of a street is the terrain's plus a little where it lies on the ground, and the height of the lift
+// (a ramp up to a bridge end, or the deck itself) where it runs along one (`LiftIndex`): a street is built whole, along its way, and meets the next at the same height.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
 import type { StepHints } from '../../ext/types';
 import { densify, MID_PATTERN, MID_W, sideNormals, Soup, type Mid, type Palette, type Rgb, type XY } from './deck';
@@ -18,10 +18,8 @@ const SKIRT = 0.35;
 const PAINT = 0.03;
 /** how long the kerb takes to turn from a bridge's to the street's (m, as the flat markings blend it) */
 const KERB_TAPER = 14;
-/** a slab starts this far back over the end of a ramp's line (m): the lift reaches half a segment beyond the line's last point */
-const BACK_M = 2.5;
-/** how far from the foot of a ramp the slab of a street takes to rise from the ramp's height to its own (m) */
-export const FOOT_BLEND_M = 8;
+/** a street end that gives no round end (it meets another street) reaches this far beyond its last point (m): the two overlap, there is no gap between them */
+const OVERLAP = 0.2;
 /** densities (m): streets follow the terrain at this step, steps are this high */
 export const ROAD_STEP = 6;
 const RISER = 0.16;
@@ -31,14 +29,14 @@ const scale = (c: Rgb, k: number): Rgb => [c[0] * k, c[1] * k, c[2] * k];
 const UP = [0, 0, 1];
 
 /**
- * A raised line a road follows: the ramp up to a bridge end (or the link between two). Where a road runs along it (within its half width, the same
- * way), the road's top is the lift's.
+ * A raised line a road follows: the ramp up to a bridge end (or the link between two), or a bridge deck. Where a road runs along it (within its half width,
+ * the same way), the road's top is the lift's. `tag` (a deck's layer): a place is asked for with a tag, only lifts of that tag answer.
  */
-export interface Lift { p: readonly XY[]; z: readonly number[]; half: number }
+export interface Lift { p: readonly XY[]; z: readonly number[]; half: number; tag?: number }
 
-interface LiftPoint { x: number; y: number; z: number; slope: number; tx: number; ty: number; half: number; lift: number; reach: number }
+interface LiftPoint { x: number; y: number; z: number; slope: number; tx: number; ty: number; half: number; lift: number; reach: number; tag?: number }
 
-/** The lifts in a grid: the height of a ramp where a road runs along it (which the street leaves to the ramp's line) or where the foot of a flight of steps stands. */
+/** The lifts in a grid: the height of a ramp or a deck where a road runs along it (the street takes it as its top) or where the foot of a flight of steps stands. */
 export class LiftIndex {
   private cells = new Map<string, LiftPoint[]>();
   private readonly size = 16;
@@ -53,7 +51,7 @@ export class LiftIndex {
         // as far along as half the longer of its two segments: every place of the line is reached from one of its points
         const seg = (u: XY, w: XY) => Math.hypot(w[0] - u[0], w[1] - u[1]);
         const reach = Math.max(seg(l.p[h]!, l.p[i]!), seg(l.p[i]!, l.p[j]!)) / 2 + 0.5;
-        const v: LiftPoint = { x: l.p[i]![0], y: l.p[i]![1], z: l.z[i]!, slope, tx: (b[0] - a[0]) / d, ty: (b[1] - a[1]) / d, half: l.half, lift: k, reach };
+        const v: LiftPoint = { x: l.p[i]![0], y: l.p[i]![1], z: l.z[i]!, slope, tx: (b[0] - a[0]) / d, ty: (b[1] - a[1]) / d, half: l.half, lift: k, reach, tag: l.tag };
         this.reach = Math.max(this.reach, reach + l.half);
         const key = `${Math.floor(v.x / this.size)},${Math.floor(v.y / this.size)}`;
         (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(v);
@@ -61,19 +59,23 @@ export class LiftIndex {
     });
   }
 
-  /** The top of a lift at a place for a road heading (tx, ty) there, undefined where none runs; without a heading: any lift that holds the place, whichever way it runs. */
-  at(x: number, y: number, tx?: number, ty?: number): number | undefined {
-    let best: number | undefined;
+  /** The top of a lift at a place for a road heading (tx, ty) there, undefined where none runs; without a heading: any lift that holds the place, whichever way it runs; with a `tag`: only lifts of it. */
+  at(x: number, y: number, tx?: number, ty?: number, tag?: number): number | undefined {
+    // per lift the point nearest along it answers (a curve is not overshot from a neighbour's slope), the highest lift of them wins
+    const near = new Map<number, { a: number; z: number }>();
     const r = Math.ceil(this.reach / this.size);
     const cx = Math.floor(x / this.size), cy = Math.floor(y / this.size);
     for (let i = cx - r; i <= cx + r; i++) for (let j = cy - r; j <= cy + r; j++) for (const v of this.cells.get(`${i},${j}`) ?? []) {
+      if (tag !== undefined && v.tag !== tag) continue;
       if (tx !== undefined && Math.abs(v.tx * tx + v.ty * ty!) < 0.8) continue;
       const dx = x - v.x, dy = y - v.y;
       const along = dx * v.tx + dy * v.ty;
       if (Math.abs(along) > v.reach || Math.abs(dy * v.tx - dx * v.ty) > v.half) continue;
-      const z = v.z + v.slope * along;
-      if (best === undefined || z > best) best = z;
+      const had = near.get(v.lift);
+      if (!had || Math.abs(along) < had.a) near.set(v.lift, { a: Math.abs(along), z: v.z + v.slope * along });
     }
+    let best: number | undefined;
+    for (const { z } of near.values()) if (best === undefined || z > best) best = z;
     return best;
   }
 }
@@ -86,6 +88,7 @@ export class LiftIndex {
 export class SurfaceIndex {
   private cells = new Map<string, number[]>();
   private segs: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; half: number; id: number }[] = [];
+  private dead = new Set<number>();
   private readonly size = 12;
   private reach = 0;
 
@@ -101,21 +104,26 @@ export class SurfaceIndex {
     }
   }
 
-  /** The highest surface at a place (within a street's half width plus `margin`), and the street it belongs to; `except`: not that street. */
-  at(x: number, y: number, margin = 0, except = -1): { z: number; id: number } | undefined {
-    let best: { z: number; id: number } | undefined;
+  /** takes a street out (it is built no more: another takes its place) */
+  kill(id: number) { this.dead.add(id); }
+
+  /** The highest surface at a place (within a street's half width plus `margin`), and the street it belongs to; `except`: not that street; `accept`: only streets it says yes to. */
+  at(x: number, y: number, margin = 0, except = -1, accept?: (id: number, z: number, u: number) => boolean): { z: number; id: number; tx: number; ty: number; /** where along its segment the place projects: 0..1 inside it, beyond that past its ends */ u: number } | undefined {
+    let best: { z: number; id: number; tx: number; ty: number; u: number } | undefined;
     const r = Math.ceil((this.reach + margin) / this.size);
     const cx = Math.floor(x / this.size), cy = Math.floor(y / this.size);
     for (let i = cx - r; i <= cx + r; i++) for (let j = cy - r; j <= cy + r; j++) for (const k of this.cells.get(`${i},${j}`) ?? []) {
       const g = this.segs[k]!;
-      if (g.id === except) continue;
+      if (g.id === except || this.dead.has(g.id)) continue;
       const dx = g.bx - g.ax, dy = g.by - g.ay;
       const l2 = dx * dx + dy * dy || 1;
-      const t = Math.max(0, Math.min(1, ((x - g.ax) * dx + (y - g.ay) * dy) / l2));
+      const u = ((x - g.ax) * dx + (y - g.ay) * dy) / l2;
+      const t = Math.max(0, Math.min(1, u));
       const px = g.ax + dx * t, py = g.ay + dy * t;
       if (Math.hypot(x - px, y - py) > g.half + margin) continue;
       const z = g.az + (g.bz - g.az) * t;
-      if (!best || z > best.z) best = { z, id: g.id };
+      if (accept && !accept(g.id, z, u)) continue;
+      if (!best || z > best.z) best = { z, id: g.id, tx: dx / (Math.hypot(dx, dy) || 1), ty: dy / (Math.hypot(dx, dy) || 1), u };
     }
     return best;
   }
@@ -133,15 +141,22 @@ export interface StreetInput {
   surface: Rgb;
   /** the kerb's colour at every point (it turns into a bridge's near one) */
   kerbRgb?: readonly Rgb[];
-  /** a round end at the start / the end (default both): none where the street ends on another one (it would show as a disc on it) */
+  /** a round end at the start / the end (default both): none where the street ends on another one (it would show as a disc on it): that end is flat and reaches OVERLAP beyond its point */
   caps?: readonly [boolean, boolean];
 }
 
 /** The slab of one street: the surface, the kerb a step lower on both sides, the edges down into the ground, round ends. */
 export function buildStreet(out: Soup, input: StreetInput, C: Palette): void {
-  const { p, top, ground, half } = input;
-  const n = p.length;
+  const { top, ground, half } = input;
+  const n = input.p.length;
   if (n < 2) return;
+  // a flat end overlaps what it meets a little: no gap at the joint
+  const p = input.p.map((q, i): XY => {
+    if ((i !== 0 && i !== n - 1) || !input.caps || input.caps[i === 0 ? 0 : 1]) return q;
+    const o = input.p[i === 0 ? 1 : n - 2]!;
+    const l = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1;
+    return [q[0] + ((q[0] - o[0]) / l) * OVERLAP, q[1] + ((q[1] - o[1]) / l) * OVERLAP];
+  });
   const nm = sideNormals(p);
   const kw = input.kerb ? KERB_W : 0;
   const edge = half + kw;
@@ -165,7 +180,7 @@ export function buildStreet(out: Soup, input: StreetInput, C: Palette): void {
       out.quad(at(i, o, ki), at(j, o, kj), at(j, o, bj), at(i, o, bi), [si, sj, scale(sj, 0.6), scale(si, 0.6)], outward);
     }
   }
-  // round ends: a dead end is round, and where a street ends on another the round end lies inside it
+  // round ends at a dead end (a street that meets another ends flat, above)
   for (const end of [0, n - 1]) {
     if (input.caps && !input.caps[end === 0 ? 0 : 1]) continue;
     const i = end, j = end === 0 ? 1 : n - 2;
@@ -408,78 +423,4 @@ export function streetLine(line: readonly XY[]): { p: XY[]; s: number[]; t: XY[]
     return [(b[0] - a[0]) / l, (b[1] - a[1]) / l] as XY;
   });
   return { p, s, t };
-}
-
-/** a stretch of a street that no lift carries: its points and unit headings, and at an end that starts on a lift the height of the lift there */
-export interface Stretch { p: XY[]; t: XY[]; from?: number; to?: number }
-
-/**
- * The stretches of a street (points `p`, headings `t`) that no lift carries: where `at` (a lift's top at a place, for the street's heading) says a lift runs
- * along the street, the street is the ramp's, a line of the map, and is left out. Each cut is found between two points by halving, at the first place no lift
- * holds, so the slab starts where the ramp's line takes over (within half a segment of the ramp's foot). A street no lift touches comes back whole.
- */
-export function offLifts(p: readonly XY[], t: readonly XY[], at: (x: number, y: number, tx: number, ty: number) => number | undefined): Stretch[] {
-  const z = p.map(([x, y], i) => at(x, y, t[i]![0], t[i]![1]));
-  const out: Stretch[] = [];
-  let cur: Stretch | null = null;
-  const keep = () => { if (cur && cur.p.length >= 2) out.push(cur); cur = null; };
-  /**
-   * between an end on a lift (a) and one off it (b): where the slab starts. The first place off the lift is found by halving; a lift reaches a little beyond its
-   * last point, so the slab starts BACK_M back towards the lift (over the ramp's last metres, under its line): no gap at the foot. `z`: the lift's height there.
-   */
-  const cut = (a: number, b: number): { q: XY; h: XY; z: number } => {
-    let [lo, hi] = [0, 1], zOn = z[a]!;
-    const lerp = (m: number): [XY, XY] => {
-      const tx = t[a]![0] + (t[b]![0] - t[a]![0]) * m, ty = t[a]![1] + (t[b]![1] - t[a]![1]) * m, l = Math.hypot(tx, ty) || 1;
-      return [[p[a]![0] + (p[b]![0] - p[a]![0]) * m, p[a]![1] + (p[b]![1] - p[a]![1]) * m], [tx / l, ty / l]];
-    };
-    for (let k = 0; k < 8; k++) {
-      const [q, h] = lerp((lo + hi) / 2);
-      const v = at(q[0], q[1], h[0], h[1]);
-      if (v === undefined) hi = (lo + hi) / 2; else { lo = (lo + hi) / 2; zOn = v; }
-    }
-    const [q, h] = lerp(hi);
-    const d = Math.hypot(p[a]![0] - p[b]![0], p[a]![1] - p[b]![1]) || 1;
-    const back: XY = [q[0] + ((p[a]![0] - p[b]![0]) / d) * BACK_M, q[1] + ((p[a]![1] - p[b]![1]) / d) * BACK_M];
-    return { q: back, h, z: at(back[0], back[1], h[0], h[1]) ?? zOn };
-  };
-  /** a cut this close to the vertex it ends at is that vertex (m) */
-  const NEAR = 0.3;
-  for (let i = 0; i < p.length; i++) {
-    if (z[i] === undefined) {
-      if (!cur) {
-        cur = { p: [], t: [] };
-        if (i > 0 && z[i - 1] !== undefined) {
-          const c = cut(i - 1, i);
-          cur.from = c.z;
-          if (Math.hypot(c.q[0] - p[i]![0], c.q[1] - p[i]![1]) > NEAR) { cur.p.push(c.q); cur.t.push(c.h); }
-        }
-      }
-      cur.p.push(p[i]!);
-      cur.t.push(t[i]!);
-    } else if (cur) {
-      // the street runs onto a lift: it ends where the lift takes over (the cut is searched from the lift's side back, so mirror the order)
-      const c = cut(i, i - 1);
-      cur.to = c.z;
-      if (Math.hypot(c.q[0] - cur.p[cur.p.length - 1]![0], c.q[1] - cur.p[cur.p.length - 1]![1]) > NEAR) { cur.p.push(c.q); cur.t.push(c.h); }
-      keep();
-    }
-  }
-  keep();
-  return out;
-}
-
-/**
- * The tops of a street's slab: its own height over the ground (`base`) everywhere but within FOOT_BLEND_M of an end that starts on a lift, where it comes from
- * the lift's height there (`from`, `to`) to its own: no step where the slab meets the ramp's line.
- */
-export function blendTops(p: readonly XY[], ground: readonly number[], base: number, from?: number, to?: number): number[] {
-  const n = p.length;
-  const s = [0];
-  for (let i = 1; i < n; i++) s.push(s[i - 1]! + Math.hypot(p[i]![0] - p[i - 1]![0], p[i]![1] - p[i - 1]![1]));
-  const total = s[n - 1] ?? 0;
-  const rise0 = from === undefined ? base : Math.max(0, from - ground[0]!);
-  const rise1 = to === undefined ? base : Math.max(0, to - ground[n - 1]!);
-  // the deficit of each end against `base`, fading out over FOOT_BLEND_M (both ends of a short stretch add up)
-  return ground.map((g, i) => g + base + (rise0 - base) * (1 - Math.min(1, s[i]! / FOOT_BLEND_M)) + (rise1 - base) * (1 - Math.min(1, (total - s[i]!) / FOOT_BLEND_M)));
 }

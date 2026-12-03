@@ -1,4 +1,4 @@
-// Bridge geometry: a deck (slab with a light fascia, parapets, the markings of the road or the rails of the track) on its profile, piers shaped by
+// Bridge geometry: a deck (slab with a light fascia, no parapets (removed on the user's decision of 2026-12-03), the markings of the road or the rails of the track) on its profile, piers shaped by
 // their height, the ramps on the roads that lead up to a bridge, and tunnel portals.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
 // The heights come from profile.ts: this file only builds what it is given.
@@ -29,7 +29,7 @@ export interface Palette {
   /** kerb: a bridge's (light), groundKerb: a street's at ground level */
   road: Rgb; kerb: Rgb; path: Rgb; mark: Rgb; groundKerb: Rgb; cycle: Rgb; steps: Rgb;
   ballast: Rgb; rail: Rgb; sleeper: Rgb;
-  fascia: Rgb; under: Rgb; parapet: Rgb; railing: Rgb; pier: Rgb; wall: Rgb; concrete: Rgb; bore: Rgb;
+  fascia: Rgb; under: Rgb; railing: Rgb; pier: Rgb; wall: Rgb; concrete: Rgb; bore: Rgb;
   /** the top of the slab under the lines of the map: nearly the asphalt, so that where it shows between two carriageways the deck reads as one surface */
   slab: Rgb;
   /** steel (trusses, pylons) and the cables (suspension, stays, hangers) */
@@ -52,12 +52,12 @@ export const TOP_GAIN = 1 / 0.68;
 export function palette(road: { asphalt: string; mark: string; foot: string; bridgeKerb: string; kerb?: string; cycle?: string }, dark: boolean): Palette {
   const k = (hex: string) => scale(linear(hex), TOP_GAIN);
   const own = dark
-    ? { ballast: '#3b3833', rail: '#8a8c90', sleeper: '#2a2622', fascia: '#717a8f', under: '#262c3a', parapet: '#7d8699', railing: '#5a6274', pier: '#222733', wall: '#434a5b', concrete: '#5d6579', steel: '#7f8aa3', cable: '#a3acc0' }
-    : { ballast: '#a59e93', rail: '#686a6e', sleeper: '#7a7065', fascia: '#e6e8ec', under: '#9aa0aa', parapet: '#f3f4f6', railing: '#8f96a3', pier: '#8d939d', wall: '#c2c6cd', concrete: '#d6d9de', steel: '#8b95a8', cable: '#616977' };
+    ? { ballast: '#3b3833', rail: '#8a8c90', sleeper: '#2a2622', fascia: '#717a8f', under: '#262c3a', railing: '#5a6274', pier: '#222733', wall: '#434a5b', concrete: '#5d6579', steel: '#7f8aa3', cable: '#a3acc0' }
+    : { ballast: '#a59e93', rail: '#686a6e', sleeper: '#7a7065', fascia: '#e6e8ec', under: '#9aa0aa', railing: '#8f96a3', pier: '#8d939d', wall: '#c2c6cd', concrete: '#d6d9de', steel: '#8b95a8', cable: '#616977' };
   return {
     road: k(road.asphalt), kerb: k(road.bridgeKerb), path: k(road.foot), mark: k(road.mark),
     groundKerb: k(road.kerb ?? road.bridgeKerb), cycle: k(road.cycle ?? road.foot), steps: k(dark ? '#5d6a88' : '#bdb5a8'),
-    ballast: k(own.ballast), rail: k(own.rail), sleeper: k(own.sleeper), fascia: k(own.fascia), under: k(own.under), parapet: k(own.parapet),
+    ballast: k(own.ballast), rail: k(own.rail), sleeper: k(own.sleeper), fascia: k(own.fascia), under: k(own.under),
     railing: k(own.railing), pier: k(own.pier), wall: k(own.wall), concrete: k(own.concrete), bore: [0.002, 0.002, 0.003],
     steel: k(own.steel), cable: k(own.cable), slab: mix(k(road.asphalt), k(own.concrete), SLAB_CONCRETE),
   };
@@ -182,7 +182,7 @@ export interface DeckInput {
   /** the half width on the left and on the right of the line at every point (default width / 2): wider where it meets the deck beside it */
   left?: readonly number[];
   right?: readonly number[];
-  /** a parapet on the left / on the right at every point (default: everywhere); where there is none the deck meets the one beside it */
+  /** an edge of its own on the left / on the right at every point (default: everywhere); where there is none the deck meets the one beside it */
   wallL?: readonly boolean[];
   wallR?: readonly boolean[];
   /** a ramp: its sides are walls down to the ground and it has no underside */
@@ -262,7 +262,7 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
       const kerbL = wallL[i] && wallL[j], kerbR = wallR[i] && wallR[j];
       const [li, lj, ri, rj] = [kerbL ? cw : L[i]!, kerbL ? cw : L[j]!, kerbR ? cw : R[i]!, kerbR ? cw : R[j]!];
       out.quad(at(i, li, zi), at(i, -ri, zi), at(j, -rj, zj), at(j, lj, zj), surface, UP);
-      // the kerb, and beyond it (a deck filled out to its mapped area) a sidewalk up to the parapet
+      // the kerb, and beyond it (a deck filled out to its mapped area) a sidewalk up to the edge
       const kerbTo = (h: number) => Math.min(h, w);
       if (kerbL) {
         out.quad(at(i, kerbTo(L[i]!), zi), at(i, cw, zi), at(j, cw, zj), at(j, kerbTo(L[j]!), zj), C.kerb, UP);
@@ -284,29 +284,6 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
       // the fascia: the light face of the slab's edge, what makes a bridge read from afar
       if (wallL[i] || wallL[j]) out.quad(at(i, L[i]!, zi), at(j, L[j]!, zj), at(j, L[j]!, bj), at(i, L[i]!, bi), C.fascia, out3);
       if (wallR[i] || wallR[j]) out.quad(at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, -R[j]!, bj), at(i, -R[i]!, bi), C.fascia, in3);
-    }
-  }
-
-  // parapets on the outer sides; where the deck meets the one beside it a low median barrier (roads) or nothing
-  const parapet = kind === 'road' ? { h: 1.0, w: 0.45, rgb: C.parapet } : { h: 1.1, w: 0.1, rgb: C.railing };
-  // a parapet where the deck stands over something: not where it lies on the ground at its end (it would stand on the street like a wall)
-  const tall = (i: number) => top[i]! - ground[i]! > (input.solid ? 1.2 : 0.6);
-  for (const side of [1, -1]) {
-    const half = side > 0 ? L : R;
-    const wall = side > 0 ? wallL : wallR;
-    for (let i = 0; i < n - 1; i++) {
-      const j = i + 1;
-      const own = wall[i] && wall[j];
-      if (!own && kind !== 'road') continue;
-      if (own && (!tall(i) || !tall(j))) continue;
-      const spec = own ? parapet : { h: 0.8, w: 0.3, rgb: C.parapet };
-      const o = (k: number, off: number) => side * (half[k]! - off);
-      const outward = [nm[i]![0] * side, nm[i]![1] * side, 0];
-      const inward = [-outward[0]!, -outward[1]!, 0];
-      const [zi, zj] = [top[i]!, top[j]!];
-      out.quad(at(i, o(i, 0), zi), at(j, o(j, 0), zj), at(j, o(j, 0), zj + spec.h), at(i, o(i, 0), zi + spec.h), spec.rgb, outward);
-      out.quad(at(i, o(i, spec.w), zi), at(j, o(j, spec.w), zj), at(j, o(j, spec.w), zj + spec.h), at(i, o(i, spec.w), zi + spec.h), scale(spec.rgb, 0.85), inward);
-      out.quad(at(i, o(i, 0), zi + spec.h), at(j, o(j, 0), zj + spec.h), at(j, o(j, spec.w), zj + spec.h), at(i, o(i, spec.w), zi + spec.h), spec.rgb, UP);
     }
   }
 
