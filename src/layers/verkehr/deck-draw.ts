@@ -22,7 +22,7 @@ export function afterDrawn(ml: Pick<MlMap, 'isSourceLoaded' | 'on' | 'off' | 'tr
     if (timer !== undefined) hooks.clear(timer);
     ml.triggerRepaint();
     // the frame that draws the lines, then one more: the flat bridges step aside after the lines are on screen
-    hooks.raf(() => hooks.raf(() => { if (!cancelled) done(); }));
+    hooks.raf(() => { if (!cancelled) hooks.raf(() => { if (!cancelled) done(); }); });
   };
   const check = () => { if (!over && sourceIds.every((id) => ml.isSourceLoaded(id))) finish(); };
   ml.on('sourcedata', check);

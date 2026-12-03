@@ -196,31 +196,53 @@ Rohkachel wie `orbis-dem://` und formt sie, bevor MapLibre sie bekommt. Aus ist 
 - **Nicht gemacht**: Formen für Straßen am Boden ohne Rampe (sie liegen auf dem Gelände; ein geglättetes Bett quer zur Straße käme mit den Linien in Phase 4); geformte Kacheln, die MapLibre schon außerhalb des Bildes im Speicher hat, werden nicht neu angefordert (sie werden beim nächsten Laden geformt); Treppen, die nicht in der Straßennetz-Probe der Ebene stehen.
 
 ### Phase 4: Renderer (mit dem Fork)
-Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet die Bühne.**
+Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet die Bühne.** Phase 4 ist in 4a (Brücken und Rampen) und 4b (Tunnel und Treppen) geteilt.
 
-- **Fahrbahn, Markierungen, Gehwege, Radwege auf Brücken** sind die vorhandenen Ebenen von `strassenmarkierungen`, mit
-  `line-elevation-profile`. Das Profil kommt aus Phase 1 als Feature-Eigenschaft `elevation`, absolut (Höhe über NN, wie das DGM):
-  - die Rampen davor als Teil desselben Profils, damit es keine Sprünge gibt;
-  - am Boden kein Profil: Die Linie liegt dann auf dem (geformten) Gelände.
+#### Phase 4a: Brücken und Rampen ✓ (erledigt 2026-12-03, im Client; noch nicht im Browser gesehen)
+- **Profile aus dem Löser** (`pro/bruecken/lines.ts`): Jedes Brückenstück (Straße, Fußweg; Bahn nicht) wird samt den Rampen davor zu **einer** Linie: Rampe am Anfang
+  (umgedreht), Deck, Rampe am Ende. Die Höhe an jedem Punkt ist die Oberfläche (`pc.z`, Rampe: `top`), absolut über NN im Datum des DGM. Der Punkt, an dem die Rampe
+  das Deck trifft, steht nur einmal da, so gibt es dort keinen Sprung (getestet an der Liebknechtbrücke). Eine Verbindung zwischen zwei Decks gehört zum Stück, das sie zuerst baut.
+  Das Stück gibt Linie und Höhen als Zahlen (`DeckLines` in `ext/types.ts`, über `host.deckLines`); die Punkte liegen auf dem 1e-7-Raster.
+- **Format des Forks** (gelesen in `node_modules/maplibre-gl/src/data/bucket/line_elevation.ts`, `src/style-spec/fork_extensions.ts`; `ext/profile-codec.ts`):
+  `line-elevation-profile` ist ein Text aus Läufen, getrennt durch `;`. Ein Lauf ist eine Liste ganzer Zahlen in Dreiern `lng,lat,höhe`: der erste in 1e-7° (absolut) und
+  Dezimetern, jeder weitere mit der **Änderung** von Länge und Breite zum Punkt davor, aber der eigenen Höhe (nicht der Änderung). Ein Lauf mit `~` davor misst die Höhe über dem
+  Gelände, sonst über NN. Mindestens zwei Punkte, die Punkte liegen auf der Linie (höchstens 8 Kacheleinheiten daneben), außerhalb der Läufe liegt die Linie auf dem Gelände.
+  Eine Ebene mit Profil wird in 3D gezeichnet, nur solange Gelände an ist (dafür hält die Ebene `claimTerrain`). `symbol-elevation-profile` hat dasselbe Format.
+- **Zwillingsebenen** (`layers/verkehr/deck-twin.ts`, `strassenmarkierungen.ts`): OFM-Kacheln tragen kein Profil, also gehen die Linien in zwei GeoJSON-Quellen
+  (`strassenmarkierungen.deck-roads`, `.deck-marks`, ohne Vereinfachung: ein weggerechneter Punkt nähme seine Höhe mit) mit den Eigenschaften der flachen Quellen (`cls`, `rank`, `w`, `mid`,
+  `lv`, `pth`, `br`) und `elevation`. Von **jeder** flachen Brückenebene der Ebene (`net.b.*`, `net.c.*`: Fahrbahn, Mittellinien-Muster) wird ein Zwilling abgeleitet (`deckTwin`): derselbe Entwurf
+  (Farbe, Breite in Metern, Filter, Zoombereich, Layout), nur andere Quelle, `.deck` am Namen und `line-elevation-profile`; Breite, Deckkraft und die Nachführung mit der Breite folgen der flachen Ebene.
+  Der Kerb ist als Polygon keine Linie: er bekommt eine Randlinie (Fahrbahnbreite + 1,4 m) unter der Fahrbahn. Bögen, Zebrastreifen (Symbole, Flächen) bleiben ohne Zwilling und fallen auf Brücken weg
+  (die Bühne hat sie dort auch nicht gebaut). Die Zwillinge liegen **direkt über der Bühne** (erste Ebene nach dem Marker der Punkte-Ebene): Die Bühne zeichnet erst die Platte, die Linien
+  testen im Tiefenpuffer gegen sie und liegen, vom Fork zur Kamera gezogen, über ihr.
+- **Stumm statt Filter** (`map/flat-bridges.ts`, `layers/verkehr/deck-draw.ts`): Die flachen Brücken weichen erst, wenn die Zwillinge **gezeichnet** sind (`bridgesCovered`, gesetzt, wenn beide Quellen ihre
+  Daten haben und zwei Bilder vergangen sind; nach 4 s ohne Antwort trotzdem): kein Bild ohne Brücke, keins mit zweien. MapLibre kann nur ganze Ebenen stumm schalten, und die Basiskarten
+  zeichnen Brücken meist in denselben Ebenen wie die Straßen (`road-major` …). Deshalb: Ebenen, deren Filter `brunnel=bridge` verlangt (bei `karte` die Ebene `bridge`), werden mit `setLayerMuted` stumm geschaltet,
+  **sobald jede Brücke im Bild gedeckt ist** (`complete`: alle veröffentlichten Gruppen haben Linien, und keine Gruppe fehlt wegen fehlender Kacheln); sonst, und für gemischte Ebenen immer, bleibt der
+  `within`-Filter über den Korridoren der gedeckten Gruppen (`bridgeGroupFootprints`, je Gruppe). Die eigenen flachen Brückenebenen von `strassenmarkierungen` haben Filter auf `lv`, nicht auf `br`: auch bei ihnen bleibt der Filter.
+- **Beschriftung**: Straßennamen auf Brücken (`transportation_name`, `brunnel=bridge`) werden aus den geladenen Kacheln gelesen und mit dem Profil der Deck-Linie, auf der sie liegen (Linie auf 10 m verdichtet), in eine dritte Quelle
+  gelegt; von jeder Straßennamen-Ebene der Basiskarte entsteht ein Zwilling (`labelTwin`, gleicher Entwurf, `symbol-elevation-profile`). Die flachen Namen weichen mit `setSymbolClip` (innerhalb der Korridore, ohne Neuladen).
+- **Die Bühne baut nur noch Volumen**: Deck: Platte (Oberseite 0,1 m unter der Fahrbahnlinie, Beton), Fascia, Unterseite, Brüstung, Pfeiler; Rampen: nur die Wände (das Gelände ist bis zur Rampe aufgefüllt, Phase 3);
+  Bahn behält Schotter und Gleise (MapLibre zeichnet sie nicht); Portale und Treppen wie vorher. Weg sind: Asphalt, Kerb, Gehweg, Mittellinie auf dem Deck, die Rampenfahrbahn, die 2.5D-Platten, Kerbs, Pfeile,
+  Zebrastreifen und Mittellinien der Straßen am Boden (`roads.ts` ist nur noch Treppen und `LiftIndex`). Die flachen Straßen bleiben mit Pro stehen (bisher wichen sie); nur die Strichel der Treppen weichen der 3D-Treppe. Stufenlose „Treppen“
+  (unter zwei Stufen) baut die Bühne nicht mehr, dort bleibt der flache Fußweg.
+- **Tiefenbereich**: `Stage.render` zeichnet im Bereich `depthRangeFor3D` (`gl.depthRange`), außer auf der Kugel und mit eigenem Bildspeicher; die Schattenkarten laufen im ganzen Bereich. Der Tiefen-Zug zur Kamera entfällt für Decks,
+  Pfeiler, Rampenwände und Portale; **die Treppen behalten ihn** bis 4b (sie liegen auf dem gezeichneten Gelände). `alignCompanions` bleibt (Höhen der Decks untereinander).
+- **Aus ist aus**: Ohne Pro oder ohne die Option „3D-Brücken“ gibt es keine Zwillingsebene, keine Quelle, keinen Stumm-Aufruf, keinen `setSymbolClip` und kein `setFilter` mehr als auf `main` (getestet).
+- **Dreiecke** (Liebknechtbrücke, Fixture, ohne Straßennetz): 3 580 vorher, 3 262 nachher (−9 %): Die Platte bleibt, Pfeiler und Brüstung machen den Rest aus. Mit Straßennetz fallen dazu alle Platten der Straßen am Boden weg.
+- **`SOLVER_VERSION`** bleibt 2: Gelöst wird dasselbe (die Höhen sind unverändert festgehalten, Test), nur was daraus gebaut wird, ist anders.
+- **Nicht im Browser gesehen**: Reihenfolge und Tiefentest der Linien über der Platte, Strichelung in Ebenen mit Profil, Beschriftung auf dem Deck, Stummschalten ohne Flackern, die Kante zwischen flacher Straße und Rampenlinie, Schatten mit dem Tiefenbereich.
 
-  Damit fallen in `roads.ts` weg: die Straßenplatten am Boden, die Markierungen auf den Decks, die Rampen-Fahrbahn.
-- **Die Bühne baut nur noch Volumen** (`deck.ts`): Deckplatte unter der Fahrbahn, Brüstung, Pfeiler, Widerlager, Rampenwände;
-  Tunnel-Stützmauern und Stirnwand; Treppenstufen. Sie zeichnet mit `depthRangeFor3D` im selben Tiefenbereich wie Gebäude und Linien.
-  Der Tiefen-Zug zur Kamera entfällt. Die Fahrbahnlinie liegt 2 m näher zur Kamera auf der Platte, das macht der Fork selbst.
-- **Übergang**: Flache Brückenlinien ohne Profil werden mit `setLayerMuted` stummgeschaltet (laden weiter), sobald die Gruppen des
-  Views fertig sind (Logik wie `cover.ts`). Brückenlabels bekommen `symbol-elevation-profile` und stehen auf dem Deck, statt
-  ausgeblendet zu werden.
+#### Phase 4b: Tunnel und Treppen (offen)
 - **Tunnel**:
   - Die Einfahrt ist das geformte Gelände (Phase 3).
-  - Die Fahrbahn läuft mit einem Profil unter die Erde. Der Unterirdisch-Pass des Forks zeichnet sie dort, mit
-    `line-depth-occlusion-factor` gedimmt statt verdeckt.
-  - Die Bühne stellt Stützmauern, Stirnwand und die dunkle Röhre (Stencil-Mund wie Parchment).
-  - Flache Tunnel bleiben unter z15; darüber werden sie bei `layer < 0` stummgeschaltet.
+  - Die Fahrbahn läuft mit einem Profil unter die Erde. Der Unterirdisch-Pass des Forks zeichnet sie dort, mit `line-depth-occlusion-factor` gedimmt statt verdeckt (`net.t.*` bekommt Zwillinge mit `~`/absolutem Profil unter dem Gelände).
+  - Die Bühne stellt Stützmauern, Stirnwand und die dunkle Röhre (Stencil-Mund wie Parchment); der Tunnelmund heute (Portalrahmen mit Bohrung) wird zum Stencil.
+  - Flache Tunnel bleiben unter z15; darüber werden sie bei `layer < 0` stummgeschaltet (`setLayerMuted`, wie bei den Brücken: nur Ebenen, die nur Tunnel zeigen).
 - **Treppen**:
-  - 2D für alle (auch ohne Pro): Stufen-Strichel-Layer ab z17 in der Randfarbe.
-  - 3D: Die Strichel bekommen das Profil der Treppe; die Bühne baut die Stufenkörper und das Geländer (`handrail=*`).
-- **Später** (gleiches Werkzeug): Navi-Route und ÖPNV-Linien auf Brücken und in Tunneln, Schatten der Decks über `setShading`
-  (mit dem Branch `3d-renderer-lighting-shadows` abstimmen).
+  - 2D für alle (auch ohne Pro): Stufen-Strichel-Layer ab z17 in der Randfarbe (`net.steps` gibt es; die flache Ebene weicht mit Pro der 3D-Treppe).
+  - 3D: Die Strichel bekommen das Profil der Treppe (Zwilling von `net.steps` mit Profil aus `buildSteps`); die Bühne baut nur noch Stufenkörper und Geländer (`handrail=*`). Dann entfällt auch der Tiefen-Zug der Treppen.
+- **Später** (gleiches Werkzeug): Navi-Route und ÖPNV-Linien auf Brücken und in Tunneln, Schatten der Decks über `setShading` (mit dem Branch `3d-renderer-lighting-shadows` abstimmen).
 
 ### Phase 5: Aussehen
 - Bauform nach `bridge:structure`: Bogen, Fachwerk, Hänge-/Schrägseilbrücke mit Pylonen aus `bridge:support=pylon`.
@@ -235,7 +257,8 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
 | Phase 1 (deterministisch lösen) | mittel | stabile Brücken weltweit, weniger Sonderregeln |
 | Phase 2 (Hinweis-Kacheln) ✓ | mittel | echte Höhen, wo OSM sie kennt |
 | Phase 3 (Gelände formen) ✓ | mittel | Rampen, Einschnitte und Straßen am Boden passen |
-| Phase 4 (Renderer mit Fork, Tunnel-Mund) | mittel | Linien auf Decks und in Tunneln, deutlich weniger Dreiecke |
+| Phase 4a (Linien auf Brücken, Bühne nur Volumen) ✓ | mittel | Fahrbahn, Markierung, Gehweg auf Decks von MapLibre, kein Tiefen-Zug, Namen auf dem Deck |
+| Phase 4b (Tunnel-Mund, Treppen-Strichel) | mittel | Tunnelfahrbahn unter dem Gelände, Treppen mit Profil |
 | Phase 5 | offen | Optik |
 
 ## 7. Offene Entscheidungen
