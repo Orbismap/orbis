@@ -64,7 +64,7 @@ const isBuilding = (l: { type: string; source?: string; 'source-layer'?: string 
 
 /** Moves every building layer from one source to the other, keeping its place in the stack and everything it was set to. */
 function moveLayers(ml: MlMap, from: string, to: string) {
-  const layers = ml.getStyle().layers ?? [];
+  const layers = ml.getStyle()?.layers ?? [];
   layers.forEach((l, i) => {
     if (l.id === KEEP_LAYER || !isBuilding(l as never, from)) return;
     const spec = { ...structuredClone(l), source: to } as typeof l;
@@ -111,7 +111,7 @@ export function watchLandmarkBuildings(ml: MlMap): () => void {
   // a basemap switch brings its own building layers on `ofm`: they follow
   const onStyle = () => {
     if (!active || dead) return;
-    const layers = ml.getStyle().layers ?? [];
+    const layers = ml.getStyle()?.layers ?? [];
     if (layers.some((l) => isBuilding(l as never, BASE_SOURCE))) moveLayers(ml, BASE_SOURCE, MASKED_SOURCE);
   };
   // the first cut at once (nothing to cut yet): from then on the layers stay where they are

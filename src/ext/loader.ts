@@ -42,7 +42,7 @@ function makeHost(engine: MapEngine): ExtensionHost {
       if (!ml.getLayer(id)) return;
       if (where === 'points') return ml.moveLayer(id, markerLayerId('points'));
       // the first layer above the raster marker (the data layers start there), skipping the layer itself
-      const layers = ml.getStyle().layers ?? [];
+      const layers = ml.getStyle()?.layers ?? [];
       const at = layers.findIndex((l) => l.id === markerLayerId('raster'));
       const next = layers.slice(at + 1).find((l) => l.id !== id);
       if (at >= 0 && next) ml.moveLayer(id, next.id);

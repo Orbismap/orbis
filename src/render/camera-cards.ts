@@ -1,8 +1,8 @@
 // Cards of the speed cameras (the Blitzer layer and the cameras along a route show the same ones).
-import { formatAge, formatNumber } from '../../core/format';
-import type { MobileProps } from '../../data/parsers/blitzerde';
-import { directionFact, osmNodeLink } from '../../render/cameras';
-import type { InspectCard } from '../types';
+import { formatAge, formatNumber } from '../core/format';
+import type { MobileProps } from '../data/parsers/blitzerde';
+import { directionFact, osmNodeLink } from './cameras';
+import type { InspectCard } from '../layers/types';
 
 const KINDS: Record<string, string> = { cam: 'Ortsfester Blitzer', section: 'Abschnittskontrolle', signals: 'Rotlicht-Blitzer' };
 export const fixedCameraTitle = (kind?: string): string => KINDS[kind ?? 'cam'] ?? KINDS.cam!;

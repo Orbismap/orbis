@@ -11,7 +11,7 @@ import { liveResource } from '../../data/parsers/liveresource';
 import { cameraLayer, osmSetCount } from '../../render/cameras';
 import type { AnyFeature } from '../../render/common';
 import { defineLayer } from '../define';
-import { fixedCameraCard, mobileCameraCard, type FixedCameraProps } from './blitzer-cards';
+import { fixedCameraCard, mobileCameraCard, type FixedCameraProps } from '../../render/camera-cards';
 
 const COLOR = '#FFB020';
 const MOBILE_COLOR = '#E5322D';

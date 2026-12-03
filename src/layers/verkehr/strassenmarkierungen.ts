@@ -321,7 +321,7 @@ export default defineLayer({
     let cancelDraw: (() => void) | undefined;
     let lastLabels = '';
     const aboveStage = (layerIds: string[]) => {
-      const layers = ml.getStyle().layers ?? [];
+      const layers = ml.getStyle()?.layers ?? [];
       const at = layers.findIndex((l) => l.id === 'slot:points');
       const anchor = at >= 0 ? layers.slice(at + 1).find((l) => !layerIds.includes(l.id))?.id : undefined;
       if (anchor) for (const id of layerIds) if (ml.getLayer(id)) ml.moveLayer(id, anchor);
@@ -355,7 +355,7 @@ export default defineLayer({
     const syncLabels = () => {
       if (!twinsOn || !lastLines) return;
       const found = new Map<string, LayerSpecification>();
-      for (const l of ml.getStyle().layers ?? []) {
+      for (const l of ml.getStyle()?.layers ?? []) {
         if (l.id.endsWith('.deck')) continue;
         const twin = labelTwin(l as LayerSpecification, deckLabels);
         if (twin) found.set(twin.id, twin);
