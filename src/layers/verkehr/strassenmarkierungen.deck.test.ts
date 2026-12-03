@@ -16,7 +16,7 @@ vi.mock('../../data/worker/pool', () => ({ runParser: () => new Promise(() => {}
 import layer from './strassenmarkierungen';
 
 type Spec = { id: string; type: string; source: string; filter?: unknown; paint?: Record<string, unknown>; layout?: Record<string, unknown>; minzoom?: number };
-function rig(d3: boolean) {
+function rig() {
   const layers: Spec[] = [{ id: 'slot:points', type: 'background', source: '' }, { id: 'label-above', type: 'symbol', source: 'x' }, { id: 'slot:labels', type: 'background', source: '' }];
   const sources = new Map<string, unknown>();
   const log: string[] = [];
@@ -36,7 +36,7 @@ function rig(d3: boolean) {
     addLayer: (spec: Spec, _slot: string) => { layers.splice(layers.findIndex((l) => l.id === 'slot:labels'), 0, spec); },
     remove: (ids: { layers?: string[]; sources?: string[] }) => { for (const id of ids.layers ?? []) { const i = layers.findIndex((l) => l.id === id); if (i >= 0) layers.splice(i, 1); } for (const id of ids.sources ?? []) sources.delete(id); log.push(`remove ${(ids.layers ?? []).length}/${(ids.sources ?? []).length}`); },
   };
-  const ctx = { id: 'strassenmarkierungen', map, options: signal({ d3 }), opacity: signal(1), signal: new AbortController().signal, status() {} };
+  const ctx = { id: 'strassenmarkierungen', map, options: signal({}), opacity: signal(1), signal: new AbortController().signal, status() {} };
   const handle = (layer as unknown as { mount(c: unknown): { destroy(): void } }).mount(ctx);
   return { layers, sources, log, handle, ctx };
 }
@@ -46,9 +46,10 @@ beforeEach(() => { vi.stubGlobal('requestAnimationFrame', (fn: () => void) => se
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-describe('the layer with 3D bridges off', () => {
+describe('the layer with 3D bridges off (no Orbis Pro)', () => {
   it('adds no twin layer, no source for the deck lines, and covers nothing, even when deck lines are offered', () => {
-    const r = rig(false);
+    pro.on.value = false;
+    const r = rig();
     deckLines.value = DECK;
     expect(r.layers.some((l) => l.id.endsWith('.deck'))).toBe(false);
     expect([...r.sources.keys()].some((s) => s.includes('deck'))).toBe(false);
@@ -59,21 +60,21 @@ describe('the layer with 3D bridges off', () => {
   });
   it('adds none while Pro is off, nor before the first lines come', () => {
     pro.on.value = false;
-    const off = rig(true);
+    const off = rig();
     deckLines.value = DECK;
     expect(off.layers.some((l) => l.id.endsWith('.deck'))).toBe(false);
     off.handle.destroy();
     pro.on.value = true;
     deckLines.value = null;
-    const early = rig(true);
+    const early = rig();
     expect(early.layers.some((l) => l.id.endsWith('.deck'))).toBe(false);
     early.handle.destroy();
   });
 });
 
-describe('the layer with 3D bridges on and deck lines there', () => {
+describe('the layer with Orbis Pro on (3D always) and deck lines there', () => {
   it('has a twin of every flat bridge line layer, the same paint, filter and zoom range, with the profile, above the stage; and a kerb under the surface', () => {
-    const r = rig(true);
+    const r = rig();
     deckLines.value = DECK;
     const flat = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!;
     const twin = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}.deck`)!;
@@ -102,7 +103,7 @@ describe('the layer with 3D bridges on and deck lines there', () => {
     r.handle.destroy();
   });
   it('puts the lines on the sources, and steps the flat bridges aside only once they are drawn', () => {
-    const r = rig(true);
+    const r = rig();
     bridgeGroupFootprints.value = { byGroup: new Map([['g', [[[[13, 52], [13.1, 52], [13.1, 52.1], [13, 52]]]]]]), whole: true };
     vi.useFakeTimers();
     deckLines.value = DECK;
@@ -129,7 +130,7 @@ describe('the layer with 3D bridges on and deck lines there', () => {
 
 describe('every layer on the deck lines', () => {
   it('has the profile of its feature and flat ends, hand-built kerbs included (none is drawn flat on the ground, none has a round cap)', () => {
-    const r = rig(true);
+    const r = rig();
     deckLines.value = DECK;
     const decks = r.layers.filter((l) => l.id.endsWith('.deck'));
     expect(decks.length).toBeGreaterThan(8);
@@ -147,7 +148,7 @@ describe('tunnels and steps with the lines there', () => {
   const TUNNEL_LINES: DeckLines = { lines: [{ id: 't1', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 28], kind: 'road', width: 7, mid: '', level: -1 }, { id: 's1', group: '', line: [[13.4, 52.5], [13.4001, 52.5]], z: [30, 33], kind: 'steps', width: 2, mid: '', level: 0 }], groups: [], tunnels: ['t1'] };
 
   it('has a twin of the flat tunnel layers (under the terrain, never hidden by it) and of the dashes of the steps, nothing for the flat ground roads', () => {
-    const r = rig(true);
+    const r = rig();
     deckLines.value = TUNNEL_LINES;
     const twin = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}.deck`)!;
     for (const id of ['net.t.case', 'net.t.surf']) {
@@ -168,7 +169,7 @@ describe('tunnels and steps with the lines there', () => {
     r.handle.destroy();
   });
   it('steps the flat tunnels aside only once the lines are drawn: filtered for part of the tunnels, muted for all of them; and gives them back', () => {
-    const r = rig(true);
+    const r = rig();
     tunnelFootprints.value = { byId: new Map([['t1', FP], ['t2', FP]]), whole: true };
     vi.useFakeTimers();
     deckLines.value = TUNNEL_LINES;

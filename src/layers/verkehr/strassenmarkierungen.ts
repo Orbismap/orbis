@@ -119,15 +119,13 @@ export default defineLayer({
   id: 'strassenmarkierungen',
   category: 'verkehr',
   title: 'Straßen & Brücken',
-  summary: 'Fahrbahnen in echter Breite mit Mittellinien, Pfeilen und Zebrastreifen ab Stadtzoom; mit Orbis Pro auf Wunsch (Beta) in 3D als ein Netz mit Brücken, Rampen, Treppen und Tunnelportalen',
+  summary: 'Fahrbahnen in echter Breite mit Mittellinien, Pfeilen und Zebrastreifen ab Stadtzoom; mit Orbis Pro in 3D als ein Netz mit Brücken, Rampen, Treppen und Tunnelportalen',
   icon: 'car',
   color: '#c9ced8',
   form: 'lines',
   cadence: 'daily',
   coverage: 'Ausschnitt',
   minZoom: 15,
-  // the 3D streets, bridges, steps and tunnel portals are still being built (docs/BRUECKEN-PLAN.md): off unless switched on
-  options: [{ id: 'd3', label: '3D-Brücken, Treppen und Tunnel (Beta, Orbis Pro)', type: 'toggle', default: false }],
   sources: [{ name: 'OpenStreetMap-Mitwirkende, OpenFreeMap', url: 'https://www.openstreetmap.org/copyright', license: 'ODbL 1.0' }, DEM_SOURCE],
   legend: { type: 'classes', items: [
     { color: WHITE, label: 'Mittellinien (aus der Straßenklasse abgeleitet)', shape: 'line' },
@@ -293,7 +291,7 @@ export default defineLayer({
     // The 3D streets stand on the terrain: while the layer is switched on (not only running in the background of Erkunden) with Orbis Pro, it
     // holds the terrain on. Without it they are drawn over the flat map as high as they stand over the ground under them, which makes a level
     // bridge over a cutting a hump. (karten/active is loaded late: it reads the layer registry, which reads this file.)
-    const want3d = computed(() => proAvailable && proEnabled.value && ctx.options.value.d3 === true);
+    const want3d = computed(() => proAvailable && proEnabled.value);
     let releaseTerrain: (() => void) | undefined;
     let stopTerrain: (() => void) | undefined;
     let dead = false;
