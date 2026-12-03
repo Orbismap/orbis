@@ -1,4 +1,5 @@
 import { addProtocol } from 'maplibre-gl';
+import { demShaping } from './dem-shaping';
 
 /**
  * Höhenmodell: Mapterhorn (LIDAR-Genauigkeit ab z13 in Deutschland/Europa, global z0–12 Copernicus), alles
@@ -8,11 +9,11 @@ import { addProtocol } from 'maplibre-gl';
  */
 export const MAPTERHORN = 'https://tiles.mapterhorn.com';
 
-/** Tile-URL für die raster-dem-Quelle */
-export const DEM_TILES = 'orbis-dem://{z}/{x}/{y}';
+export { DEM_TILES, DEM_TILES_SHAPED, SHAPE_VERSION } from './dem-urls';
 /** letzte Zoomstufe mit echten (nativ angefragten) Kacheln – darunter wird in MapLibre überzeichnet */
 export const DEM_NATIVE_ZOOM = 16;
 const PROTOCOL = 'orbis-dem';
+const SHAPED_PROTOCOL = 'orbis-dem-shaped';
 const SIZE = 512;
 
 let registered = false;
@@ -22,27 +23,56 @@ export function registerDemTiles() {
   if (registered) return;
   registered = true;
   addProtocol(PROTOCOL, async (params, abortController) => {
-    const [z = 0, x = 0, y = 0] = (params.url.split(`${PROTOCOL}://`)[1] ?? '').split('/').map(Number);
-    const signal = abortController.signal;
-    try {
-      // 1) echte Mapterhorn-Kachel (detaillierteste Lösung)
-      const mh = await fetch(`${MAPTERHORN}/${z}/${x}/${y}.webp`, { signal });
-      if (mh.ok) return { data: await mh.arrayBuffer() };
-
-      // 2) keine Kachel: die nächstgröbere Mapterhorn-Kachel hochskalieren (nur der passende Quadrant kommt in die Kachel)
-      for (let pz = z - 1; pz >= 0; pz--) {
-        const tile = await fetchTile(MAPTERHORN, pz, x, y, z, '.webp', signal);
-        if (tile) {
-          const out = await upscaleQuadrant(tile, x, y, z - pz);
-          tile.close();
-          return { data: out };
-        }
-      }
-    } catch (e) {
-      if (aborted(signal)) throw e;
-    }
-    throw new Error(`DEM-Kachel ${z}/${x}/${y} nicht verfügbar`);
+    const [z, x, y] = parseTile(params.url, PROTOCOL);
+    return { data: await loadRaw(z, x, y, abortController.signal) };
   });
+  // dieselben Kacheln, vom Gelände der 3D-Brücken geformt (dem-shaping.ts); nur solange Orbis Pro die Option hält
+  addProtocol(SHAPED_PROTOCOL, async (params, abortController) => {
+    const [z, x, y] = parseTile(params.url, SHAPED_PROTOCOL);
+    const signal = abortController.signal;
+    // Formen, die für die Kachel noch gelöst werden, höchstens WAIT_MS lang abwarten (während die Kachel ohnehin lädt)
+    const [raw] = await Promise.all([loadRaw(z, x, y, signal), demShaping.ready(z, x, y)]);
+    const groups = demShaping.shapesFor(z, x, y);
+    if (!groups.length) { demShaping.record(z, x, y, []); return { data: raw }; }
+    try {
+      const png = await demShaping.shape(raw, z, x, y, groups);
+      demShaping.record(z, x, y, groups);
+      return { data: png ?? raw };
+    } catch (e) {
+      // ungeformt ausliefern, wenn das Formen scheitert (Kachel bleibt brauchbar)
+      if (aborted(signal)) throw e;
+      demShaping.record(z, x, y, []);
+      return { data: raw };
+    }
+  });
+}
+
+/** z, x, y aus `scheme://z/x/y` (ein `?v=…` dahinter zählt nicht) */
+function parseTile(url: string, scheme: string): [number, number, number] {
+  const [z = 0, x = 0, y = 0] = (url.split(`${scheme}://`)[1] ?? '').split('?')[0]!.split('/').map(Number);
+  return [z, x, y];
+}
+
+/** die Rohkachel: Mapterhorn, sonst der passende Quadrant der nächstgröberen Kachel hochskaliert (bytegleich zu früher) */
+async function loadRaw(z: number, x: number, y: number, signal: AbortSignal): Promise<ArrayBuffer> {
+  try {
+    // 1) echte Mapterhorn-Kachel (detaillierteste Lösung)
+    const mh = await fetch(`${MAPTERHORN}/${z}/${x}/${y}.webp`, { signal });
+    if (mh.ok) return await mh.arrayBuffer();
+
+    // 2) keine Kachel: die nächstgröbere Mapterhorn-Kachel hochskalieren (nur der passende Quadrant kommt in die Kachel)
+    for (let pz = z - 1; pz >= 0; pz--) {
+      const tile = await fetchTile(MAPTERHORN, pz, x, y, z, '.webp', signal);
+      if (tile) {
+        const out = await upscaleQuadrant(tile, x, y, z - pz);
+        tile.close();
+        return out;
+      }
+    }
+  } catch (e) {
+    if (aborted(signal)) throw e;
+  }
+  throw new Error(`DEM-Kachel ${z}/${x}/${y} nicht verfügbar`);
 }
 
 const aborted = (signal?: AbortSignal | null) => signal !== null && signal !== undefined && signal.aborted;

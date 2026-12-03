@@ -7,6 +7,7 @@ import { blank, bluemarble, jahreszeiten, nachtlichter, cyclosm, EOX_YEARS, eox,
 import type { BasemapDef, LabelVariant } from './types';
 import { BUILDING_BASE, BUILDING_FILTER, BUILDING_HEIGHT } from '../buildings-tilt';
 import { DEM_NATIVE_ZOOM, DEM_TILES } from '../dem-protocol';
+import { demShaping } from '../dem-shaping';
 import { karteBasemap } from './karte';
 import { keyedBasemaps, keyedGroups, type KeyedBasemapId } from './keyed';
 import { POI_GEO_SOURCE, POI_LAYER_ID, poiLayers } from '../poi';
@@ -160,9 +161,11 @@ export const HILLSHADE_STRENGTH = 0.35;
 export const TERRAIN_ATTRIBUTION = 'Gelände: <a href="https://mapterhorn.com/attribution/" target="_blank" rel="noopener">Mapterhorn</a>';
 /** The terrain spec for the relief shading: the same tiles, without the attribution again. */
 const hillshadeSpec = (): SourceSpecification => {
-  const { attribution: _attribution, ...rest } = TERRAIN_SPEC as SourceSpecification & { attribution?: string };
+  const { attribution: _attribution, ...rest } = terrainSpec() as SourceSpecification & { attribution?: string };
   return rest as SourceSpecification;
 };
+/** The terrain source as the style takes it now: the shaped tile URL while Orbis Pro's 3D bridges hold a claim (`dem-shaping.ts`), else the plain one. */
+export const terrainSpec = (): SourceSpecification => ({ ...TERRAIN_SPEC, tiles: [demShaping.template] } as SourceSpecification);
 export const TERRAIN_SPEC: SourceSpecification = { type: 'raster-dem', tiles: [DEM_TILES], tileSize: 512, maxzoom: DEM_NATIVE_ZOOM, encoding: 'terrarium', attribution: TERRAIN_ATTRIBUTION };
 
 export interface StyleOptions { basemap: BasemapId; labels: boolean; terminator: boolean; projection: 'globe' | 'mercator'; /** 2.5D buildings, default true */ buildings?: boolean; /** places of interest (map/poi.ts), default off */ poi?: boolean }
@@ -206,7 +209,7 @@ export function composeStyle(o: StyleOptions): StyleSpecification {
     // tiles up to zoom 14 only, drawn larger further in: a tilted street view covers a quarter as many of them, and each one costs a layout,
     // an icon atlas upload and (with 3D terrain) its own cover test
     [POI_GEO_SOURCE]: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'key', maxzoom: 14 },
-    [TERRAIN_SOURCE]: TERRAIN_SPEC,
+    [TERRAIN_SOURCE]: terrainSpec(),
     [HILLSHADE_SOURCE]: hillshadeSpec(),
   };
   const layers: LayerSpecification[] = [];

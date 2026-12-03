@@ -6,7 +6,7 @@
 //  - `present()` only hides the layer's own icons; data, polling, selection and cards keep working.
 //  - When the last presenter releases (or the extension is disposed), the 2D presentation is back at once.
 import { computed, signal, type ReadonlySignal } from '@preact/signals';
-import type { BalloonSample, BridgeSample, RoadNetSample, BuildingSample, CardAction, FollowRef, LandmarkSample, PowerGridSample, ShipSample, TreeSample, TilesetSample, TilesetsState, TrackSample, TracksChannel, WindTurbineSample } from './types';
+import type { BalloonSample, BridgeSample, DeckLines, RoadNetSample, BuildingSample, CardAction, FollowRef, LandmarkSample, PowerGridSample, ShipSample, TreeSample, TilesetSample, TilesetsState, TrackSample, TracksChannel, WindTurbineSample } from './types';
 
 /** The side of the layer: everything of `TracksChannel` plus what only the publishing layer may do. */
 export interface TracksPublisher<T = TrackSample> extends TracksChannel<T> {
@@ -127,10 +127,29 @@ export const buildingsChannel: TracksPublisher<BuildingSample> = createTracksCha
 export const bridgesChannel: TracksPublisher<BridgeSample> = createTracksChannel<BridgeSample>();
 
 /**
- * Where the 3D decks of the published bridges stand: corridors around their lines, as GeoJSON `MultiPolygon` coordinates (`features/bruecken3d/footprint.ts`),
- * or null for none. The flat map leaves out its bridge lines inside them while the decks are presented (`bridgesChannel.presented`), and keeps the others.
+ * The footprints of the bridge groups by group id (`features/bruecken3d/footprint.ts`) and whether the groups of the view are all there (no group left out
+ * because its tiles are missing): written by the bridge source (`features/bruecken3d/start.ts`), read to decide which flat bridges step aside once their deck
+ * lines are drawn (`layers/verkehr/deck-cover.ts`).
  */
-export const bridgeFootprints = signal<number[][][][] | null>(null);
+export const bridgeGroupFootprints = signal<{ byGroup: ReadonlyMap<string, number[][][][]>; whole: boolean } | null>(null);
+
+/** The same for the tunnels, by tunnel id (`BridgeSample.id`): `whole` when no tunnel of the view is left out (for its tiles, its length, a missing portal, its kind). */
+export const tunnelFootprints = signal<{ byId: ReadonlyMap<string, number[][][][]>; whole: boolean } | null>(null);
+
+/** The lines of the decks the extension has solved (written by the extension through `host.deckLines`, read by the layer `strassenmarkierungen`). */
+export const deckLines = signal<DeckLines | null>(null);
+
+/**
+ * Which flat bridges step aside: written once the deck lines are ON SCREEN (not before: no gap, no flicker), by the layer that draws them.
+ * `footprint`: the corridors of the covered groups; `complete`: every bridge of the view is covered, so whole layers may be muted instead of filtered.
+ */
+export const bridgesCovered = signal<{ footprint: number[][][][]; complete: boolean } | null>(null);
+
+/**
+ * Which flat tunnels step aside (from zoom 15, `map/flat-tunnels.ts`): written once the tunnel lines are on screen, like `bridgesCovered`. `footprint`: the corridors
+ * of the covered tunnels; `complete`: every tunnel of the view is covered, so whole layers may be muted instead of filtered.
+ */
+export const tunnelsCovered = signal<{ footprint: number[][][][]; complete: boolean } | null>(null);
 
 /** The one channel for the streets of the view (layer `strassenmarkierungen`). */
 export const roadsChannel: TracksPublisher<RoadNetSample> = createTracksChannel<RoadNetSample>();

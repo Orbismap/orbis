@@ -247,6 +247,39 @@ export interface RoadNetSample {
   zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
 }
 
+/**
+ * One road or footway as a line MapLibre draws (`pro/bruecken/lines.ts`): a deck, the solved piece with the ramps up to it as ONE line, no jump where they meet;
+ * a tunnel from portal to portal (`pro/bruecken/tunnels.ts`), under the terrain; a flight of steps (`kind: 'steps'`) on its treads. With the height of its
+ * surface at every vertex (`z`: absolute, metres above sea level in the DEM's datum). The base writes them as the fork's `line-elevation-profile`
+ * (`ext/profile-codec.ts`: the points of the profile are the vertices of `line`).
+ */
+export interface DeckLine {
+  /** stable for the same piece (the id of the bridge piece) */
+  id: string;
+  /** the group of bridges it belongs to (`BridgeSample.group`) */
+  group: string;
+  /** [lng, lat] on the 1e-7 degree grid of the profile */
+  line: [number, number][];
+  /** the height of the surface at every vertex of `line` (m above sea level) */
+  z: number[];
+  kind: 'road' | 'path' | 'steps';
+  /** width of the carriageway or footway in metres */
+  width: number;
+  /** the centre line pattern, as in `BridgeSample` (empty: none) */
+  mid: '' | 'a' | 'b' | 'c' | 'd';
+  /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge, -1 in a tunnel, 0 steps */
+  level: number;
+}
+
+/** What the extension gives the base to draw on the decks: the lines, and the groups the stage has built volumes for (the flat copy of their bridges steps aside). */
+export interface DeckLines {
+  lines: DeckLine[];
+  /** the bridge groups (`BridgeSample.group`) the build covers whole: their lines are in `lines`, their volumes on the stage */
+  groups: string[];
+  /** the tunnels (`BridgeSample.id`) that have a line in `lines` (level -1): their flat copy steps aside from zoom 15 */
+  tunnels: string[];
+}
+
 /** The colours of a road at street scale, sRGB hex. */
 export interface RoadColours {
   asphalt: string;
@@ -380,6 +413,47 @@ export interface ReplayChannel {
   onFrame(fn: (t: number, dtReal: number) => void): () => void;
 }
 
+// What an extension may ask of the terrain: shapes the elevation tiles are reshaped by (`map/shape-dem.ts`) before the map gets them, so that the ramps,
+// the ends of bridges, the cuttings before tunnel portals and the ends of stairs meet the ground. Plain data (numbers, arrays): they are made in a worker
+// and sent to the tile worker. All places are metres east (x) and north (y) of the anchor of their group, [lng, lat], at 111 200 m a degree of latitude
+// (and that times cos(latitude of the anchor) of longitude): a shape is a function of the position, never of a pixel, so neighbouring tiles and every zoom
+// shape the same ground.
+
+/** A road bed: the terrain is raised (only up) to `z` along the line, across `half` to each side and a sloping shoulder beyond. `line` is x0,y0,x1,y1,…; `z` one height per point. */
+export interface BedShape { kind: 'bed'; line: number[]; z: number[]; half: number; /** the ground under each point as the solver read it: a place much lower than that (a river, a pit) is not filled */ g?: number[] }
+/**
+ * A level pad at the end of a bridge (`pad`) or a flight of steps (`stairs`): the terrain becomes `z` (cut or fill) on a rectangle that starts at (x, y)
+ * and reaches `len` metres along the unit vector (dx, dy), `half` to each side; it blends into the surroundings over `blend` metres. Behind the start
+ * (under the deck) it fades out within a metre or two.
+ */
+export interface PadShape { kind: 'pad' | 'stairs'; x: number; y: number; dx: number; dy: number; z: number; half: number; len: number; blend: number; /** the ground at the end as the solver read it: ground that differs from `z` by much more than from this is not touched */ g?: number }
+/** The cutting before a tunnel portal: the terrain is lowered (only down) to `z` along the line, which starts at the portal and leads out, with sloped sides. Nothing is changed behind the portal. */
+export interface CutShape { kind: 'cut'; line: number[]; z: number[]; half: number }
+export type TerrainShape = BedShape | PadShape | CutShape;
+
+/** The shapes of one thing (a group of bridges, a tunnel, a flight of steps): replaced as a whole when it is solved again. */
+export interface ShapeGroup {
+  /** stable for the same thing: `b:` bridge group, `t:` tunnel, `s:` steps */
+  id: string;
+  /** a hash of the shapes: the same id with another sig has to be shaped again */
+  sig: string;
+  /** [lng, lat] the shapes' metres are measured from */
+  anchor: [number, number];
+  shapes: TerrainShape[];
+  /** [west, south, east, north] of everything the shapes can change */
+  box: [number, number, number, number];
+}
+
+/** What the base offers an extension to shape the terrain (`map/dem-shaping.ts`). */
+export interface TerrainShaping {
+  /** While at least one claim is held, the elevation tiles of the map are shaped (z 14 and up); returns the function that gives the claim back (once). */
+  claim(): () => void;
+  /** The places whose shapes are being solved: a tile there waits a moment (about 150 ms) for them before it is delivered unshaped. null: nothing is pending. */
+  expect(boxes: readonly (readonly [number, number, number, number])[] | null): void;
+  /** The shapes of a finished build: each group replaces the one with the same id; tiles already delivered that they touch are asked for again. */
+  set(groups: readonly ShapeGroup[]): void;
+}
+
 /** What the base gives an extension. */
 export interface ExtensionHost {
   /** The MapLibre map (the extension adds its custom layer to it). */
@@ -408,6 +482,10 @@ export interface ExtensionHost {
   readonly bridges: TracksChannel<BridgeSample>;
   /** Channel for the streets of the view (layer `strassenmarkierungen`, one sample): while the extension presents them, the flat roads step aside. */
   readonly roads: TracksChannel<RoadNetSample>;
+  /** Shapes the elevation tiles the map draws (ramps, bridge ends, tunnel cuttings, steps); the tiles `elevationTiles` names stay raw. */
+  readonly terrainShaping: TerrainShaping;
+  /** Gives the base the lines of the decks to draw with MapLibre (heights as a profile); null takes them back (the flat bridges come back at once). */
+  readonly deckLines: { set(lines: DeckLines | null): void };
   /** The elevation tiles (Terrarium, 512 px, `{base}/{z}/{x}/{y}.webp`) the terrain is drawn from: a part that stands things on the ground reads them itself. */
   readonly elevationTiles: string;
   /** Channel for 3D landmark models (`features/landmarks/source.ts`, no layer: they are always drawn, in front of OSM buildings). */

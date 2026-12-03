@@ -3,6 +3,7 @@
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
 // The heights come from profile.ts: this file only builds what it is given.
 
+import { WALL_THICK_M, type WallRun } from './tunnels';
 export type XY = [number, number];
 export type BridgeKind = 'road' | 'path' | 'rail';
 /** the centre line pattern: dash and gap lengths in metres, as the flat road markings have them (layers/verkehr/strassenmarkierungen.ts) */
@@ -179,6 +180,12 @@ export interface DeckInput {
   wallR?: readonly boolean[];
   /** a ramp: its sides are walls down to the ground and it has no underside */
   solid?: boolean;
+  /**
+   * MapLibre draws the road, kerb, footway and centre line of this deck as lines with a height profile (`lines.ts`): the stage builds the volume only. A
+   * deck keeps its slab, whose top lies LIDS_DROP under the surface the lines are drawn at; a ramp has no top at all (the terrain is shaped up to
+   * its road). A railway is not drawn by MapLibre, it keeps its ballast and track.
+   */
+  lines?: boolean;
   /** where piers stand (m along the line) */
   piers?: readonly number[];
   /** the kind the piers are built for (a footway joined to a road stands on the road's piers): `kind` by default */
@@ -195,6 +202,9 @@ export interface DeckMesh {
   nor: Float32Array;
   piers: number;
 }
+
+/** how far the slab's top lies under the surface of the road line (m): the line is drawn over it, nearer the camera (the fork pulls it) */
+export const LIDS_DROP = 0.1;
 
 /** a place along the line: position, height of the top, left normal */
 interface At { x: number; y: number; z: number; nx: number; ny: number; tx: number; ty: number; i: number }
@@ -235,7 +245,10 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     const j = i + 1;
     const [zi, zj] = [top[i]!, top[j]!];
     const out3 = [nm[i]![0], nm[i]![1], 0], in3 = [-nm[i]![0], -nm[i]![1], 0];
-    if (kind === 'road' && w > 1.6) {
+    if (input.lines && kind !== 'rail') {
+      // the slab's top, in the colour of concrete, under the line that is the road (a ramp has none: it is walls round the terrain's bed)
+      if (!input.solid) out.quad(at(i, L[i]!, zi - LIDS_DROP), at(i, -R[i]!, zi - LIDS_DROP), at(j, -R[j]!, zj - LIDS_DROP), at(j, L[j]!, zj - LIDS_DROP), C.concrete, UP);
+    } else if (kind === 'road' && w > 1.6) {
       // the asphalt of the carriageway, the light kerb of a bridge on the sides that are the bridge's edge (as the flat road markings draw a bridge);
       // where the deck was widened to meet the one beside it, that side has no kerb and the widening is road
       const cw = w - 0.7;
@@ -300,7 +313,9 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
       out.quad(pt(a, off + half), pt(a, off - half), pt(b, off - half), pt(b, off + half), rgb, UP);
     }
   };
-  if (kind === 'road') {
+  if (input.lines && kind !== 'rail') {
+    // nothing is laid on the slab: the lines of the map are the road
+  } else if (kind === 'road') {
     // the centre line where the road has one (the flat road markings draw no edge lines: neither does the deck)
     if (input.mid) {
       const [dash, gap] = MID_PATTERN[input.mid];
@@ -378,17 +393,27 @@ export interface PortalInput {
   into: XY;
   width: number;
   kind: BridgeKind;
-  /** terrain height at `at` */
+  /** the road's level at the portal (the foot of the cutting) */
   ground: number;
+  /** the terrain 2 to 3 m behind the portal, across the opening (its highest): the headwall reaches up to it, at most HEAD_MAX_M over the lintel */
+  behind?: number;
+  /** the retaining walls of the cutting out of the portal, left and right of the way out */
+  walls?: { left: readonly WallRun[]; right: readonly WallRun[] };
   pal?: Palette;
 }
 
 /** headroom of the opening and the height of the headwall over the ground (m) */
 const OPENING: Record<BridgeKind, number> = { road: 4.8, path: 3, rail: 5.6 };
+/** the headwall stands up to this far over the lintel (m) */
+export const HEAD_MAX_M = 5;
 
 /**
- * The structure at a tunnel mouth: a concrete frame (two pillars and a lintel) with the dark bore in it, wing walls that hold the slope beside it,
- * and a short lining going into the hill (the terrain has no cut here: the lining keeps the ground behind the opening from showing through).
+ * The structure at a tunnel mouth, seen from the cutting: the headwall (Stirnwand: a concrete face across the mouth, up to the hill behind it), the opening in it with
+ * the dark bore, the retaining walls along the cutting, and a short lining going into the hill.
+ *
+ * The bore is NOT a hole in the terrain. The map's terrain is in the depth buffer and the map's stencil buffer holds its tile masks (which a custom layer can neither
+ * clear nor restore), so the mouth is made of what lies in front of the terrain: the face stands at the portal, where the cutting's floor ends and the hill begins,
+ * so every pixel of the opening shows the dark quad IN FRONT of the hill that rises behind the face. Its two rings (lining, deep dark) give the look of a recess.
  */
 export function buildPortal(input: PortalInput): Pick<DeckMesh, 'pos' | 'col' | 'nor'> {
   const { at: [x, y], into, width, kind, ground } = input;
@@ -399,30 +424,51 @@ export function buildPortal(input: PortalInput): Pick<DeckMesh, 'pos' | 'col' | 
   const [hx, hy] = into;
   const side: XY = [-hy, hx];
   const slab = 0.7;
-  const top = ground + open + 1.4;
+  const lintelTop = ground + open + 1.4;
+  const top = Math.min(lintelTop + HEAD_MAX_M, Math.max(lintelTop, (input.behind ?? lintelTop) + 0.4));
   const mid = (d: number, o = 0): XY => [x + hx * d + side[0] * o, y + hy * d + side[1] * o];
-  const pillar = 1.1;
+  const pillar = 1.1, wing = 2.4;
+  // the headwall: a block left and right of the opening, and the lintel over it, all the way up to the hill behind
   for (const sgn of [1, -1]) {
-    const c = mid(slab, sgn * (w + pillar / 2));
-    out.prism(c[0], c[1], into, [pillar / 2, slab], [pillar / 2, slab], ground - 0.6, top, C.fascia, 0.6);
-    // the wing wall: from the frame outward and back, falling with the slope
-    const wing = mid(slab * 0.5 - 2.5, sgn * (w + pillar + 2.2));
-    const dir: XY = [hx * 0.6 + side[0] * sgn * 0.8, hy * 0.6 + side[1] * sgn * 0.8];
-    const dl = Math.hypot(dir[0], dir[1]);
-    out.prism(wing[0], wing[1], [dir[0] / dl, dir[1] / dl], [0.35, 2.6], [0.35, 2.6], ground - 0.6, ground + open * 0.7, C.wall, 0.6);
+    const c = mid(slab, sgn * (w + pillar / 2 + wing / 2));
+    out.prism(c[0], c[1], into, [(pillar + wing) / 2, slab], [(pillar + wing) / 2, slab], ground - 0.6, top, C.fascia, 0.6);
   }
   const lintel = mid(slab);
-  out.prism(lintel[0], lintel[1], into, [w + pillar, slab], [w + pillar, slab], ground + open, top, C.fascia);
-  // the dark bore, a little inside the frame, facing out
-  const b = (o: number, z: number) => [x + hx * (slab * 1.4) + side[0] * o, y + hy * (slab * 1.4) + side[1] * o, z];
-  out.quad(b(-w, ground), b(w, ground), b(w, ground + open), b(-w, ground + open), C.bore, [-hx, -hy, 0]);
-  // the lining: walls and roof going into the hill
-  const len = 12;
+  out.prism(lintel[0], lintel[1], into, [w, slab], [w, slab], ground + open, top, C.fascia);
+  // the dark bore in the opening, on the face: a ring of lining, the deep dark inside it. The bore looks the same from every side of the cutting
+  const face = (o: number, z: number) => [x + hx * 0.04 + side[0] * o, y + hy * 0.04 + side[1] * o, z];
+  const lining: Rgb = [0.02, 0.02, 0.024];
+  const ring = 0.45;
+  const rect = (o0: number, o1: number, z0: number, z1: number, rgb: Rgb) => out.quad(face(o0, z0), face(o1, z0), face(o1, z1), face(o0, z1), rgb, [-hx, -hy, 0]);
+  rect(-w, w, ground, ground + open, lining);
+  rect(-w + ring, w - ring, ground + ring * 0.4, ground + open - ring, C.bore);
+  // the lining going into the hill: walls and roof (where the terrain is above the opening it is hidden, where not, it is the tunnel's own sleeve)
+  const len = 8;
   for (const sgn of [1, -1]) {
     const c = mid(slab * 2 + len / 2, sgn * (w + 0.25));
     out.prism(c[0], c[1], into, [0.25, len / 2], [0.25, len / 2], ground - 0.3, ground + open + 0.5, C.wall);
   }
   const roof = mid(slab * 2 + len / 2);
   out.prism(roof[0], roof[1], into, [w + 0.5, len / 2], [w + 0.5, len / 2], ground + open, ground + open + 0.5, C.wall);
+  // the retaining walls of the cutting
+  for (const [runs, sgn] of [[input.walls?.left, 1], [input.walls?.right, -1]] as const) for (const r of runs ?? []) retainingWall(out, r, sgn, C);
   return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor) };
+}
+
+/** One stretch of a retaining wall as a sloped block: its face towards the road, its top, and its back; the foot sinks WALL_FOOT_M into the ground. */
+const WALL_FOOT_M = 0.5;
+function retainingWall(out: Soup, r: WallRun, side: 1 | -1, C: Palette) {
+  const d = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
+  if (d < 1e-6) return;
+  // the unit vector away from the road, across the wall (the wall is on the `side` of the way out)
+  const nx = -(r.b[1] - r.a[1]) / d * side, ny = (r.b[0] - r.a[0]) / d * side;
+  const t = WALL_THICK_M;
+  const a2: XY = [r.a[0] + nx * t, r.a[1] + ny * t], b2: XY = [r.b[0] + nx * t, r.b[1] + ny * t];
+  const v = (p: XY, z: number) => [p[0], p[1], z];
+  const [za, zb] = [r.za - WALL_FOOT_M, r.zb - WALL_FOOT_M];
+  const [ta, tb] = [r.za + r.ha, r.zb + r.hb];
+  const dark = [C.wall[0] * 0.75, C.wall[1] * 0.75, C.wall[2] * 0.75] as Rgb;
+  out.quad(v(r.a, za), v(r.b, zb), v(r.b, tb), v(r.a, ta), [dark, dark, C.wall, C.wall], [-nx, -ny, 0]);
+  out.quad(v(r.a, ta), v(r.b, tb), v(b2, tb), v(a2, ta), C.concrete, [0, 0, 1]);
+  out.quad(v(a2, za), v(b2, zb), v(b2, tb), v(a2, ta), dark, [nx, ny, 0]);
 }

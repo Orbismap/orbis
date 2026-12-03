@@ -41,7 +41,7 @@ export const extension: OrbisExtension = {
     const power = new StromnetzPart(map, stage);
     const turbines = new WindkraftPart(map, stage, (id) => host.windTurbines.select(id), host.reducedMotion);
     const trees = new BaeumePart(map, stage);
-    const bridges = new BrueckenPart(map, stage, host.mapDark, host.roadColours, host.elevationTiles);
+    const bridges = new BrueckenPart(map, stage, host.mapDark, host.roadColours, host.elevationTiles, host.terrainShaping, host.deckLines);
     const buildings = new GebaeudePart(map, stage, host.buildingHeightFactor);
     const landmarks = new LandmarksPart(map, stage, host.buildingHeightFactor, host.mapDark, host.landmarkLabels, host.landmarkTierLimit);
     let tilesPresent = false;
@@ -219,7 +219,7 @@ export const extension: OrbisExtension = {
     // Landmarks: published from zoom 13 by the base (no layer), an empty list below. They are drawn above the buildings: the model has priority.
     // Bridges: published by the base from zoom 14.5 (an empty list below); the flat bridge of the basemap stays under the deck.
     // While decks are drawn the flat road surface and markings of the bridges step aside (`bridgesChannel.presented`).
-    // Streets: the network of the road markings (one sample), stood on the same ground as the bridges; once they are built the flat roads step aside.
+    // Streets: the network of the road markings (one sample): the steps in it are built on the stage (the flat dashes of the steps step aside); the roads are lines of the map.
     let bridgesRelease: (() => void) | null = null;
     let roadsRelease: (() => void) | null = null;
     let haveBridges = false, haveRoads = false;
@@ -231,7 +231,7 @@ export const extension: OrbisExtension = {
       if (show && !bridgesRelease) bridgesRelease = host.bridges.present();
       else if (!show && bridgesRelease) { bridgesRelease(); bridgesRelease = null; }
     });
-    bridges.onStreets = (built) => {
+    bridges.onSteps = (built) => {
       if (built && !roadsRelease) roadsRelease = host.roads.present();
       else if (!built && roadsRelease) { roadsRelease(); roadsRelease = null; }
     };
