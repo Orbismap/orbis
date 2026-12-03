@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { BridgeSample, RoadNetSample } from '../../ext/types';
 import { DEFAULT_PALETTE as C } from './deck';
 import { buildScene, localFrame, type GroundAt, type Scene } from './scene';
-import { ROAD_TOP } from './roads';
+import { KERB_W, PATH_TOP, ROAD_TOP } from './roads';
 
-// The streets at ground level as slabs in a scene: every street of level 0, the markings on them, and the ramp of a bridge left to its line.
+// The streets as slabs in a scene, one network: every street of level 0 and every bridge way a deck carries, along their whole way (ground, ramp, deck), the markings on them, the joints, the stairs.
 const origin: [number, number] = [13.4, 52.5];
 const { fromLocal, toLocal } = localFrame(origin);
 const ll = (x: number, y: number) => fromLocal([x, y]);
@@ -56,10 +56,19 @@ describe('the streets at ground level in a scene', () => {
     const cycle = sceneOf(net({ roads: [road([[0, 0], [30, 0]], { cls: 'cycle', path: true, width: 2 })] }));
     expect(uses(cycle.streets, C.cycle)).toBe(true);
   });
-  it('builds nothing for a street on a bridge (the deck is the bridge\'s) or above level 0 that is no bridge (the flat layer keeps it)', () => {
-    const sc = sceneOf(net({ roads: [road([[0, 0], [60, 0]], { bridge: true, level: 1 }), road([[0, 20], [60, 20]], { level: 1 })] }));
+  it('builds nothing for a raised road that is no bridge (the flat layer keeps it)', () => {
+    const sc = sceneOf(net({ roads: [road([[0, 20], [60, 20]], { level: 1 })] }));
     expect(sc.stats.streets).toBe(0);
     expect(sc.streets.pos.length).toBe(0);
+  });
+  it('builds a bridge way no deck carries like a ground street, and joins its neighbours without a cap', () => {
+    const lone = sceneOf(net({ roads: [road([[0, 0], [59, 0]], { bridge: true, level: 1 })] }));
+    expect(lone.stats.streets).toBe(1);
+    expect(Math.max(...zOf(lone.streets))).toBeCloseTo(100 + ROAD_TOP, 3);
+    const a = road([[0, 0], [59, 0]]), b = road([[59, 0], [118, 0]], { bridge: true, level: 1 });
+    const both = sceneOf(net({ roads: [a, b] }));
+    // ends: a dead end at each side only (two round ends of 30 triangles), none at the joint
+    expect(tris(both)).toBe(2 * 10 * 10 + 2 * 6 * 5);
   });
   it('paints centre lines, arrows and zebras on the slab, a little over it', () => {
     const sc = sceneOf(net({
@@ -72,9 +81,9 @@ describe('the streets at ground level in a scene', () => {
     expect(Math.max(...zOf(sc.streets))).toBeGreaterThan(100 + ROAD_TOP);
     expect(Math.max(...zOf(sc.streets))).toBeLessThan(100 + ROAD_TOP + 0.1);
   });
-  it('leaves out the markings of a bridge and of the levels above ground', () => {
+  it('leaves out the markings of the levels above ground that are no bridge, and of a bridge where no street is built', () => {
     const sc = sceneOf(net({
-      marks: [{ line: [ll(0, 0), ll(60, 0)], mid: 'a', level: 1, bridge: true }],
+      marks: [{ line: [ll(0, 0), ll(60, 0)], mid: 'a', level: 1, bridge: true }, { line: [ll(0, 9), ll(60, 9)], mid: 'a', level: 1, bridge: false }],
       arrows: [{ at: ll(30, 0), rot: 90, level: 1, bridge: true }],
       zebras: [{ stripes: [[ll(40, -2), ll(41, -2), ll(41, 2), ll(40, 2)]], level: 1, bridge: true }],
     }));
@@ -101,46 +110,223 @@ describe('the streets at ground level in a scene', () => {
 /** a bridge from x = 0 to x = 200 east on ground that falls away to the west: the ramp on the road beyond its start comes down at 6 % until it meets the ground */
 const cliff: GroundAt = () => (x) => (x < 0 ? Math.max(90, 100 + 0.5 * x) : 100);
 const bridge = (): BridgeSample => ({
-  id: 'b1', group: 'g', line: [ll(0, 0), ll(200, 0)], kind: 'road', widthM: 8, layer: 1, mid: 'a', tunnel: false, portals: [false, false], grounded: [true, true], joins: [[], []], needs: [], approach: [[ll(0, 0), ll(-250, 0)], null], area: null,
+  id: 'b1', group: 'g', line: [ll(0, 0), ll(200, 0)], kind: 'road', widthM: 7.4, layer: 1, mid: 'a', tunnel: false, portals: [false, false], grounded: [true, true], joins: [[], []], needs: [], approach: [[ll(0, 0), ll(-250, 0)], null], area: null,
 });
 
-describe('the street under a ramp is the ramp\'s line, the slab meets it at the foot', () => {
-  const west = road([[-260, 0], [0, 0]]);
-  const sc = sceneOf(net({ roads: [west], marks: [{ line: [ll(-260, 0), ll(0, 0)], mid: 'a', level: 0, bridge: false }] }), [bridge()], cliff);
-  const ramp = sc.lines.lines.find((l) => l.id === 'b1')!;
+const tris = (sc: Scene) => sc.streets.pos.length / 9;
 
-  it('has the ramp as part of the deck\'s line, down to its foot', () => {
-    expect(ramp).toBeDefined();
-    const foot = toLocal(ramp.line[0]!);
-    // the 6 % grade from the deck's end down to the ground at 90 m: some 160 m of ramp
+describe('a street is one surface where it meets another', () => {
+  it('ends flat where it meets another street\'s end, and round only at a dead end', () => {
+    const a = road([[0, 0], [59, 0]]), b = road([[59, 0], [118, 0]]);
+    const both = sceneOf(net({ roads: [a, b] }));
+    const alone = sceneOf(net({ roads: [a] }));
+    // 10 segments of 6 m (10 triangles each) a street, and the two dead ends' round ends of 6 fans of 5 triangles: none at the joint
+    expect(tris(both)).toBe(2 * 10 * 10 + 2 * 6 * 5);
+    expect(tris(alone)).toBe(10 * 10 + 2 * 6 * 5);
+    // the dead ends are round (reach past their points), the joint is covered: the two overlap a little
+    expect(Math.min(...xOf(both.streets))).toBeLessThan(-2.9);
+    expect(Math.max(...xOf(both.streets))).toBeGreaterThan(118 + 2.9);
+    expect(xOf(both.streets).filter((x) => x > 59.01 && x < 59.5).length).toBeGreaterThan(0);
+  });
+  it('has the same height where several streets meet at one node (the same top function), a footway a step lower than a road', () => {
+    const slope: GroundAt = () => (x, y) => 100 + 0.02 * x + 0.01 * y;
+    const sc = sceneOf(net({ roads: [road([[-40, 0], [0, 0]]), road([[0, 0], [40, 10]]), road([[0, 0], [0, -40]]), road([[0, 0], [-10, 30]], { cls: 'footway', path: true, width: 2 })] }), [], slope);
+    const roadZ: number[] = [], footZ: number[] = [];
+    for (let i = 0; i < sc.streets.pos.length; i += 3) {
+      const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
+      const d = Math.hypot(x, y);
+      // the asphalt's corners at the node: 3 m (a road) and 1 m (the footway) from it, level across
+      if (z > 100 && Math.abs(d - 3) < 0.05) roadZ.push(z);
+      if (z > 100 && Math.abs(d - 1) < 0.05) footZ.push(z);
+    }
+    expect(roadZ.length).toBeGreaterThan(6);
+    roadZ.forEach((z) => expect(z).toBeGreaterThan(100 + ROAD_TOP - 0.06 - 1e-3));
+    roadZ.forEach((z) => expect(z).toBeLessThan(100 + ROAD_TOP + 1e-3));
+    expect(footZ.length).toBeGreaterThan(0);
+    footZ.forEach((z) => expect(z).toBeCloseTo(100 + PATH_TOP, 4));
+  });
+});
+
+describe('a street that runs onto a bridge: one surface from the ground over the ramp to the deck', () => {
+  const west = road([[-260, 0], [0, 0]]), deck = road([[0, 0], [200, 0]], { bridge: true, level: 1 });
+  const sc = sceneOf(net({ roads: [west, deck], marks: [{ line: [ll(-260, 0), ll(0, 0)], mid: 'a', level: 0, bridge: false }] }), [bridge()], cliff);
+  const line = sc.lines.lines.find((l) => l.id === 'b1')!;
+  /** the deck line's height at x (the deck is the line from the ramp's foot to the far end) */
+  const deckZ = (x: number) => {
+    const xsL = line.line.map((c) => toLocal(c)[0]);
+    const i = xsL.findIndex((v, k) => k > 0 && v >= x);
+    const [x0, x1] = [xsL[i - 1]!, xsL[i]!];
+    return line.z[i - 1]! + ((line.z[i]! - line.z[i - 1]!) * (x - x0)) / (x1 - x0);
+  };
+  /** the vertices of the asphalt (|y| within the carriageway, above the skirts) with x in a range */
+  const asphalt = (x0: number, x1: number) => {
+    // the asphalt's edge and the kerb's inner edge are at one place, the kerb a step lower: the highest of each place is the asphalt
+    const at = new Map<string, { x: number; y: number; z: number }>();
+    for (let i = 0; i < sc.streets.pos.length; i += 3) {
+      const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
+      const k = `${x.toFixed(3)},${y.toFixed(3)}`;
+      if (x >= x0 && x <= x1 && Math.abs(y) > 2.99 && Math.abs(y) < 3.001 && z > 89.5 && z > (at.get(k)?.z ?? -Infinity)) at.set(k, { x, y, z });
+    }
+    return [...at.values()];
+  };
+  const widest = (x0: number, x1: number) => {
+    let w = 0;
+    for (let i = 0; i < sc.streets.pos.length; i += 3) if (sc.streets.pos[i]! >= x0 && sc.streets.pos[i]! <= x1 && sc.streets.pos[i + 2]! > 89.5) w = Math.max(w, Math.abs(sc.streets.pos[i + 1]!));
+    return w;
+  };
+
+  it('has the ramp as part of the deck\'s line, down to its foot, which the map does not draw once the stage has the streets', () => {
+    const foot = toLocal(line.line[0]!);
     expect(foot[0]).toBeLessThan(-120);
     expect(foot[0]).toBeGreaterThan(-200);
-    expect(ramp.z[0]).toBeLessThan(90.5);
+    expect(line.z[0]).toBeLessThan(90.5);
   });
-  it('builds the slab only beyond the ramp: none of it over the ramp, where the terrain is filled up to the line', () => {
-    expect(sc.stats.streets).toBe(1);
-    const foot = toLocal(ramp.line[0]!)[0];
-    const x = xOf(sc.streets);
-    // the slab and its paint start at the foot, a few metres over the ramp's last metres (no gap): nothing further east, whatever the round caps
-    expect(Math.max(...x)).toBeLessThan(foot + 3);
-    expect(Math.max(...x)).toBeGreaterThan(foot - 0.5);
-    expect(Math.min(...x)).toBeLessThan(-250);
+  it('builds the street whole over the ramp: its top follows the ramp\'s height, rising from the ground to the deck', () => {
+    const over = asphalt(-160, 0);
+    expect(over.length).toBeGreaterThan(40);
+    for (const v of over) expect(Math.abs(v.z - deckZ(v.x))).toBeLessThan(0.06);
+    // down at the foot it comes to its own height over the ground, and the street goes on whole beyond it
+    const far = asphalt(-259, -200);
+    expect(far.length).toBeGreaterThan(10);
+    for (const v of far) expect(v.z).toBeCloseTo(90 + ROAD_TOP, 1);
   });
-  it('comes up to the ramp\'s height at the foot, no step: the slab\'s top there is the ramp\'s, rising to the street\'s own', () => {
-    const foot = toLocal(ramp.line[0]!)[0];
-    const near: number[] = [];
-    for (let i = 0; i < sc.streets.pos.length; i += 3) if (Math.abs(sc.streets.pos[i + 1]!) < 3.01 && sc.streets.pos[i]! > foot - 3 && sc.streets.pos[i]! < foot + 0.5 && sc.streets.pos[i + 2]! > 89) near.push(sc.streets.pos[i + 2]!);
-    expect(near.length).toBeGreaterThan(0);
-    expect(Math.max(...near)).toBeLessThan(90 + ROAD_TOP + 0.01);
-    expect(Math.max(...near)).toBeGreaterThan(90 + 0.04);
+  it('is continuous at the deck end: the street\'s top equals the deck\'s top within 0.02 m, and the width does not change', () => {
+    const end = asphalt(-0.6, 0.6);
+    expect(end.some((v) => v.x < -0.05)).toBe(true);
+    expect(end.some((v) => v.x > 0.05)).toBe(true);
+    for (const v of end) expect(Math.abs(v.z - deckZ(v.x))).toBeLessThan(0.02);
+    // the ramp's last metres and the deck's first: the same width (the road and its kerbs)
+    expect(widest(-12, -0.5)).toBeCloseTo(widest(0.5, 12), 3);
+    expect(widest(0.5, 12)).toBeCloseTo(3 + KERB_W, 2);
   });
-  it('has no round end where the ramp takes over', () => {
-    const foot = toLocal(ramp.line[0]!)[0];
-    // a round end would reach 3 m (the half width) beyond the slab's start
-    expect(Math.max(...xOf(sc.streets))).toBeLessThan(foot + 0.01 + 2.5);
+  it('is the deck\'s height on the bridge, a lip at its edge instead of a wall down to the ground, and the kerb a bridge\'s', () => {
+    const z = asphalt(90, 110).map((v) => v.z);
+    expect(Math.max(...z)).toBeCloseTo(deckZ(100), 1);
+    expect(Math.min(...Array.from({ length: sc.streets.pos.length / 3 }, (_, k) => sc.streets.pos[k * 3 + 2]!).filter((_, k) => Math.abs(sc.streets.pos[k * 3]! - 100) < 3))).toBeGreaterThan(deckZ(100) - 1);
+    expect(uses(sc.streets, C.kerb)).toBe(true);
+  });
+  it('has the deck\'s slab as the sidewalk beside the carriageway: its top is the path colour with the streets on the stage', () => {
+    expect(uses(sc.structures, C.path)).toBe(true);
+    const bare = buildScene({ items: [bridge()], net: null, origin, pal: C }, cliff, false);
+    expect(uses(bare.structures, C.path)).toBe(false);
+    expect(uses(bare.structures, C.slab)).toBe(true);
+  });
+  it('paints the bridge\'s centre line on the deck', () => {
+    const withMarks = sceneOf(net({ roads: [west, deck], marks: [{ line: [ll(20, 0), ll(80, 0)], mid: 'a', level: 1, bridge: true }] }), [bridge()], cliff);
+    const plain = sceneOf(net({ roads: [west, deck] }), [bridge()], cliff);
+    expect(tris(withMarks)).toBeGreaterThan(tris(plain));
+    expect(Math.max(...zOf(withMarks.streets))).toBeGreaterThan(deckZ(80) + 0.0);
   });
   it('without the bridge the same street is built whole', () => {
     const whole = sceneOf(net({ roads: [west] }), [], cliff);
     expect(Math.max(...xOf(whole.streets))).toBeGreaterThan(-5);
+  });
+});
+
+describe('the stairs meet the street they lead to', () => {
+  it('a stair end\'s height is the top of the footway it starts on, within 0.02 m', () => {
+    const ground: GroundAt = () => (x) => (x <= 40 ? 100 + 0.01 * x : 100.4 + 0.5 * (x - 40));
+    const foot = road([[0, 0], [40, 0]], { cls: 'footway', path: true, width: 2 });
+    const stairs = road([[40, 0], [48, 0]], { cls: 'steps', path: true, width: 2 });
+    const sc = sceneOf(net({ roads: [foot, stairs] }), [], ground);
+    expect(sc.stats.stairs).toBe(1);
+    const dashes = sc.lines.lines.find((l) => l.kind === 'steps')!;
+    // the profile of the treads: the line at the height of its treads, which stand half a riser over the slope between the ends
+    const rise = dashes.z[dashes.z.length - 1]! - dashes.z[0]!;
+    const count = Math.max(2, Math.round(Math.abs(rise) / 0.16));
+    const from = dashes.z[0]! - Math.abs(rise) / count / 2;
+    expect(Math.abs(from - (100.4 + 0.07))).toBeLessThan(0.02);
+  });
+  it('a stair end that starts on a road is as high as the road there (not a footway\'s step lower)', () => {
+    const ground: GroundAt = () => (x) => (x <= 40 ? 100 : 100 + 0.5 * (x - 40));
+    const stairs = road([[40, 0], [48, 0]], { cls: 'steps', path: true, width: 2 });
+    const sc = sceneOf(net({ roads: [road([[0, 0], [40, 0]]), stairs] }), [], ground);
+    const dashes = sc.lines.lines.find((l) => l.kind === 'steps')!;
+    const rise = dashes.z[dashes.z.length - 1]! - dashes.z[0]!;
+    const count = Math.max(2, Math.round(Math.abs(rise) / 0.16));
+    expect(Math.abs(dashes.z[0]! - Math.abs(rise) / count / 2 - (100 + ROAD_TOP))).toBeLessThan(0.02);
+  });
+});
+
+describe('a tunnel\'s portal', () => {
+  const tunnel = (): BridgeSample => ({
+    id: 't1', group: 't', line: [ll(0, 0), ll(80, 0)], kind: 'road', widthM: 7.4, layer: -1, mid: 'a', tunnel: true, portals: [true, false], grounded: [false, false], joins: [[], []], needs: [], approach: [null, null], area: null,
+  });
+  it('the street goes on a few metres past the portal into its mouth, at the same width', () => {
+    const sc = sceneOf(net({ roads: [road([[-60, 0], [0, 0]])] }), [tunnel()]);
+    expect(Math.max(...xOf(sc.streets))).toBeGreaterThan(4);
+    expect(Math.max(...xOf(sc.streets))).toBeLessThan(8);
+    const y = sc.streets.pos.filter((_, i) => i % 3 === 1);
+    expect(Math.max(...y)).toBeCloseTo(3 + KERB_W, 1);
+  });
+});
+
+describe('every deck and ramp piece gets a surface, a net way or not', () => {
+  const second = (): BridgeSample => ({ ...bridge(), id: 'b2', line: [ll(200, 0), ll(400, 0)], approach: [null, null], joins: [[{ id: 'b1', end: 1 }], []] });
+  const first = (): BridgeSample => ({ ...bridge(), joins: [[], [{ id: 'b2', end: 0 }]] });
+  const surfaceAt = (sc: Scene, x0: number, x1: number) => { const z: number[] = []; for (let i = 0; i < sc.streets.pos.length; i += 3) if (sc.streets.pos[i]! >= x0 && sc.streets.pos[i]! <= x1 && Math.abs(sc.streets.pos[i + 1]!) > 2.99 && Math.abs(sc.streets.pos[i + 1]!) < 3.01) z.push(sc.streets.pos[i + 2]!); return z; };
+
+  it('builds the second of two pieces in a row from its own line when no net way matches it, as wide as a way would be', () => {
+    const sc = sceneOf(net({ roads: [road([[0, 0], [200, 0]], { bridge: true, level: 1 })] }), [first(), second()], cliff);
+    const z = surfaceAt(sc, 250, 350);
+    expect(z.length).toBeGreaterThan(10);
+    // carriageway 7.4 - 1.4 = 6 m: the kerb reaches 3.7 m
+    expect(Math.max(...sc.streets.pos.filter((_, i) => i % 3 === 1 && sc.streets.pos[i - 1]! > 250))).toBeCloseTo(3 + KERB_W, 1);
+    // the same surface as a net way gives it
+    const withWay = sceneOf(net({ roads: [road([[0, 0], [200, 0]], { bridge: true, level: 1 }), road([[200, 0], [400, 0]], { bridge: true, level: 1 })] }), [first(), second()], cliff);
+    expect(Math.max(...surfaceAt(withWay, 250, 350))).toBeCloseTo(Math.max(...z), 0);
+  });
+  it('builds the ramp of a piece no net street runs along, and the ground street at its foot has no round end', () => {
+    const foot = toLocal(sceneOf(net({}), [first()], cliff).lines.lines.find((l) => l.id === 'b1')!.line[0]!)[0];
+    const ground = net({ roads: [road([[-260, 0], [foot, 0]])] });
+    const [both, g, r] = [sceneOf(ground, [first()], cliff), sceneOf(ground, [], cliff), sceneOf(net({}), [first()], cliff)];
+    expect(tris(r)).toBeGreaterThan(0);
+    // the street alone has a round end (30 triangles) at the foot as at its west end; with the ramp built there it has none (the ramp's own foot end is flat)
+    expect(tris(both)).toBe(tris(g) + tris(r) - 30);
+  });
+});
+
+describe('the terrain the shapes raise is what a street lies on', () => {
+  it('a ground street crossing a bridge-end pad is at least the pad\'s height plus ROAD_TOP along the pad (not under the raised terrain)', () => {
+    // a deck on flat ground with a ramp: the pad levels the terrain to the deck's top at its west end, a street across it lies on that
+    const sc = sceneOf(net({ roads: [road([[-3, -18], [-3, 18]])] }), [{ ...bridge(), approach: [[ll(0, 0), ll(-250, 0)], null] }], () => () => 100);
+    const padZ = sc.shapes.flatMap((g) => g.shapes).find((s) => s.kind === 'pad');
+    expect(padZ).toBeDefined();
+    const level = (padZ as { z: number }).z;
+    // the asphalt's edge (the kerb's inner edge, a step lower, is at the same place): the highest vertex of each place
+    const at = new Map<string, number>();
+    for (let i = 0; i < sc.streets.pos.length; i += 3) {
+      const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
+      if (Math.abs(y) < 0.01 && Math.abs(Math.abs(x + 3) - 3) < 0.01 && z > 99) at.set(`${x.toFixed(2)},${y.toFixed(2)}`, Math.max(z, at.get(`${x.toFixed(2)},${y.toFixed(2)}`) ?? -Infinity));
+    }
+    const tops = [...at.values()];
+    expect(tops.length).toBeGreaterThan(0);
+    for (const z of tops) expect(z).toBeGreaterThanOrEqual(level + ROAD_TOP - 0.02);
+  });
+});
+
+describe('a way under a higher surface', () => {
+  const pathVertices = (sc: Scene) => {
+    const out: { x: number; y: number }[] = [];
+    for (let i = 0; i < sc.streets.pos.length; i += 3) if ([0, 1, 2].every((k) => Math.abs(sc.streets.col[i + k]! / 65535 * 2 - C.path[k]!) < 1e-3)) out.push({ x: sc.streets.pos[i]!, y: sc.streets.pos[i + 1]! });
+    return out;
+  };
+  it('a level-0 path crossing under a bridge road at nearly its height is not built under the road\'s footprint, but on both sides of it', () => {
+    const bridgeRoad = road([[0, 0], [100, 0]], { bridge: true, level: 1 });
+    const path = road([[50, -30], [50, 30]], { cls: 'footway', path: true, width: 2 });
+    const sc = sceneOf(net({ roads: [bridgeRoad, path] }));
+    const v = pathVertices(sc).filter((q) => Math.abs(q.x - 50) < 1.5);
+    expect(v.filter((q) => Math.abs(q.y) < 3.7).length).toBe(0);
+    expect(v.some((q) => q.y > 5)).toBe(true);
+    expect(v.some((q) => q.y < -5)).toBe(true);
+    // a path of the same level that crosses (a junction) is whole
+    const same = sceneOf(net({ roads: [road([[0, 0], [100, 0]]), path] }));
+    expect(pathVertices(same).filter((q) => Math.abs(q.x - 50) < 1.5 && Math.abs(q.y) < 3.7).length).toBeGreaterThan(0);
+  });
+  it('a way that goes on along the higher one is not cut (the street up a ramp, a footway beside a road)', () => {
+    const sc = sceneOf(net({ roads: [road([[0, 0], [100, 0]], { bridge: true, level: 1 }), road([[-50, 0], [0, 0]])] }));
+    // the ground street ends at the bridge's end whole: its asphalt reaches it
+    const xs = xOf(sc.streets).filter((x) => x > -3 && x < 0.5);
+    expect(xs.length).toBeGreaterThan(0);
   });
 });

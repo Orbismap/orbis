@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PALETTE as C, Soup, type XY } from './deck';
-import { blendTops, buildDashes, buildSteps, buildStreet, FOOT_BLEND_M, inclined, KERB_W, kerbNear, LiftIndex, offLifts, railSides, ROAD_TOP, streetLine } from './roads';
+import { buildDashes, buildSteps, buildStreet, inclined, KERB_W, kerbNear, LiftIndex, railSides, streetLine, SurfaceIndex } from './roads';
 
 const zs = (s: Soup) => { const out: number[] = []; for (let i = 2; i < s.pos.length; i += 3) out.push(s.pos[i]!); return out; };
 const xs = (s: Soup) => { const out: number[] = []; for (let i = 0; i < s.pos.length; i += 3) out.push(s.pos[i]!); return out; };
@@ -23,8 +23,20 @@ describe('streets', () => {
   it('no round end where the street gives none (it ends on another street, a deck, or where a ramp takes over)', () => {
     const out = new Soup();
     buildStreet(out, { p: [[0, 0], [10, 0]], top: [100.12, 100.12], ground: [100, 100], half: 3, kerb: true, surface: C.road, caps: [false, false] }, C);
-    expect(Math.max(...xs(out))).toBeCloseTo(10);
-    expect(Math.min(...xs(out))).toBeCloseTo(0);
+    // flat, and reaching a little beyond its points: it overlaps what it meets, no gap
+    expect(Math.max(...xs(out))).toBeGreaterThan(10);
+    expect(Math.max(...xs(out))).toBeLessThan(10.5);
+    expect(Math.min(...xs(out))).toBeLessThan(0);
+    expect(Math.min(...xs(out))).toBeGreaterThan(-0.5);
+  });
+
+  it('a round end only where it is asked for: a dead end reaches half a width beyond its point, a flat one does not', () => {
+    const [dead, flat] = [new Soup(), new Soup()];
+    const input = { p: [[0, 0], [10, 0]] as XY[], top: [100.12, 100.12], ground: [100, 100], half: 3, kerb: true, surface: C.road };
+    buildStreet(dead, { ...input, caps: [true, false] }, C);
+    buildStreet(flat, { ...input, caps: [false, false] }, C);
+    expect(Math.min(...xs(dead))).toBeLessThan(-2.9);
+    expect(Math.min(...xs(flat))).toBeGreaterThan(-0.5);
   });
 
   it('the kerb turns from the bridge colour to the street colour away from a deck end', () => {
@@ -39,74 +51,34 @@ describe('streets', () => {
   });
 });
 
-describe('the street where a ramp carries the road', () => {
+describe('the lifts under a street', () => {
   /** a ramp along the x axis from x = 0 (the deck's end, 6 m up) down to its foot at x = 100, points every 4 m as the build samples one, 4 m wide each side */
   const xsRamp = Array.from({ length: 26 }, (_, i) => i * 4);
   const ramp = { p: xsRamp.map((x): XY => [x, 0]), z: xsRamp.map((x) => 106 - (5.95 * x) / 100), half: 4 };
   const lifts = new LiftIndex([ramp]);
-  const at = (x: number, y: number, tx: number, ty: number) => lifts.at(x, y, tx, ty);
-  const street = (pts: XY[]) => { const { p, t } = streetLine(pts); return { p, t }; };
 
-  it('is the whole street where no lift touches it (a street across the ramp, one beside it)', () => {
-    const across = street([[40, -30], [40, 30]]);
-    const out = offLifts(across.p, across.t, at);
-    expect(out).toHaveLength(1);
-    expect(out[0]!.p).toEqual(across.p);
-    expect(out[0]!.from).toBeUndefined();
-    expect(out[0]!.to).toBeUndefined();
-    const beside = street([[0, 12], [100, 12]]);
-    expect(offLifts(beside.p, beside.t, at)[0]!.p).toEqual(beside.p);
+  it('gives the ramp\'s height to a street that runs along it, none to one across it or beside it', () => {
+    expect(lifts.at(40, 0, 1, 0)).toBeCloseTo(106 - (5.95 * 40) / 100, 1);
+    expect(lifts.at(40, 0, 0, 1)).toBeUndefined();
+    expect(lifts.at(40, 12, 1, 0)).toBeUndefined();
   });
-
-  it('is only what lies beyond the foot of a ramp the street runs along: it starts where the lift ends, at the lift\'s height there', () => {
-    const along = street([[-40, 0], [220, 0]]);
-    const out = offLifts(along.p, along.t, at);
-    // the street runs on past the ramp's start (where a deck would be), then along the ramp (left out), then on beyond the foot
-    expect(out.length).toBe(2);
-    const [before, beyond] = out as [typeof out[0], typeof out[0]];
-    expect(before.to).toBeGreaterThan(105.5);
-    expect(Math.max(...before.p.map((q) => q[0]))).toBeLessThan(1);
-    expect(beyond.from).toBeCloseTo(100.05, 0);
-    const first = beyond.p[0]!;
-    // the lift reaches half a segment beyond its last point (2.5 m): the slab starts there
-    expect(first[0]).toBeGreaterThan(100);
-    expect(first[0]).toBeLessThan(104);
-    expect(beyond.p[beyond.p.length - 1]![0]).toBeCloseTo(220);
-    // no point of any stretch is on the lift
-    for (const st of out) st.p.forEach(([x, y], i) => { if (x > 3 && x < 100) throw new Error(`a point on the ramp: ${x},${y} ${i}`); });
-  });
-
-  it('a street the lift crosses at an angle is not carried by it', () => {
-    const slant = street([[0, -50], [100, 50]]);
-    expect(offLifts(slant.p, slant.t, at)).toHaveLength(1);
-  });
-
-  it('leaves nothing where the street is only the ramp, and drops a stretch of one point', () => {
-    const only = street([[5, 0], [95, 0]]);
-    expect(offLifts(only.p, only.t, at)).toHaveLength(0);
+  it('answers only for its tag where one is asked for (the layer of a deck)', () => {
+    const decks = new LiftIndex([{ p: [[0, 0], [20, 0]], z: [30, 31], half: 4, tag: 1 }, { p: [[0, 0], [20, 0]], z: [40, 41], half: 4, tag: 2 }]);
+    expect(decks.at(10, 0, 1, 0, 1)).toBeCloseTo(30.5);
+    expect(decks.at(10, 0, 1, 0, 2)).toBeCloseTo(40.5);
+    expect(decks.at(10, 0, 1, 0)).toBeCloseTo(40.5);
   });
 });
 
-describe('the top of a slab that meets a ramp', () => {
-  const p = [[0, 0], [6, 0], [12, 0], [18, 0]] as XY[];
-  const g = [100, 100, 100, 100];
-  it('is the street\'s own height over the ground where no ramp is', () => {
-    blendTops(p, g, ROAD_TOP).forEach((z) => expect(z).toBeCloseTo(100 + ROAD_TOP));
-  });
-  it('comes from the lift\'s height at its start to its own over FOOT_BLEND_M: no step at the foot of a ramp', () => {
-    const z = blendTops(p, g, ROAD_TOP, 100.05);
-    expect(z[0]).toBeCloseTo(100.05);
-    for (let i = 1; i < z.length; i++) expect(z[i]!).toBeGreaterThanOrEqual(z[i - 1]! - 1e-9);
-    expect(z[3]).toBeCloseTo(100 + ROAD_TOP);
-    expect(FOOT_BLEND_M).toBeLessThanOrEqual(18);
-  });
-  it('does the same at the end, and a ramp higher than the street comes down to it', () => {
-    const z = blendTops(p, g, ROAD_TOP, undefined, 100.05);
-    expect(z[3]).toBeCloseTo(100.05);
-    expect(z[0]).toBeCloseTo(100 + ROAD_TOP);
-    const high = blendTops(p, g, ROAD_TOP, 101);
-    expect(high[0]).toBeCloseTo(101);
-    expect(high[3]).toBeCloseTo(100 + ROAD_TOP);
+describe('the surfaces of the streets', () => {
+  it('finds the highest surface at a place, or the highest one that is accepted', () => {
+    const s = new SurfaceIndex();
+    s.add(0, [[0, 0], [20, 0]], [100, 100], 3);
+    s.add(1, [[0, 0], [20, 0]], [110, 110], 3);
+    expect(s.at(10, 0)?.id).toBe(1);
+    expect(s.at(10, 0, 0, -1, (id) => id === 0)?.z).toBeCloseTo(100);
+    expect(s.at(10, 0, 0, -1, (_, z) => z < 105)?.id).toBe(0);
+    expect(s.at(10, 9)).toBeUndefined();
   });
 });
 

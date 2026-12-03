@@ -2,10 +2,12 @@
 //   Everywhere (flat): from zoom 15 this layer paints REAL-SIZE roads (metres, scaled with the zoom) from the OpenFreeMap vector tiles:
 //   smoothed asphalt, dashed centre lines that stop at junctions, oneway arrows, zebra crossings derived from footways that cross a street.
 //   With Orbis Pro (3D): the stage builds the VOLUMES (slab, parapets, piers, ramp walls, steps; `roadsChannel` hands it the network, the bridges come from
-//   `features/bruecken3d/source.ts`, started here) and the streets at ground level as 2.5D slabs with their markings, and gives back the lines of the decks with
-//   their heights (`deckLines`). Once it has built them (`roadsChannel.presented`) the flat layers of level 0 step aside (`ground` below: roads, footways, centre
-//   lines, steps, and the arrows and zebras of level 0); the bridges get a TWIN of each of their flat layers (`deck-twin.ts`: the same paint and layout, plus
-//   `line-elevation-profile`) on the deck lines (the road on a ramp too), and the flat bridges step aside once the twins are on screen (`bridgesCovered`).
+//   `features/bruecken3d/source.ts`, started here) and ALL road surfaces as 2.5D slabs with their markings, as one network: ground, ramps, bridge decks, footways
+//   (`pro/bruecken/roads.ts`), and gives back the lines of the decks with their heights (`deckLines`). Once it has built them (`roadsChannel.presented`) the flat
+//   layers of level 0 step aside (`ground` below: roads, footways, centre lines, steps, and the arrows and zebras of level 0), and so do the surface, kerb and centre-line
+//   twins of the decks (`deckSurfaces`; the labels on the decks and the dashes of the steps stay). The bridges get a TWIN of each of their flat layers (`deck-twin.ts`:
+//   the same paint and layout, plus `line-elevation-profile`) on the deck lines, which draw as before where the stage has no streets, and the flat bridges step aside
+//   once the twins are on screen (`bridgesCovered`).
 // Everything comes from the tiles (no extra requests): the tile rendering assumes the usual layout of each road class. Mapped
 // details from OpenStreetMap (stop lines, turn arrows, mapped crossings, lane counts) are not drawn for now.
 import { computed, effect, signal } from '@preact/signals';
@@ -156,6 +158,8 @@ export default defineLayer({
     const ground = new Set<string>(), mixed = new Set<string>();
     /** the twins of those layers, for the lines of the decks (only while Pro's 3D bridges are on, see `stopDeck`) */
     const twins: LayerSpecification[] = [];
+    /** the twins that draw the SURFACE of the decks (kerb, road, footway, centre lines): they step aside while the stage draws the streets, over ground, ramps and decks alike (`stopSurfaces`) */
+    const deckSurfaces = new Set<string>();
     const deckRoads = `${ctx.id}.deck-roads`, deckMarks = `${ctx.id}.deck-marks`, deckLabels = `${ctx.id}.deck-labels`;
     /** Registers a layer; `w`/`off` are lengths in metres that follow the zoom (and the latitude, see below). */
     const add = (id: string, spec: Record<string, unknown>, o: {
@@ -179,7 +183,7 @@ export default defineLayer({
       if (o.dash) paint['line-dasharray'] = o.dash;
       fades.set(full, { prop: type === 'fill' ? 'fill-opacity' : type === 'symbol' ? 'icon-opacity' : 'line-opacity', z0: o.fade[0], z1: o.fade[1], max: o.fade[2] });
       const made = { ...spec, id: full, type, paint, ...(o.filter ? { filter: o.filter } : {}) } as unknown as LayerSpecification;
-      if (o.deckOnly) twins.push(deckOnly(made));
+      if (o.deckOnly) { twins.push(deckOnly(made)); deckSurfaces.add(full); }
       else specs.push(made);
       if (o.bridge) flatBridge.set(full, o.filter);
       if (o.ground) ground.add(full);
@@ -190,6 +194,7 @@ export default defineLayer({
       const twin = (o.bridge || o.tunnel || o.twin) && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }, o.tunnel ? { 'line-depth-occlusion-factor': 1 } : undefined) : null;
       if (twin) {
         twins.push(twin);
+        if (o.bridge) deckSurfaces.add(twin.id);
         // a tunnel's road under the hill is a subtle x-ray (the fork has no half occlusion: it is hidden by what stands on the ground or not at all, so it is the opacity that keeps it from reading as a flyover)
         const f = fades.get(full)!;
         fades.set(twin.id, o.tunnel ? { ...f, max: f.max * TUNNEL_XRAY } : f);
@@ -268,13 +273,20 @@ export default defineLayer({
     // Where Orbis Pro has the lines of the decks on the map (`bridgesCovered`: set once they are on screen) the flat bridges leave out their `br` features there;
     // a layer of ground and bridge features (arrows, zebras) leaves out those of level 0 while the stage has built the streets at ground level
     const NOT_GROUND: Expr = ['!=', ['get', 'lv'], 0] as unknown as Expr;
+    const NOT_BRIDGE: Expr = ['!=', ['get', 'br'], 1] as unknown as Expr;
+    const NO_FEATURE: Expr = ['==', ['get', 'lv'], -9] as unknown as Expr;
+    const KERB_POLYGONS = /\.net\.[bc]\.case$/;
     const stopBridges = effect(() => {
       const covered = bridgesCovered.value;
       const outside = covered ? (outsideDecks(['==', ['get', 'br'], 1], covered.footprint) as unknown as Expr) : null;
       const solid = roadsChannel.presented.value;
       for (const [id, own] of flatBridge) {
         if (!ml.getLayer(id)) continue;
-        const parts = [own, outside, solid && mixed.has(id) ? NOT_GROUND : null].filter((f): f is Expr => !!f);
+        // while the stage draws the streets it draws every bridge way too (where no deck carries it, as a ground street): no flat `br` feature stays, inside the
+        // decks' corridors or not; the kerb polygons (a bridge each) go whole
+        const parts = solid
+          ? [own, mixed.has(id) ? NOT_GROUND : null, NOT_BRIDGE, KERB_POLYGONS.test(id) ? NO_FEATURE : null].filter((f): f is Expr => !!f)
+          : [own, outside].filter((f): f is Expr => !!f);
         ml.setFilter(id, (parts.length > 1 ? all(...parts) : parts[0] ?? null) as never);
       }
     });
@@ -344,6 +356,8 @@ export default defineLayer({
       for (const d of dyn) if (layerIds.includes(d.id) && ml.getLayer(d.id)) ml.setPaintProperty(d.id, d.prop as never, d.make(k) as never);
     };
     const setData = (id: string, data: unknown) => (ml.getSource(id) as GeoJSONSource | undefined)?.setData(data as never);
+    /** whether the twin layers are on the map (a signal, for `stopSurfaces`) */
+    const twinsLive = signal(false);
     const enableTwins = () => {
       if (twinsOn) return;
       twinsOn = true;
@@ -354,7 +368,10 @@ export default defineLayer({
       aboveStage(mine);
       refreshWidths(mine);
       applyOpacity(ctx.opacity.peek());
+      twinsLive.value = true;
     };
+    /** the surface twins that are muted now */
+    const mutedSurfaces = new Set<string>();
     const disableTwins = () => {
       cancelDraw?.();
       cancelDraw = undefined;
@@ -362,6 +379,8 @@ export default defineLayer({
       lastLabels = '';
       if (!twinsOn) return;
       twinsOn = false;
+      twinsLive.value = false;
+      mutedSurfaces.clear();
       ctx.map.remove({ layers: [...labelTwinIds, ...twins.map((t) => t.id)].reverse(), sources: [deckLabels, deckRoads, deckMarks] });
       labelTwinIds.clear();
     };
@@ -389,6 +408,18 @@ export default defineLayer({
     };
     const onLabelsMove = () => { if (twinsOn && lastLines) syncLabels(); };
     ml.on('moveend', onLabelsMove);
+    // The stage draws the road surface everywhere (`roadsChannel.presented`): ground, ramps, bridge decks, footways, with the kerb and the markings, as ONE network
+    // (the two renderers did not match at the ends of a bridge). The twins of the deck lines that draw the same (kerb, road, footway, centre lines) are muted then; the
+    // labels on the decks, the dashes of the steps and the tunnels' roads stay. Without the stage's streets (no Pro, not built yet) they draw as before.
+    const stopSurfaces = effect(() => {
+      const mute = roadsChannel.presented.value;
+      if (!twinsLive.value) return;
+      for (const id of deckSurfaces) {
+        if (!ml.getLayer(id) || mute === mutedSurfaces.has(id)) continue;
+        ml.setLayerMuted(id, mute);
+        if (mute) mutedSurfaces.add(id); else mutedSurfaces.delete(id);
+      }
+    });
     const stopDeck = effect(() => {
       const lines = want3d.value ? deckLines.value : null;
       const footprints = bridgeGroupFootprints.value;
@@ -536,6 +567,6 @@ export default defineLayer({
       }
     };
     const stopOpacity = effect(() => applyOpacity(ctx.opacity.value));
-    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopDeck(); stopTunnels(); ml.off('zoom', onTunnelZoom); disableTwins(); bridgesCovered.value = null; tunnelsCovered.value = null; ml.off('moveend', onLabelsMove); stopBridgeSource?.(); stopListener(); stopD3(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
+    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopDeck(); stopSurfaces(); stopTunnels(); ml.off('zoom', onTunnelZoom); disableTwins(); bridgesCovered.value = null; tunnelsCovered.value = null; ml.off('moveend', onLabelsMove); stopBridgeSource?.(); stopListener(); stopD3(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
   },
 });

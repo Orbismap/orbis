@@ -8,8 +8,18 @@ import type { ShapeGroup, TerrainShape } from '../../ext/types';
 const SHAPE_M_PER_DEG = 111_200;
 import type { XY } from './deck';
 import { steadyGround } from './profile';
+import { PHASES, phaseBy, reachBox } from './shape-eval';
 
 /** the terrain is shaped a little beyond a road's edge, and a pad is as long as this (m) */
+/**
+ * The terrain is raised to this far under the surface of a ramp (m), at the end of a deck (the pad) to PAD_DROP_M: the surface the stage builds lies over the drawn terrain, not in it
+ * (a street lies ROAD_TOP over the ground). A bed raises the terrain to the highest point of the ramp within its half width, which is up to the ramp's grade times that
+ * (6 % of 4 m: 0.25 m) over the surface where the ramp climbs, and the street lies ROAD_TOP over the terrain: the bed is that much lower than the surface.
+ */
+export const BED_DROP_M = 0.45;
+export const PAD_DROP_M = 0.12;
+/** a pad at the end of a deck with a ramp beyond it: the ramp falls under the pad's level over its length (6 % of 6 m: 0.36 m), and the street lies ROAD_TOP over the terrain */
+export const PAD_RAMP_DROP_M = 0.5;
 export const BED_EDGE_M = 0.6;
 export const PAD_EDGE_M = 1;
 export const PAD_LEN_M = 6;
@@ -49,6 +59,14 @@ export class UnitBuilder {
     const lng = this.origin[0] + p[0] / this.kxO, lat = this.origin[1] + p[1] / SHAPE_M_PER_DEG;
     return [cm((lng - this.anchor[0]) * this.kxA), cm((lat - this.anchor[1]) * SHAPE_M_PER_DEG)];
   }
+  /** a place of the build's frame in the anchor's frame (public: for `ShapeSink.raised`) */
+  at(p: XY): XY { return this.to(p); }
+  private boxOf: { n: number; box: [number, number, number, number] | null } = { n: -1, box: null };
+  /** the place the shapes of this unit can raise the terrain at, in its anchor's metres */
+  reach(): [number, number, number, number] | null {
+    if (this.boxOf.n !== this.shapes.length) this.boxOf = { n: this.shapes.length, box: reachBox(this.shapes) };
+    return this.boxOf.box;
+  }
   /** a direction (unit vector) of the build's frame in the anchor's frame: the two frames differ by a scale of x only, a hundredth of a percent apart */
   private dir(d: XY): XY {
     const s = this.kxA / this.kxO;
@@ -59,12 +77,12 @@ export class UnitBuilder {
   /** the terrain is raised to a road along `p` (heights `z` of its surface), `half` the half width of the road */
   bed(p: readonly XY[], z: readonly number[], half: number, ground: readonly number[]) {
     if (p.length < 2) return;
-    this.shapes.push({ kind: 'bed', line: p.flatMap((q) => this.to(q)), z: z.map(cm), half: cm(half + BED_EDGE_M), g: ground.map(cm) });
+    this.shapes.push({ kind: 'bed', line: p.flatMap((q) => this.to(q)), z: z.map((v) => cm(v - BED_DROP_M)), half: cm(half + BED_EDGE_M), g: ground.map(cm) });
   }
   /** a level pad at the end of a bridge deck at `at`, the deck's top `z` there; `out` points away from the deck */
-  pad(at: XY, out: XY, z: number, half: number, ground: number) {
+  pad(at: XY, out: XY, z: number, half: number, ground: number, drop = PAD_DROP_M) {
     const [x, y] = this.to(at), [dx, dy] = this.dir(out);
-    this.shapes.push({ kind: 'pad', x, y, dx, dy, z: cm(z), half: cm(half + PAD_EDGE_M), len: PAD_LEN_M, blend: PAD_BLEND_M, g: cm(ground) });
+    this.shapes.push({ kind: 'pad', x, y, dx, dy, z: cm(z - drop), half: cm(half + PAD_EDGE_M), len: PAD_LEN_M, blend: PAD_BLEND_M, g: cm(ground) });
   }
   /** a level landing at the end of a flight of steps at `at`, the path's surface `z` there; `out` points away from the steps */
   landing(at: XY, out: XY, z: number, half: number, ground: number) {
@@ -106,6 +124,23 @@ export class ShapeSink {
     let u = this.units.get(id);
     if (!u) this.units.set(id, (u = new UnitBuilder(id, [anchor[0], anchor[1]], this.origin)));
     return u;
+  }
+  /**
+   * The height raw ground `h` at a place of the build's frame is DRAWN at, once the shapes collected so far have changed it (digs, beds, pads, cuttings, in the map's
+   * order, the units by id): the terrain a street lies on. The units' boxes are worked out once per count of their shapes; a place no unit reaches is answered at once.
+   */
+  drawn(x: number, y: number, h: number, phases: readonly (typeof PHASES)[number][] = PHASES): number {
+    const near: { u: UnitBuilder; q: XY }[] = [];
+    for (const u of this.units.values()) {
+      const box = u.reach();
+      if (!box) continue;
+      const q = u.at([x, y]);
+      if (q[0] >= box[0] && q[0] <= box[2] && q[1] >= box[1] && q[1] <= box[3]) near.push({ u, q });
+    }
+    if (!near.length) return h;
+    near.sort((a, b) => (a.u.id < b.u.id ? -1 : a.u.id > b.u.id ? 1 : 0));
+    for (const phase of phases) for (const { u, q } of near) h = phaseBy(phase, u.shapes, q[0], q[1], h);
+    return h;
   }
   /** the groups in the order of their ids */
   finish(): ShapeGroup[] {
