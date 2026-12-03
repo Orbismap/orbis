@@ -14,6 +14,9 @@ export const MID_W = 0.18;
 const MARK_LIFT = 0.03;
 export type Rgb = [number, number, number];
 const scale = (c: Rgb, k: number): Rgb => [c[0] * k, c[1] * k, c[2] * k];
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+/** how much of the concrete's colour the slab's top keeps (the rest is the asphalt's) */
+export const SLAB_CONCRETE = 0.12;
 
 /** density of the centre line, so that the deck follows its profile (m) */
 export const STEP_M = 6;
@@ -28,6 +31,10 @@ export interface Palette {
   road: Rgb; kerb: Rgb; path: Rgb; mark: Rgb; groundKerb: Rgb; cycle: Rgb; steps: Rgb;
   ballast: Rgb; rail: Rgb; sleeper: Rgb;
   fascia: Rgb; under: Rgb; parapet: Rgb; railing: Rgb; pier: Rgb; wall: Rgb; concrete: Rgb; bore: Rgb;
+  /** the top of the slab under the lines of the map: nearly the asphalt, so that where it shows between two carriageways the deck reads as one surface */
+  slab: Rgb;
+  /** steel (trusses, pylons) and the cables (suspension, stays, hangers) */
+  steel: Rgb; cable: Rgb;
 }
 
 /** sRGB hex to linear */
@@ -46,13 +53,14 @@ export const TOP_GAIN = 1 / 0.68;
 export function palette(road: { asphalt: string; mark: string; foot: string; bridgeKerb: string; kerb?: string; cycle?: string }, dark: boolean): Palette {
   const k = (hex: string) => scale(linear(hex), TOP_GAIN);
   const own = dark
-    ? { ballast: '#3b3833', rail: '#8a8c90', sleeper: '#2a2622', fascia: '#717a8f', under: '#1c2029', parapet: '#7d8699', railing: '#5a6274', pier: '#4d5568', wall: '#434a5b', concrete: '#5d6579' }
-    : { ballast: '#a59e93', rail: '#686a6e', sleeper: '#7a7065', fascia: '#e6e8ec', under: '#9aa0aa', parapet: '#f3f4f6', railing: '#8f96a3', pier: '#cdd0d6', wall: '#c2c6cd', concrete: '#d6d9de' };
+    ? { ballast: '#3b3833', rail: '#8a8c90', sleeper: '#2a2622', fascia: '#717a8f', under: '#262c3a', parapet: '#7d8699', railing: '#5a6274', pier: '#222733', wall: '#434a5b', concrete: '#5d6579', steel: '#7f8aa3', cable: '#a3acc0' }
+    : { ballast: '#a59e93', rail: '#686a6e', sleeper: '#7a7065', fascia: '#e6e8ec', under: '#9aa0aa', parapet: '#f3f4f6', railing: '#8f96a3', pier: '#8d939d', wall: '#c2c6cd', concrete: '#d6d9de', steel: '#8b95a8', cable: '#616977' };
   return {
     road: k(road.asphalt), kerb: k(road.bridgeKerb), path: k(road.foot), mark: k(road.mark),
     groundKerb: k(road.kerb ?? road.bridgeKerb), cycle: k(road.cycle ?? road.foot), steps: k(dark ? '#5d6a88' : '#bdb5a8'),
     ballast: k(own.ballast), rail: k(own.rail), sleeper: k(own.sleeper), fascia: k(own.fascia), under: k(own.under), parapet: k(own.parapet),
     railing: k(own.railing), pier: k(own.pier), wall: k(own.wall), concrete: k(own.concrete), bore: [0.002, 0.002, 0.003],
+    steel: k(own.steel), cable: k(own.cable), slab: mix(k(road.asphalt), k(own.concrete), SLAB_CONCRETE),
   };
 }
 
@@ -246,8 +254,8 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     const [zi, zj] = [top[i]!, top[j]!];
     const out3 = [nm[i]![0], nm[i]![1], 0], in3 = [-nm[i]![0], -nm[i]![1], 0];
     if (input.lines && kind !== 'rail') {
-      // the slab's top, in the colour of concrete, under the line that is the road (a ramp has none: it is walls round the terrain's bed)
-      if (!input.solid) out.quad(at(i, L[i]!, zi - LIDS_DROP), at(i, -R[i]!, zi - LIDS_DROP), at(j, -R[j]!, zj - LIDS_DROP), at(j, L[j]!, zj - LIDS_DROP), C.concrete, UP);
+      // the slab's top, nearly the asphalt's colour (where it shows between two carriageways it is not a light stripe), under the line that is the road (a ramp has none: it is walls round the terrain's bed)
+      if (!input.solid) out.quad(at(i, L[i]!, zi - LIDS_DROP), at(i, -R[i]!, zi - LIDS_DROP), at(j, -R[j]!, zj - LIDS_DROP), at(j, L[j]!, zj - LIDS_DROP), C.slab, UP);
     } else if (kind === 'road' && w > 1.6) {
       // the asphalt of the carriageway, the light kerb of a bridge on the sides that are the bridge's edge (as the flat road markings draw a bridge);
       // where the deck was widened to meet the one beside it, that side has no kerb and the widening is road
