@@ -380,6 +380,47 @@ export interface ReplayChannel {
   onFrame(fn: (t: number, dtReal: number) => void): () => void;
 }
 
+// What an extension may ask of the terrain: shapes the elevation tiles are reshaped by (`map/shape-dem.ts`) before the map gets them, so that the ramps,
+// the ends of bridges, the cuttings before tunnel portals and the ends of stairs meet the ground. Plain data (numbers, arrays): they are made in a worker
+// and sent to the tile worker. All places are metres east (x) and north (y) of the anchor of their group, [lng, lat], at 111 200 m a degree of latitude
+// (and that times cos(latitude of the anchor) of longitude): a shape is a function of the position, never of a pixel, so neighbouring tiles and every zoom
+// shape the same ground.
+
+/** A road bed: the terrain is raised (only up) to `z` along the line, across `half` to each side and a sloping shoulder beyond. `line` is x0,y0,x1,y1,…; `z` one height per point. */
+export interface BedShape { kind: 'bed'; line: number[]; z: number[]; half: number; /** the ground under each point as the solver read it: a place much lower than that (a river, a pit) is not filled */ g?: number[] }
+/**
+ * A level pad at the end of a bridge (`pad`) or a flight of steps (`stairs`): the terrain becomes `z` (cut or fill) on a rectangle that starts at (x, y)
+ * and reaches `len` metres along the unit vector (dx, dy), `half` to each side; it blends into the surroundings over `blend` metres. Behind the start
+ * (under the deck) it fades out within a metre or two.
+ */
+export interface PadShape { kind: 'pad' | 'stairs'; x: number; y: number; dx: number; dy: number; z: number; half: number; len: number; blend: number; /** the ground at the end as the solver read it: ground that differs from `z` by much more than from this is not touched */ g?: number }
+/** The cutting before a tunnel portal: the terrain is lowered (only down) to `z` along the line, which starts at the portal and leads out, with sloped sides. Nothing is changed behind the portal. */
+export interface CutShape { kind: 'cut'; line: number[]; z: number[]; half: number }
+export type TerrainShape = BedShape | PadShape | CutShape;
+
+/** The shapes of one thing (a group of bridges, a tunnel, a flight of steps): replaced as a whole when it is solved again. */
+export interface ShapeGroup {
+  /** stable for the same thing: `b:` bridge group, `t:` tunnel, `s:` steps */
+  id: string;
+  /** a hash of the shapes: the same id with another sig has to be shaped again */
+  sig: string;
+  /** [lng, lat] the shapes' metres are measured from */
+  anchor: [number, number];
+  shapes: TerrainShape[];
+  /** [west, south, east, north] of everything the shapes can change */
+  box: [number, number, number, number];
+}
+
+/** What the base offers an extension to shape the terrain (`map/dem-shaping.ts`). */
+export interface TerrainShaping {
+  /** While at least one claim is held, the elevation tiles of the map are shaped (z 14 and up); returns the function that gives the claim back (once). */
+  claim(): () => void;
+  /** The places whose shapes are being solved: a tile there waits a moment (about 150 ms) for them before it is delivered unshaped. null: nothing is pending. */
+  expect(boxes: readonly (readonly [number, number, number, number])[] | null): void;
+  /** The shapes of a finished build: each group replaces the one with the same id; tiles already delivered that they touch are asked for again. */
+  set(groups: readonly ShapeGroup[]): void;
+}
+
 /** What the base gives an extension. */
 export interface ExtensionHost {
   /** The MapLibre map (the extension adds its custom layer to it). */
@@ -408,6 +449,8 @@ export interface ExtensionHost {
   readonly bridges: TracksChannel<BridgeSample>;
   /** Channel for the streets of the view (layer `strassenmarkierungen`, one sample): while the extension presents them, the flat roads step aside. */
   readonly roads: TracksChannel<RoadNetSample>;
+  /** Shapes the elevation tiles the map draws (ramps, bridge ends, tunnel cuttings, steps); the tiles `elevationTiles` names stay raw. */
+  readonly terrainShaping: TerrainShaping;
   /** The elevation tiles (Terrarium, 512 px, `{base}/{z}/{x}/{y}.webp`) the terrain is drawn from: a part that stands things on the ground reads them itself. */
   readonly elevationTiles: string;
   /** Channel for 3D landmark models (`features/landmarks/source.ts`, no layer: they are always drawn, in front of OSM buildings). */

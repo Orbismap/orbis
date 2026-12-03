@@ -18,6 +18,8 @@ import { balloonsChannel, bridgesChannel, roadsChannel, buildingsChannel, follow
 import { proEnabled } from './licence';
 import { ROAD_COLOURS } from '../render/roadcolours';
 import { MAPTERHORN } from '../map/dem-protocol';
+import { demShaping } from '../map/dem-shaping';
+import { HILLSHADE_SOURCE, TERRAIN_SOURCE } from '../map/basemaps';
 import type { ExtensionHost, OrbisExtension } from './types';
 
 const modules = import.meta.glob<{ default?: OrbisExtension; extension?: OrbisExtension }>('../pro/index.ts');
@@ -58,6 +60,8 @@ function makeHost(engine: MapEngine): ExtensionHost {
     bridges: bridgesChannel,
     roads: roadsChannel,
     elevationTiles: MAPTERHORN,
+    // the elevation tiles the map draws, shaped for as long as a claim is held (the solver reads its own, raw ones: `elevationTiles`)
+    terrainShaping: { ...demShaping.api, claim: () => { demShaping.attach(engine.ml, [TERRAIN_SOURCE, HILLSHADE_SOURCE]); return demShaping.api.claim(); } },
     landmarks: landmarksChannel,
     tilesets: tilesetsChannel,
     replay: { event: replayEvent, t: replayT, playing: replayPlaying, phase: replayPhase, seeks: replaySeeks, speed: replayEffectiveSpeed, focus: replayFocus, setFocus: setReplayFocus, shot: () => { const ev = replayEvent.peek(); return ev ? shotAt(ev, replayT.peek(), replayFocus.peek()) : null; }, onFrame: onReplayFrame },

@@ -11,6 +11,8 @@ import { buildDeck, buildPortal, densify, MERGE_GAP_M, sideNormals, Soup, STEP_M
 import { tilesOfBox, type TileXY } from './ground';
 import { bridgeGroups, type Group } from './groups';
 import { easeCurves, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
+import type { ShapeGroup } from '../../ext/types';
+import { hash64, portalCut, ShapeSink, type UnitBuilder } from './shapes';
 import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, SurfaceIndex, type Lift } from './roads';
 
 export const M_PER_DEG = 111_200;
@@ -33,7 +35,7 @@ export interface SceneInput { items: readonly BridgeSample[]; net: RoadNetSample
 export interface SceneMesh { pos: Float32Array; col: Uint16Array; nor: Int8Array; gnd: Float32Array }
 export interface SceneStats { piers: number; ramps: number; streets: number; stairs: number; msBridges: number; msStreets: number; msAssemble: number; msTotal: number }
 /** what casts shadows (decks, piers, ramps, portals) and the streets (they lie on the ground and cast none) */
-export interface Scene { structures: SceneMesh; streets: SceneMesh; stats: SceneStats }
+export interface Scene { structures: SceneMesh; streets: SceneMesh; stats: SceneStats; /** what the terrain is shaped by: the ramps' beds, the pads at the bridge ends, the tunnel cuts, the landings of steps (`shapes.ts`) */ shapes: ShapeGroup[] }
 
 /** local metres around an origin (x east, y north) */
 export function localFrame(origin: readonly [number, number]) {
@@ -180,6 +182,13 @@ const t0 = performance.now();
 const { pal } = input;
 const { toLocal } = localFrame(input.origin);
 const ground = groundAt(input.origin);
+const sink = new ShapeSink(input.origin);
+/** the shapes of a bridge group: one unit for all of it, anchored at the first point of its first piece (the same for every build) */
+const anchors = new Map<string, readonly [number, number]>();
+const unitOf = (b: BridgeSample): UnitBuilder => {
+  if (!anchors.has(b.group)) anchors.set(b.group, b.line[0]!);
+  return sink.unit(`b:${b.group}`, anchors.get(b.group)!);
+};
 const stats = { piers: 0, ramps: 0, streets: 0, stairs: 0, msBridges: 0, msStreets: 0, msAssemble: 0, msTotal: 0 };
 const parts: { pos: Float32Array; col: Float32Array; nor: Float32Array }[] = [];
 let streetPart: DeckMesh | null = null;
@@ -209,9 +218,17 @@ let streetPart: DeckMesh | null = null;
       const i = end === 0 ? 0 : pc.p.length - 1;
       const rise = pc.z[i]! - pc.ground[i]!;
       const road = b.approach[end];
-      if (!b.grounded[end] || !road || road.length < 2) continue;
+      if (!b.grounded[end]) continue;
+      // the terrain meets the deck's end on a level pad (not where steps climb to it: they reach a deck that stands high)
+      const pad = () => {
+        const nx = pc.p[end === 0 ? 1 : pc.p.length - 2]!, at = pc.p[i]!;
+        const l = Math.hypot(at[0] - nx[0], at[1] - nx[1]) || 1;
+        unitOf(b).pad(at, [(at[0] - nx[0]) / l, (at[1] - nx[1]) / l], pc.z[i]!, Math.max(pc.left[i]!, pc.right[i]!), pc.ground[i]!);
+      };
+      if (!road || road.length < 2) { if (rise < RAMP_FROM_M) pad(); continue; }
       const local = road.map(toLocal);
       if (stepsFrom(local[0]!, local[1]!)) continue;
+      pad();
       const far = local[local.length - 1]!;
       const other = ends.find((o) => o.pc !== pc && Math.hypot(o.at[0] - far[0], o.at[1] - far[1]) < 1);
       if (other) {
@@ -221,18 +238,23 @@ let streetPart: DeckMesh | null = null;
         if (linked.has(key) || Math.max(rise, other.pc.z[j]! - other.pc.ground[j]!) < RAMP_FROM_M) continue;
         linked.add(key);
         const line = linkLine(local, pc.z[i]!, other.pc.z[j]!, ground);
-        if (line) ramps.push({ lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal }) });
+        if (line) {
+          ramps.push({ lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal }) });
+          // a link that runs over the ground the terrain is raised to; one that spans a gap in the air (a viaduct with a short piece between) is not filled in
+          if (line.top.every((z, k) => z - line.ground[k]! <= LINK_STRAIGHT_M + 0.5)) unitOf(b).bed(line.p, line.top, b.widthM / 2, line.ground);
+        }
         continue;
       }
       if (rise < RAMP_FROM_M) continue;
       const line = rampLine(local, pc.z[i]!, ground);
+      if (line) unitOf(b).bed(line.p, line.top, b.widthM / 2, line.ground);
       if (line) ramps.push({ lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, pal }) });
     }
   });
 
   const t1 = performance.now();
   const lifts = new LiftIndex(ramps.map((r) => r.lift));
-  if (input.net) streetPart = buildStreets(input.net, pieces, lifts, toLocal, ground, pal, stats);
+  if (input.net) streetPart = buildStreets(input.net, pieces, lifts, toLocal, ground, pal, stats, sink);
   ramps.forEach((r, k) => {
     if (lifts.used.has(k)) return;
     const m = r.build();
@@ -249,12 +271,17 @@ let streetPart: DeckMesh | null = null;
       const [p, q] = [pts[at]!, pts[next]!];
       const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
       if (l < 0.1) return;
-      parts.push(buildPortal({ at: p, into: [(q[0] - p[0]) / l, (q[1] - p[1]) / l], width: b.widthM, kind: b.kind, ground: ground(p[0], p[1]), pal }));
+      const into: XY = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+      // the cutting before the portal is shaped into the terrain; the portal stands on the road's level at its foot
+      const cutting = portalCut(p, [-into[0], -into[1]], ground);
+      const lngLat = b.line[at]!;
+      sink.unit(`t:${hash64(`${k}|${b.line.map((c) => `${Math.round(c[0] * 1e7)},${Math.round(c[1] * 1e7)}`).join(' ')}`)}`, lngLat).cut(cutting.line, cutting.z, b.widthM / 2);
+      parts.push(buildPortal({ at: p, into, width: b.widthM, kind: b.kind, ground: Math.min(ground(p[0], p[1]), cutting.level), pal }));
     });
   }
 
   const t2 = performance.now();
-  const scene: Scene = { structures: pack(parts, ground), streets: pack(streetPart ? [streetPart] : [], ground), stats };
+  const scene: Scene = { structures: pack(parts, ground), streets: pack(streetPart ? [streetPart] : [], ground), stats, shapes: sink.finish() };
   stats.msBridges = t1 - t0;
   stats.msStreets = t2 - t1;
   stats.msAssemble = performance.now() - t2;
@@ -263,7 +290,7 @@ let streetPart: DeckMesh | null = null;
 }
 
 
-function buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number, pal: Palette, stats: { streets: number; stairs: number }): DeckMesh {
+function buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number, pal: Palette, stats: { streets: number; stairs: number }, sink: ShapeSink): DeckMesh {
   const out = new Soup();
   const deckEnds = new Grid<{ x: number; y: number; z: number }>(30);
   for (const pc of pieces) for (const i of [0, pc.p.length - 1]) deckEnds.add({ x: pc.p[i]![0], y: pc.p[i]![1], z: pc.z[i]! });
@@ -306,14 +333,26 @@ function buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
     if (r.bridge || r.line.length < 2 || r.cls !== 'steps') continue;
     const line = r.line.map(toLocal);
     // a flight of steps from end to end: up to a deck end it reaches (a footbridge's), else from the ground to the ground
+    const n = line.length;
+    const land: { e: XY; out: XY; z: number }[] = [];
     const endTop = (e: XY, next: XY) => {
       const deck = nearestEnd(e[0], e[1], 3);
       if (deck) return deck.z;
       const l = Math.hypot(next[0] - e[0], next[1] - e[1]) || 1;
-      return topAt(e[0], e[1], (next[0] - e[0]) / l, (next[1] - e[1]) / l, PATH_TOP);
+      const z = topAt(e[0], e[1], (next[0] - e[0]) / l, (next[1] - e[1]) / l, PATH_TOP);
+      // the end on the ground: the terrain is levelled to it (the end on a deck stands high above the terrain, which stays)
+      land.push({ e, out: [(e[0] - next[0]) / l, (e[1] - next[1]) / l], z: z - PATH_TOP });
+      return z;
     };
-    const n = line.length;
-    stats.stairs += buildSteps(out, line, endTop(line[0]!, line[1]!), endTop(line[n - 1]!, line[n - 2]!), ground, r.width, pal, r.hints) > 0 ? 1 : 0;
+    const top0 = endTop(line[0]!, line[1]!), top1 = endTop(line[n - 1]!, line[n - 2]!);
+    if (buildSteps(out, line, top0, top1, ground, r.width, pal, r.hints) > 0) {
+      stats.stairs++;
+      if (land.length) {
+        const key = hash64(r.line.map((c) => `${Math.round(c[0] * 1e7)},${Math.round(c[1] * 1e7)}`).join(' '));
+        const unit = sink.unit(`s:${key}`, r.line[0]!);
+        for (const l of land) unit.landing(l.e, l.out, l.z, r.width / 2, ground(l.e[0], l.e[1]));
+      }
+    }
   }
   // paint: on the highest street surface at its place (a little beyond the edge for the ends of a stripe), else on the ground
   const paintAt = (x: number, y: number) => surfaces.at(x, y, 0.5)?.z ?? ground(x, y) + ROAD_TOP;
