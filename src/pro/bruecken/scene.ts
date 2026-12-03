@@ -16,6 +16,8 @@ import type { ShapeGroup } from '../../ext/types';
 import { hash64, portalCut, ShapeSink, type UnitBuilder } from './shapes';
 import { deckLines, stepsLine, tunnelLine, type Tail } from './lines';
 import { buildSteps, LiftIndex, PATH_TOP, stairProfile, type Lift } from './roads';
+import { buildForm } from './forms';
+import { groundWithoutBridge } from './freeground';
 import { cuttingWalls, tunnelProfile, type PortalLevel } from './tunnels';
 
 export const M_PER_DEG = 111_200;
@@ -25,6 +27,8 @@ const JOIN_STEP_M = 1.5;
 const SIDEWALK_GAP_M = 16;
 /** a parapet between two joined stretches shorter than this is left out (m) */
 const PARAPET_RUN_M = 15;
+/** the terrain under a deck is dug out where the model holds a ridge at least this high (m) */
+const DIG_MIN_M = 0.5;
 /** how steep the ramp on the road beyond a raised end comes down (rise per metre) */
 const RAMP_GRADE = 0.06;
 /** a link between two decks runs straight where that stays this close over the ground (m) */
@@ -33,10 +37,10 @@ const LINK_STRAIGHT_M = 3;
 const RAMP_FROM_M = 0.04;
 
 /** what a build is made of: the bridges, the streets (or none), the place all is measured from, the colours */
-export interface SceneInput { items: readonly BridgeSample[]; net: RoadNetSample | null; origin: [number, number]; pal: Palette }
+export interface SceneInput { items: readonly BridgeSample[]; net: RoadNetSample | null; origin: [number, number]; pal: Palette; /** build the forms of the bridges (arches, trusses, pylons and cables, `forms.ts`): from map zoom 15.5 on; absent: no */ forms?: boolean }
 /** a mesh as it goes to the GPU: colours at half their value in 16 bits, normals in 8, the ground under every point */
 export interface SceneMesh { pos: Float32Array; col: Uint16Array; nor: Int8Array; gnd: Float32Array }
-export interface SceneStats { piers: number; ramps: number; lines: number; stairs: number; msBridges: number; msStreets: number; msAssemble: number; msTotal: number }
+export interface SceneStats { forms: number; piers: number; ramps: number; lines: number; stairs: number; msBridges: number; msStreets: number; msAssemble: number; msTotal: number }
 /** what casts shadows (decks, piers, ramp walls, portals) and the steps (they lie on the ground and cast none); `lines`: what the map draws on the decks */
 export interface Scene { structures: SceneMesh; streets: SceneMesh; lines: DeckLines; stats: SceneStats; /** what the terrain is shaped by: the ramps' beds, the pads at the bridge ends, the tunnel cuts, the landings of steps (`shapes.ts`) */ shapes: ShapeGroup[] }
 
@@ -104,9 +108,11 @@ export interface Piece {
   area?: XY[] | null;
   /** the outline the hint tiles name (`man_made=bridge`, the rings near the piece, local metres): the first rule for the width, before `area` */
   outline?: XY[][] | null;
-  /** how it is built, from the hints (`bridge:structure`, `bridge:support`): carried through for the looks, nothing is built from them yet */
+  /** how it is built, from the hints (`bridge:structure`, `bridge:support`): `forms.ts` builds arches, trusses, pylons and cables from them */
   structure?: string;
   support?: string;
+  /** how far the ground under the deck was lowered to the ground without the bridge (m, the highest of any point): the terrain is dug out under it when it is more than a few decimetres */
+  ridge?: number;
 }
 
 /** points of the decks in a grid of cells, to find the deck beside, over or under a place */
@@ -196,7 +202,7 @@ const unitOf = (b: BridgeSample): UnitBuilder => {
   if (!anchors.has(b.group)) anchors.set(b.group, b.line[0]!);
   return sink.unit(`b:${b.group}`, anchors.get(b.group)!);
 };
-const stats = { piers: 0, ramps: 0, lines: 0, stairs: 0, msBridges: 0, msStreets: 0, msAssemble: 0, msTotal: 0 };
+const stats = { forms: 0, piers: 0, ramps: 0, lines: 0, stairs: 0, msBridges: 0, msStreets: 0, msAssemble: 0, msTotal: 0 };
 const parts: { pos: Float32Array; col: Float32Array; nor: Float32Array }[] = [];
 let streetPart: DeckMesh | null = null;
 
@@ -223,6 +229,12 @@ let streetPart: DeckMesh | null = null;
     const { b } = pc;
     const deck = buildDeck({ p: pc.p, s: pc.s, top: pc.z, ground: pc.ground, width: b.widthM, kind: b.kind, mid: b.mid, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, piers: stations[k], pierKind: b.kind === 'path' && (pc.wallL.some((w) => !w) || pc.wallR.some((w) => !w)) ? 'road' : b.kind, lines: true, pal });
     if (deck) { parts.push(deck); stats.piers += deck.piers; }
+    // the bridge out of the terrain: the terrain model holds the deck's ridge, the terrain is lowered under the deck to the ground the solver stands it on
+    if ((pc.ridge ?? 0) >= DIG_MIN_M) unitOf(b).dig(pc.p, pc.ground, Math.max(...pc.left, ...pc.right));
+    if (input.forms && (pc.structure || pc.support)) {
+      const form = buildForm({ p: pc.p, s: pc.s, z: pc.z, ground: pc.ground, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, kind: b.kind, stations: stations[k]!, water: b.needs.filter((n) => n.on === 'water'), structure: pc.structure, support: pc.support, pal });
+      if (form) { parts.push(form); stats.forms++; }
+    }
     // the ramp on the road beyond each raised end that meets the ground
     for (const end of [0, 1] as const) {
       const i = end === 0 ? 0 : pc.p.length - 1;
@@ -377,11 +389,14 @@ function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
 /** a bridge's line rounded, sampled and stood on the ground (read steadily: a tree or a stray pixel of the terrain does not lift it) */
 export function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number): Piece {
   const { p, s } = densify(roundLine(b.line.map(toLocal)));
-  const g = steadyGround(p.map(([x, y]) => ground(x, y)), s);
   const nm = sideNormals(p);
   const n = nm.map(([x, y]) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l] as XY; });
   const half = b.widthM / 2;
+  // the model contains the bridge itself (a ridge up to the deck): the ground is the ground beside it, `freeground.ts`
+  const centre = steadyGround(p.map(([x, y]) => ground(x, y)), s);
+  const g = steadyGround(groundWithoutBridge(p, n, s, p.map(([x, y]) => ground(x, y)), half, ground, b.grounded), s);
   return {
+    ridge: Math.max(0, ...centre.map((c, i) => c - g[i]!)),
     b, p, s, ground: g, n, t: n.map(([x, y]) => [y, -x] as XY), half, thick: THICKNESS[b.kind], z: [],
     // the half widths along the miter normals of deck.ts: a corner is as wide as a straight
     left: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)), right: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)),

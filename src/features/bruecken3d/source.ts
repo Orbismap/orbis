@@ -21,19 +21,19 @@ const MIN_TUNNEL_M = 25;
 
 
 type Kind = BridgeSample['kind'];
-interface LineGroup { kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][] }
+interface LineGroup { cycle: boolean; kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][] }
 
 /** The kind, deck width and centre line pattern of a `transportation` feature, or null for what is not modelled (ferries, aerialways, subway tunnels, footway tunnels …). */
-export function bridgeLook(p: Record<string, unknown>, tunnel = false): { kind: Kind; widthM: number; mid: BridgeSample['mid'] } | null {
+export function bridgeLook(p: Record<string, unknown>, tunnel = false): { kind: Kind; widthM: number; mid: BridgeSample['mid']; cycle: boolean } | null {
   // a subway runs under the city for kilometres: its mouths are few and not what the layer is about
-  if (p.class === 'transit') return tunnel ? null : { kind: 'rail', widthM: RAIL_WIDTH_M, mid: '' };
-  if (p.class === 'rail') return { kind: 'rail', widthM: RAIL_WIDTH_M, mid: '' };
+  if (p.class === 'transit') return tunnel ? null : { kind: 'rail', widthM: RAIL_WIDTH_M, mid: '', cycle: false };
+  if (p.class === 'rail') return { kind: 'rail', widthM: RAIL_WIDTH_M, mid: '', cycle: false };
   const cls = roadClass(p);
   if (!cls) return null;
   const oneway = Number(p.oneway) || 0;
   const spec = roadSpec(cls, oneway);
-  if (PATH_CLASSES.includes(cls)) return tunnel ? null : { kind: 'path', widthM: Math.max(2.8, spec.w + 0.8), mid: '' };
-  return { kind: 'road', widthM: spec.w + 1.4, mid: spec.mid };
+  if (PATH_CLASSES.includes(cls)) return tunnel ? null : { kind: 'path', widthM: Math.max(2.8, spec.w + 0.8), mid: '', cycle: cls === 'cycle' };
+  return { kind: 'road', widthM: spec.w + 1.4, mid: spec.mid, cycle: false };
 }
 
 const partsOf = (f: Feature): LngLat[][] =>
@@ -96,7 +96,7 @@ function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string,
     const look = bridgeLook(p, tunnel);
     if (!look) { if (tunnel) skipped.push(...partsOf(f)); continue; }
     const layer = tunnel ? Math.min(-1, Math.round(Number(p.layer)) || -1) : Math.max(1, Math.round(Number(p.layer)) || 1);
-    const k = `${look.kind}|${layer}|${look.widthM}|${look.mid}|${tunnel}`;
+    const k = `${look.kind}|${layer}|${look.widthM}|${look.mid}|${tunnel}|${look.cycle ? 'c' : ''}`;
     const g = groups.get(k) ?? { ...look, layer, tunnel, pieces: [] };
     groups.set(k, g);
     g.pieces.push(...partsOf(f));
@@ -116,7 +116,7 @@ function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string,
       all.push({
         // both ends: two ways that fork from one node and have as many points are two bridges
         id: `${g.tunnel ? 't' : 'b'}${g.kind}${g.layer}:${Math.round(a[0] * 1e5)},${Math.round(a[1] * 1e5)}:${Math.round(z[0] * 1e5)},${Math.round(z[1] * 1e5)}:${line.length}`,
-        group: '', line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []], needs: [], approach: [null, null], area: null,
+        group: '', line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []], needs: [], approach: [null, null], area: null, ...(g.cycle ? { cycle: true } : {}),
       });
     }
   }

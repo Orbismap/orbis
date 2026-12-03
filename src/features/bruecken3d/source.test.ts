@@ -11,6 +11,8 @@ describe('bridgeLook', () => {
     expect(bridgeLook({ class: 'primary' })?.kind).toBe('road');
     expect(bridgeLook({ class: 'path', subclass: 'footway' })?.kind).toBe('path');
     expect(bridgeLook({ class: 'rail' })?.kind).toBe('rail');
+    expect(bridgeLook({ class: 'path', subclass: 'cycleway' })).toMatchObject({ kind: 'path', cycle: true });
+    expect(bridgeLook({ class: 'path', subclass: 'footway' })?.cycle).toBe(false);
     expect(bridgeLook({ class: 'ferry' })).toBeNull();
   });
 });

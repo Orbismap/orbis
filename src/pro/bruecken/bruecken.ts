@@ -7,6 +7,7 @@ import type { Stage, StagePart } from '../world3d/stage';
 import { exaggeration } from '../world3d/terrain';
 import { coveredByLandmark } from './covered';
 import { palette } from './deck';
+import { FORMS_ZOOM, FORMS_ZOOM_OFF } from './forms';
 import { sceneRunner, type SceneReply, type SceneRequest } from './runner';
 import { M_PER_DEG, type SceneMesh, type SceneStats } from './scene';
 
@@ -75,6 +76,15 @@ export class BrueckenPart implements StagePart {
   private drawn = false;
   private dark = true;
   private stopDark?: () => void;
+  /** whether the forms of the bridges are built (map zoom from FORMS_ZOOM on, kept down to FORMS_ZOOM_OFF) */
+  private forms = false;
+  private onZoom = () => {
+    const z = this.map.getZoom();
+    const on = this.forms ? z >= FORMS_ZOOM_OFF : z >= FORMS_ZOOM;
+    if (on === this.forms) return;
+    this.forms = on;
+    if (this.active && this.items.some((b) => b.hints?.structure || b.hints?.support)) this.rebuild();
+  };
   /** the claim on the terrain shaping while this part is active (the map's elevation tiles are shaped by what the builds solve; the solver itself reads the raw tiles of `elevationTiles`, never those) */
   private releaseShaping: (() => void) | null = null;
   /** the newest request: an answer for an older one is dropped */
@@ -109,6 +119,8 @@ export class BrueckenPart implements StagePart {
     this.structures = mesh(true);
     this.streetsMesh = mesh(false);
     this.object.visible = false;
+    this.forms = map.getZoom() >= FORMS_ZOOM;
+    map.on('zoomend', this.onZoom);
     // the concrete is light on a light map and dark on a dark one, the asphalt that of the flat roads of either
     this.stopDark = dark?.subscribe((on) => {
       if (on === this.dark) return;
@@ -170,7 +182,7 @@ export class BrueckenPart implements StagePart {
     const c = this.map.getCenter();
     const base = this.building ?? this.origin;
     this.building = !base || Math.hypot((c.lng - base[0]) * Math.cos((c.lat * Math.PI) / 180), c.lat - base[1]) * M_PER_DEG > ORIGIN_RESET_M ? [c.lng, c.lat] : base;
-    const req: SceneRequest = { gen, input: { items: this.items, net: this.net, origin: this.building, pal: palette(this.roads[this.dark ? 'dark' : 'light'], this.dark) } };
+    const req: SceneRequest = { gen, input: { items: this.items, net: this.net, origin: this.building, forms: this.forms, pal: palette(this.roads[this.dark ? 'dark' : 'light'], this.dark) } };
     if (!this.worker && !this.inline) {
       try {
         if (typeof Worker === 'undefined') throw new Error('no workers');
@@ -240,12 +252,13 @@ export class BrueckenPart implements StagePart {
     const l = this.last;
     return {
       bridges: this.items.filter((b) => !b.tunnel).length, tunnels: this.items.filter((b) => b.tunnel).length, bridgeTriangles: this.triangles,
-      bridgePiers: l.piers ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.lines ?? 0, stairs: l.stairs ?? 0,
+      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.lines ?? 0, stairs: l.stairs ?? 0,
       builds: this.builds, msBridges: l.msBridges ?? 0, msStreets: l.msStreets ?? 0, msAssemble: l.msAssemble ?? 0, msTotal: l.msTotal ?? 0,
     };
   }
 
   dispose() {
+    this.map.off('zoomend', this.onZoom);
     this.stopDark?.();
     clearTimeout(this.timer);
     this.releaseShaping?.();

@@ -61,6 +61,6 @@ export function meshHash(scene: Scene): string {
 }
 
 /** the Liebknechtbrücke as a whole scene: decks, piers, ramps (no streets), built in the frame of `origin` */
-export function liebknechtScene(items: readonly BridgeSample[], groundAt: GroundAt, origin: [number, number] = LIEBKNECHT): Scene {
-  return buildScene({ items, net: null, origin, pal: DEFAULT_PALETTE }, groundAt, false);
+export function liebknechtScene(items: readonly BridgeSample[], groundAt: GroundAt, origin: [number, number] = LIEBKNECHT, forms = false): Scene {
+  return buildScene({ items, net: null, origin, pal: DEFAULT_PALETTE, forms }, groundAt, false);
 }

@@ -122,7 +122,7 @@ describe('what the stage builds of a deck now (volumes only)', () => {
   it('has none of them with the lines of the map: a slab of concrete is under the road line instead, a little lower than the surface', () => {
     const m = run({ lines: true })!;
     expect(uses(m, C.road) || uses(m, C.kerb) || uses(m, C.mark) || uses(m, C.path)).toBe(false);
-    expect(uses(m, C.concrete)).toBe(true);
+    expect(uses(m, C.slab)).toBe(true);
     // nothing of the deck is above its parapet, and no surface lies at the height the line is drawn at
     const tops = new Set<number>();
     for (let i = 2; i < m.pos.length; i += 3) tops.add(Math.round(m.pos[i]! * 100) / 100);
@@ -160,5 +160,10 @@ describe('deckLines', () => {
     const r = deckLines([pc as never], new Map(), (p) => [13.4 + p[0] / 68_500, 52.5 + p[1] / 111_200]);
     expect(r.lines[0]!.line).toHaveLength(2);
     expect(r.lines[0]!.z[0]).toBe(21);
+  });
+  it('carries a cycle way through (the deck draws it in the cycle colour), and nothing for a footway or a road', () => {
+    const pc = (kind: string, cycle?: boolean) => ({ b: { id: kind + cycle, group: 'g', kind, widthM: 3, layer: 1, mid: '', ...(cycle ? { cycle } : {}) }, p: [[0, 0], [10, 0]] as XY[], z: [20, 21] });
+    const r = deckLines([pc('path', true), pc('path'), pc('road', true)] as never[], new Map(), (p) => [13.4 + p[0] / 68_500, 52.5 + p[1] / 111_200]);
+    expect(r.lines.map((l) => l.cycle)).toEqual([true, undefined, undefined]);
   });
 });

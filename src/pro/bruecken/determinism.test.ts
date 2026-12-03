@@ -78,8 +78,8 @@ describe('the Liebknechtbrücke solved', () => {
   });
 });
 
-/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay. Pinned again for Phase 4a, which builds volumes only (the road is a line of the map): d4221af643ec3551 before. */
-const MESH_BEFORE_HINTS = 'e625207e3cc443c7';
+/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay. Pinned again for Phase 4a, which builds volumes only (the road is a line of the map): d4221af643ec3551 before; and for Phase 5 (the slab's top, the underside and the piers have their own colours): e625207e3cc443c7 before; and for the ground without the bridge (SOLVER_VERSION 3): 855b38ee41e3b935 before; margins up to 20 m: ce18845655a2527a before. */
+const MESH_BEFORE_HINTS = 'f3526b1ce5762018';
 
 describe('the Liebknechtbrücke solved with the hint tiles', () => {
   const hinted = () => liebknechtSamples(true);
@@ -135,5 +135,28 @@ describe('the Liebknechtbrücke solved with the hint tiles', () => {
     expect(Math.min(...road(plain))).toBeLessThan(12 + 1.4);
     expect(Math.min(...road(asked))).toBeGreaterThanOrEqual(12 + 1.4 - 0.5);
     forgetSolved();
+  });
+});
+
+describe('the forms of bridges (Phase 5)', () => {
+  const asForm = (structure: string) => samples.map((b) => ({ ...b, hints: { structure } }));
+  const scene = (items: BridgeSample[], forms: boolean) => liebknechtScene(items, groundAt, LIEBKNECHT, forms);
+  it('are off by default and below the zoom: the mesh is that of a beam, whatever the structure says', () => {
+    for (const f of ['arch', 'truss', 'suspension', 'cable-stayed']) expect(meshHash(scene(asForm(f), false))).toBe(MESH_BEFORE_HINTS);
+  });
+  it('are the same mesh to the last bit whatever order the pieces come in and wherever they are solved', () => {
+    for (const f of ['arch', 'truss', 'suspension', 'cable-stayed']) {
+      forgetSolved();
+      const ref = meshHash(scene(asForm(f), true));
+      for (const seed of [1, 2]) { forgetSolved(); expect(meshHash(scene(shuffled(asForm(f), seed), true))).toBe(ref); }
+    }
+  });
+  it('add something to the deck (a truss, a pylon with cables)', () => {
+    forgetSolved();
+    const beam = liebknechtScene(samples, groundAt, LIEBKNECHT, true);
+    for (const f of ['truss', 'suspension']) {
+      forgetSolved();
+      expect(scene(asForm(f), true).structures.pos.length).toBeGreaterThan(beam.structures.pos.length);
+    }
   });
 });
