@@ -1,5 +1,5 @@
 // What MapLibre draws on the decks: the road, the kerb, the footway and the centre line of every solved bridge piece, as lines with a height profile.
-// The stage builds the volumes (slab, parapets, piers, ramp walls); a line is the base's (`layers/verkehr/strassenmarkierungen.ts` draws these with the
+// The stage builds the volumes (slab, piers, ramp walls); a line is the base's (`layers/verkehr/strassenmarkierungen.ts` draws these with the
 // layers it has for the flat bridges, `line-elevation-profile` on top, written from the heights here by `ext/profile-codec.ts`). Pure: pieces in, lines out.
 //
 // One line per piece, the ramps up to it included: the ramp on the road beyond a raised end is part of the same line, so the profile is one run with no

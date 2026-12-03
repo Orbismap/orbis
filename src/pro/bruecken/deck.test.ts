@@ -55,7 +55,7 @@ describe('buildDeck', () => {
     const path = buildDeck(deck({ kind: 'path', width: 3, mid: 'a' }))!, bare = buildDeck(deck({ kind: 'path', width: 3 }))!;
     expect(path.pos.length).toBe(bare.pos.length);
   });
-  it('leaves the parapet out on a side where the deck meets the one beside it', () => {
+  it('leaves the fascia out on a side where the deck meets the one beside it', () => {
     const both = buildDeck(deck({ kind: 'path', width: 3 }))!;
     const open = buildDeck(deck({ kind: 'path', width: 3, wallL: densify([[0, 0], [90, 0]] as XY[]).p.map(() => false) }))!;
     expect(open.pos.length).toBeLessThan(both.pos.length);

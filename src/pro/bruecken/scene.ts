@@ -1,4 +1,4 @@
-// The streets in 3D as one system, built as a whole: the volumes of the bridges (decks' slab, parapets, piers; profile.ts gives their heights), the walls of the
+// The streets in 3D as one system, built as a whole: the volumes of the bridges (decks' slab, piers; profile.ts gives their heights), the walls of the
 // ramps up to them, ALL road surfaces as 2.5D slabs with their markings (ground, ramp, deck, footway: one network, `roads.ts`), the steps and the tunnel portals, and for MapLibre the lines of
 // the decks with their height profile (`lines.ts`: the map's twins of the surfaces step aside while the stage has the streets; labels stay). Pure: lines in, typed arrays out, no three.js and no map, so that it runs in a worker
 // (`scene.worker.ts`) and the map keeps its frame rate while a big city is built.
@@ -25,8 +25,6 @@ export const M_PER_DEG = 111_200;
 const JOIN_STEP_M = 1.5;
 /** a footway beside a road is joined to it over a gap up to this (m) */
 const SIDEWALK_GAP_M = 16;
-/** a parapet between two joined stretches shorter than this is left out (m) */
-const PARAPET_RUN_M = 15;
 /** the terrain under a deck is dug out where the model holds a ridge at least this high (m) */
 const DIG_MIN_M = 0.5;
 /** how steep the ramp on the road beyond a raised end comes down (rise per metre) */
@@ -143,7 +141,7 @@ const solvedGroups = new Map<string, SolvedGroup>();
 export const forgetSolved = () => solvedGroups.clear();
 
 /**
- * One group solved on its own, in the frame of its anchor: the heights, joined widths, parapets and piers come out the same for the same group
+ * One group solved on its own, in the frame of its anchor: the heights, joined widths and piers come out the same for the same group
  * wherever the build's origin is, in what order the pieces came and what else is in view. The ground is read at the places themselves.
  */
 function solveGroup(g: Group, groundAt: GroundAt): SolvedGroup {
@@ -720,7 +718,7 @@ export function alignCompanions(pieces: Piece[]) {
 /**
  * Decks side by side as one: a bridge with a way per direction (and a footway beside them) is mapped as several lines a few metres apart. Where a
  * deck's edge comes within MERGE_GAP_M of another's, at about its height and running the same way, each widens to the middle between them, both
- * take the higher height there, and the parapet between them gives way to a median barrier. Railways join railways only.
+ * take the higher height there, and the edge between them gives way. Railways join railways only.
  */
 export function joinSideBySide(pieces: Piece[]) {
   const grid = new Grid<DeckPoint>(30);
@@ -759,20 +757,6 @@ export function joinSideBySide(pieces: Piece[]) {
   pieces.forEach((pc, k) => { pc.z = raise[k]!; });
   fitToAreas(pieces);
   clearOverlaps(pieces);
-  pieces.forEach((pc) => {
-    // a short stretch of parapet between two joined ones is a stub: left out
-    for (const wall of [pc.wallL, pc.wallR]) {
-      let i = 0;
-      while (i < wall.length) {
-        if (!wall[i]) { i++; continue; }
-        let j = i;
-        while (j < wall.length && wall[j]) j++;
-        const bounded = i > 0 && j < wall.length;
-        if (bounded && pc.s[j - 1]! - pc.s[i]! < PARAPET_RUN_M) for (let k2 = i; k2 < j; k2++) wall[k2] = false;
-        i = j;
-      }
-    }
-  });
 }
 
 /** a deck reaches out to its area's outline up to this far beyond its own edge, and is narrowed to it down to this share of its width (m, share) */
@@ -801,7 +785,7 @@ function toOutline(ring: readonly XY[], x: number, y: number, dx: number, dy: nu
 
 /**
  * A bridge mapped as an area too: on every side where a deck has its own edge (no deck beside it), the deck reaches out to the outline (the
- * sidewalks and the structure the map draws), its parapet standing there; where the outline is narrower, the deck is narrowed to it. The outline of
+ * sidewalks and the structure the map draws), its edge standing there; where the outline is narrower, the deck is narrowed to it. The outline of
  * the hint tiles (`outline`, several rings where it is cut at tile edges) comes first, with a wider reach; else the one of the base map (`area`).
  */
 export function fitToAreas(pieces: Piece[]) {
@@ -843,13 +827,13 @@ export function fitToAreas(pieces: Piece[]) {
   });
 }
 
-/** a parapet this far inside another deck's edge stands on that deck (m) */
+/** an edge this far inside another deck's edge stands on that deck (m) */
 const ON_DECK_M = 0.3;
 /** a deck that lies on a wider one sinks this far under its surface, so that the two do not flicker through each other (m) */
 const UNDER_M = 0.04;
 
 /**
- * Where two decks overlap at one height (one forks off another or merges into it, two cross at a junction), the parapet of one that stands on the
+ * Where two decks overlap at one height (one forks off another or merges into it, two cross at a junction), the edge (fascia, truss) of one that stands on the
  * other is left out, and where one overlaps a wider one (the slip road at the gore) it sinks a few centimetres under it.
  */
 export function clearOverlaps(pieces: Piece[]) {

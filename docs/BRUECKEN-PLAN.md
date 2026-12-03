@@ -241,6 +241,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
 - **Tiefenbereich**: `Stage.render` zeichnet im Bereich `depthRangeFor3D` (`gl.depthRange`), außer auf der Kugel und mit eigenem Bildspeicher; die Schattenkarten laufen im ganzen Bereich. Der Tiefen-Zug zur Kamera entfällt für Decks,
   Pfeiler, Rampenwände und Portale; die Treppen hatten ihn bis 4b (jetzt weg). `alignCompanions` bleibt (Höhen der Decks untereinander).
 - **Aus ist aus**: Ohne Pro oder ohne die Option „3D-Brücken“ gibt es keine Zwillingsebene, keine Quelle, keinen Stumm-Aufruf, keinen `setSymbolClip` und kein `setFilter` mehr als auf `main` (getestet).
+- **Brüstungen entfernt**: Auf Wunsch des Nutzers (2026-12-03) baut die Bühne keine Brüstungen und keine Mittelleitplanken mehr; Platte, Fascia, Pfeiler und Rampenwände bleiben.
 - **Dreiecke** (Liebknechtbrücke, Fixture, ohne Straßennetz): 3 580 vorher, 3 262 nachher (−9 %): Die Platte bleibt, Pfeiler und Brüstung machen den Rest aus. Mit Straßennetz fallen dazu alle Platten der Straßen am Boden weg.
 - **`SOLVER_VERSION`** bleibt 2: Gelöst wird dasselbe (der Löser ist unberührt, die Determinismus-Tests gelten weiter), nur was daraus gebaut wird, ist anders.
 - **Nicht im Browser gesehen**: Reihenfolge und Tiefentest der Linien über der Platte, Strichelung in Ebenen mit Profil, Beschriftung auf dem Deck, Stummschalten ohne Flackern, die Kante zwischen flacher Straße und Rampenlinie, Schatten mit dem Tiefenbereich.

@@ -1,7 +1,7 @@
 // Streets at street scale: roads in their real width with their markings, the bridges and tunnels, and the steps, as ONE layer.
 //   Everywhere (flat): from zoom 15 this layer paints REAL-SIZE roads (metres, scaled with the zoom) from the OpenFreeMap vector tiles:
 //   smoothed asphalt, dashed centre lines that stop at junctions, oneway arrows, zebra crossings derived from footways that cross a street.
-//   With Orbis Pro (3D): the stage builds the VOLUMES (slab, parapets, piers, ramp walls, steps; `roadsChannel` hands it the network, the bridges come from
+//   With Orbis Pro (3D): the stage builds the VOLUMES (slab, piers, ramp walls, steps; `roadsChannel` hands it the network, the bridges come from
 //   `features/bruecken3d/source.ts`, started here) and ALL road surfaces as 2.5D slabs with their markings, as one network: ground, ramps, bridge decks, footways
 //   (`pro/bruecken/roads.ts`), and gives back the lines of the decks with their heights (`deckLines`). Once it has built them (`roadsChannel.presented`) the flat
 //   layers of level 0 step aside (`ground` below: roads, footways, centre lines, steps, and the arrows and zebras of level 0), and so do the surface, kerb and centre-line
@@ -134,7 +134,7 @@ export default defineLayer({
     { color: WHITE, label: 'Mittellinien (aus der Straßenklasse abgeleitet)', shape: 'line' },
     { color: WHITE, label: 'Zebrastreifen, Haltelinien, Pfeile (OpenStreetMap)', shape: 'line' },
     { color: ASPHALT, label: 'Fahrbahn in echter Breite', shape: 'line' },
-    { color: '#9097a3', label: 'Brücke: Pfeiler und Brüstung (Orbis Pro)', shape: 'square' },
+    { color: '#9097a3', label: 'Brücke: Pfeiler (Orbis Pro)', shape: 'square' },
     { color: STEPS, label: 'Treppen (mit Orbis Pro in 3D)', shape: 'line' },
     { color: '#15151a', label: 'Tunnelportal (Orbis Pro)', shape: 'square' },
   ] },
