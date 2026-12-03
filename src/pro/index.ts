@@ -219,7 +219,8 @@ export const extension: OrbisExtension = {
     // Landmarks: published from zoom 13 by the base (no layer), an empty list below. They are drawn above the buildings: the model has priority.
     // Bridges: published by the base from zoom 14.5 (an empty list below); the flat bridge of the basemap stays under the deck.
     // While decks are drawn the flat road surface and markings of the bridges step aside (`bridgesChannel.presented`).
-    // Streets: the network of the road markings (one sample): the steps in it are built on the stage (the flat dashes of the steps step aside); the roads are lines of the map.
+    // Streets: the network of the road markings (one sample): the streets at ground level are built on the stage as slabs with their markings, and the steps (the flat
+    // layers of level 0 step aside, `roads.presented`); the roads on decks and ramps are lines of the map.
     let bridgesRelease: (() => void) | null = null;
     let roadsRelease: (() => void) | null = null;
     let haveBridges = false, haveRoads = false;
@@ -231,7 +232,7 @@ export const extension: OrbisExtension = {
       if (show && !bridgesRelease) bridgesRelease = host.bridges.present();
       else if (!show && bridgesRelease) { bridgesRelease(); bridgesRelease = null; }
     });
-    bridges.onSteps = (built) => {
+    bridges.onStreets = (built) => {
       if (built && !roadsRelease) roadsRelease = host.roads.present();
       else if (!built && roadsRelease) { roadsRelease(); roadsRelease = null; }
     };
