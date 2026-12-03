@@ -36,6 +36,6 @@ describe('BridgeIndex', () => {
   it('takes a tile that is none (null) as an empty one', () => {
     const i = new BridgeIndex();
     i.add(8801, 5373, null);
-    expect(i.scan(VIEW)).toEqual({ shown: [], more: [], footprint: null, byGroup: {} });
+    expect(i.scan(VIEW)).toEqual({ shown: [], more: [], footprint: null, byGroup: {}, tunnels: {}, tunnelsWhole: true });
   });
 });

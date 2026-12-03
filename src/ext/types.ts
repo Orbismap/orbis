@@ -248,9 +248,10 @@ export interface RoadNetSample {
 }
 
 /**
- * One deck's road or footway as a line MapLibre draws (`pro/bruecken/lines.ts`): the solved piece with the ramps up to it as ONE line, no jump where they meet,
- * with the height of its surface at every vertex (`z`: absolute, metres above sea level in the DEM's datum). The base writes them as the fork's
- * `line-elevation-profile` (`ext/profile-codec.ts`: the points of the profile are the vertices of `line`).
+ * One road or footway as a line MapLibre draws (`pro/bruecken/lines.ts`): a deck, the solved piece with the ramps up to it as ONE line, no jump where they meet;
+ * a tunnel from portal to portal (`pro/bruecken/tunnels.ts`), under the terrain; a flight of steps (`kind: 'steps'`) on its treads. With the height of its
+ * surface at every vertex (`z`: absolute, metres above sea level in the DEM's datum). The base writes them as the fork's `line-elevation-profile`
+ * (`ext/profile-codec.ts`: the points of the profile are the vertices of `line`).
  */
 export interface DeckLine {
   /** stable for the same piece (the id of the bridge piece) */
@@ -261,12 +262,12 @@ export interface DeckLine {
   line: [number, number][];
   /** the height of the surface at every vertex of `line` (m above sea level) */
   z: number[];
-  kind: 'road' | 'path';
+  kind: 'road' | 'path' | 'steps';
   /** width of the carriageway or footway in metres */
   width: number;
   /** the centre line pattern, as in `BridgeSample` (empty: none) */
   mid: '' | 'a' | 'b' | 'c' | 'd';
-  /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge */
+  /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge, -1 in a tunnel, 0 steps */
   level: number;
 }
 
@@ -275,6 +276,8 @@ export interface DeckLines {
   lines: DeckLine[];
   /** the bridge groups (`BridgeSample.group`) the build covers whole: their lines are in `lines`, their volumes on the stage */
   groups: string[];
+  /** the tunnels (`BridgeSample.id`) that have a line in `lines` (level -1): their flat copy steps aside from zoom 15 */
+  tunnels: string[];
 }
 
 /** The colours of a road at street scale, sRGB hex. */

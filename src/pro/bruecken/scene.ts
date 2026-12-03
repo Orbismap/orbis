@@ -7,15 +7,16 @@
 // them; the heights solved for every run of pieces that hang together (lowest layers first, so a deck over another clears it); decks side by
 // side (one way per direction) joined into one; piers placed (in line across joined decks, clear of the roads and rivers under them); then the
 // ramps worked out and the streets under them raised into them (a ramp no street takes is built on its own); then the meshes.
-import type { BridgeSample, DeckLines, RoadNetSample } from '../../ext/types';
+import type { BridgeSample, DeckLine, DeckLines, RoadNetSample } from '../../ext/types';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, sideNormals, Soup, STEP_M, THICKNESS, type DeckMesh, type Palette, type XY } from './deck';
 import { tilesOfBox, type TileXY } from './ground';
 import { bridgeGroups, type Group } from './groups';
 import { easeCurves, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
 import type { ShapeGroup } from '../../ext/types';
 import { hash64, portalCut, ShapeSink, type UnitBuilder } from './shapes';
-import { deckLines, type Tail } from './lines';
-import { buildSteps, LiftIndex, PATH_TOP, type Lift } from './roads';
+import { deckLines, stepsLine, tunnelLine, type Tail } from './lines';
+import { buildSteps, LiftIndex, PATH_TOP, stairProfile, type Lift } from './roads';
+import { cuttingWalls, tunnelProfile, type PortalLevel } from './tunnels';
 
 export const M_PER_DEG = 111_200;
 /** decks side by side are joined where their heights differ by less than this (m) */
@@ -267,16 +268,19 @@ let streetPart: DeckMesh | null = null;
 
   const t1 = performance.now();
   const lifts = new LiftIndex(ramps.map((r) => r.lift));
-  if (input.net) streetPart = buildSteps3d(input.net, pieces, lifts, toLocal, ground, pal, stats, sink);
+  const extraLines: DeckLine[] = [];
+  if (input.net) streetPart = buildSteps3d(input.net, pieces, lifts, toLocal, fromLocal, ground, pal, stats, sink, extraLines);
   // the walls of every ramp: the road on it is a line of the map, the terrain under it is shaped up to it
   for (const r of ramps) {
     const m = r.build();
     if (m) { parts.push(m); stats.ramps++; }
   }
 
+  const tunnelLines: DeckLine[] = [];
   for (const b of input.items) {
     if (!b.tunnel) continue;
     const pts = b.line.map(toLocal);
+    const levels: PortalLevel[] = [];
     // the way out of the ground: the heading at each end that comes up, pointing into the tunnel
     const ends: [number, number][] = [[0, 1], [pts.length - 1, pts.length - 2]];
     ends.forEach(([at, next], k) => {
@@ -287,14 +291,32 @@ let streetPart: DeckMesh | null = null;
       const into: XY = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
       // the cutting before the portal is shaped into the terrain; the portal stands on the road's level at its foot
       const cutting = portalCut(p, [-into[0], -into[1]], ground);
+      levels.push({ end: k as 0 | 1, level: cutting.level });
       const lngLat = b.line[at]!;
       sink.unit(`t:${hash64(`${k}|${b.line.map((c) => `${Math.round(c[0] * 1e7)},${Math.round(c[1] * 1e7)}`).join(' ')}`)}`, lngLat).cut(cutting.line, cutting.z, b.widthM / 2);
-      parts.push(buildPortal({ at: p, into, width: b.widthM, kind: b.kind, ground: Math.min(ground(p[0], p[1]), cutting.level), pal }));
+      // the hill behind the face, across the opening (the headwall reaches up to it)
+      const side: XY = [-into[1], into[0]];
+      let behind = -Infinity;
+      for (const o of [-1, 0, 1]) behind = Math.max(behind, ground(p[0] + into[0] * 2.5 + side[0] * o * b.widthM / 2, p[1] + into[1] * 2.5 + side[1] * o * b.widthM / 2));
+      const half = b.widthM / 2;
+      parts.push(buildPortal({
+        at: p, into, width: b.widthM, kind: b.kind, ground: cutting.level, behind,
+        walls: { left: cuttingWalls(cutting.line, cutting.z, half, 1, ground), right: cuttingWalls(cutting.line, cutting.z, half, -1, ground) }, pal,
+      }));
     });
+    // the road under the hill, from the cutting's level at a portal on
+    if (levels.length) {
+      const { p, s } = densify(roundLine(pts));
+      const z = tunnelProfile(s, steadyGround(p.map(([x, y]) => ground(x, y)), s), levels, b.kind);
+      const line = tunnelLine(b, p, z, fromLocal);
+      if (line) tunnelLines.push(line);
+    }
   }
 
   const t2 = performance.now();
   const lines = deckLines(pieces, tails, fromLocal);
+  lines.lines.push(...tunnelLines, ...extraLines);
+  lines.tunnels = tunnelLines.map((l) => l.id).sort();
   stats.lines = lines.lines.length;
   const scene: Scene = { structures: pack(parts, ground), streets: pack(streetPart ? [streetPart] : [], ground), lines, stats, shapes: sink.finish() };
   stats.msBridges = t1 - t0;
@@ -309,7 +331,7 @@ let streetPart: DeckMesh | null = null;
  * The flights of steps of the street network, from end to end (the roads at ground level are the map's own lines on the shaped terrain, the bridges' are
  * lines with a profile: the stage builds no road). A flight reaches up to a deck end near it, else it stands on the ground or on a ramp under it.
  */
-function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number, pal: Palette, stats: { stairs: number }, sink: ShapeSink): DeckMesh {
+function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, fromLocal: (p: XY) => [number, number], ground: (x: number, y: number) => number, pal: Palette, stats: { stairs: number }, sink: ShapeSink, lines: DeckLine[]): DeckMesh {
   const out = new Soup();
   const deckEnds = new Grid<{ x: number; y: number; z: number }>(30);
   for (const pc of pieces) for (const i of [0, pc.p.length - 1]) deckEnds.add({ x: pc.p[i]![0], y: pc.p[i]![1], z: pc.z[i]! });
@@ -337,8 +359,12 @@ function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
     const top0 = endTop(line[0]!, line[1]!), top1 = endTop(line[n - 1]!, line[n - 2]!);
     if (buildSteps(out, line, top0, top1, ground, r.width, pal, r.hints) > 0) {
       stats.stairs++;
+      const key = hash64(r.line.map((c) => `${Math.round(c[0] * 1e7)},${Math.round(c[1] * 1e7)}`).join(' '));
+      // the dashes of the treads: the flat layer of the steps as a twin with the flight's profile
+      const prof = stairProfile(line, top0, top1, r.hints);
+      const dashes = prof && stepsLine(`s:${key}`, r.width, prof.p, prof.z, fromLocal);
+      if (dashes) lines.push(dashes);
       if (land.length) {
-        const key = hash64(r.line.map((c) => `${Math.round(c[0] * 1e7)},${Math.round(c[1] * 1e7)}`).join(' '));
         const unit = sink.unit(`s:${key}`, r.line[0]!);
         for (const l of land) unit.landing(l.e, l.out, l.z, r.width / 2, ground(l.e[0], l.e[1]));
       }

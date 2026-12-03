@@ -5,7 +5,7 @@ import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
 import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
-import { footprintOf, footprintsByGroup, type MultiPolygon } from './footprint';
+import { footprintOf, footprintsByGroup, footprintsOfTunnels, type MultiPolygon } from './footprint';
 import { attachHints } from './hint-attach';
 import type { HintTile } from './hints';
 import { bridgeGroups, lineKey } from './groups';
@@ -88,13 +88,13 @@ export function waterAreas(features: readonly Feature[]): WaterArea[] {
 export interface Under { lines?: readonly UnderLine[]; water?: readonly WaterArea[]; areas?: readonly LngLat[][] }
 
 /** the bridges and tunnels of the features, joined and linked to each other and to the ground: all of them, with nothing yet of what lies under them */
-function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]>): BridgeSample[] {
+function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]>, skipped: LngLat[][] = []): BridgeSample[] {
   const groups = new Map<string, LineGroup>();
   for (const f of features) {
     const p = f.properties ?? {};
     const tunnel = p.brunnel === 'tunnel';
     const look = bridgeLook(p, tunnel);
-    if (!look) continue;
+    if (!look) { if (tunnel) skipped.push(...partsOf(f)); continue; }
     const layer = tunnel ? Math.min(-1, Math.round(Number(p.layer)) || -1) : Math.max(1, Math.round(Number(p.layer)) || 1);
     const k = `${look.kind}|${layer}|${look.widthM}|${look.mid}|${tunnel}`;
     const g = groups.get(k) ?? { ...look, layer, tunnel, pieces: [] };
@@ -112,7 +112,7 @@ function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string,
       const a = line[0]!, z = line[line.length - 1]!;
       const portals: [boolean, boolean] = g.tunnel ? [ground.has(endKey(a)), ground.has(endKey(z))] : [false, false];
       // a tunnel nobody sees come out of the ground has nothing to draw
-      if (g.tunnel && !portals[0] && !portals[1]) continue;
+      if (g.tunnel && !portals[0] && !portals[1]) { skipped.push(joined); continue; }
       all.push({
         // both ends: two ways that fork from one node and have as many points are two bridges
         id: `${g.tunnel ? 't' : 'b'}${g.kind}${g.layer}:${Math.round(a[0] * 1e5)},${Math.round(a[1] * 1e5)}:${Math.round(z[0] * 1e5)},${Math.round(z[1] * 1e5)}:${line.length}`,
@@ -146,6 +146,8 @@ export interface Grouped {
   water: ReturnType<typeof waterIndex> | null;
   /** the index of the lines under, for each frame (see FRAME_STEP) */
   frames: Map<number, { kx: number; ky: number; lines: LineIndex | null }>;
+  /** the tunnels the extension does not model (a footway, a tunnel nobody sees come out of the ground): their lines, their flat copy stays */
+  skipped: LngLat[][];
 }
 
 /**
@@ -153,12 +155,13 @@ export interface Grouped {
  * ground level by their ends (portals, the ground ends of bridges, the ramps). What lies under a group is worked out when it is first selected.
  */
 export function groupBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}, hints: readonly HintTile[] = []): Grouped {
-  const all = linkedBridges(features, ground);
+  const skipped: LngLat[][] = [];
+  const all = linkedBridges(features, ground, skipped);
   attachHints(all, hints);
   const groups = bridgeGroups(all);
   for (const g of groups) for (const b of g.members) b.group = g.id;
   return {
-    groups, ground, under, frames: new Map(), water: under.water?.length ? waterIndex(under.water) : null,
+    groups, ground, under, skipped, frames: new Map(), water: under.water?.length ? waterIndex(under.water) : null,
     stops: new Set(all.filter((b) => !b.tunnel).flatMap((b) => [endKey(b.line[0]!), endKey(b.line[b.line.length - 1]!)])),
   };
 }
@@ -286,7 +289,14 @@ export function groupTiles(tiles: readonly LoadedTile[]): TileGroups {
 }
 
 /** What a scan publishes: the bridges, the tiles still wanted for groups that are not whole, and the places of the decks (`footprint.ts`). */
-export interface BridgeScan { shown: BridgeSample[]; more: [number, number][]; footprint: MultiPolygon | null; /** the same by group */ byGroup: Record<string, MultiPolygon> }
+export interface BridgeScan {
+  shown: BridgeSample[]; more: [number, number][]; footprint: MultiPolygon | null;
+  /** the same by group */
+  byGroup: Record<string, MultiPolygon>;
+  /** the corridors of the published tunnels by id, and whether every tunnel of the box is among them (none left out for its tiles, its length, a missing portal or its kind) */
+  tunnels: Record<string, MultiPolygon>;
+  tunnelsWhole: boolean;
+}
 
 /**
  * The bridges of a set of tiles: the groups (`selectBridges`) of which one piece is near the box, as far as all the tiles each stands on are among
@@ -295,7 +305,10 @@ export interface BridgeScan { shown: BridgeSample[]; more: [number, number][]; f
 export function scanGroups({ grouped, loaded }: TileGroups, box: Box): BridgeScan {
   const r = selectBridges(grouped, box, loaded);
   const shown = r.shown.filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
-  return { shown, more: r.more, footprint: footprintOf(shown, [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]), byGroup: footprintsByGroup(shown) };
+  const inBox = (c: readonly number[]) => c[0]! >= box[0] && c[0]! <= box[2] && c[1]! >= box[1] && c[1]! <= box[3];
+  // a tunnel of the box that is left out for its length, or one that is not modelled at all, leaves its flat copy where it is: layers are not muted whole then
+  const leftOut = r.shown.length !== shown.length || grouped.skipped.some((l) => l.some(inBox));
+  return { shown, more: r.more, footprint: footprintOf(shown, [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]), byGroup: footprintsByGroup(shown), tunnels: footprintsOfTunnels(shown), tunnelsWhole: r.more.length === 0 && !leftOut };
 }
 
 /** `scanGroups` of tiles at once */

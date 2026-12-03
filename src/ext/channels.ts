@@ -133,6 +133,9 @@ export const bridgesChannel: TracksPublisher<BridgeSample> = createTracksChannel
  */
 export const bridgeGroupFootprints = signal<{ byGroup: ReadonlyMap<string, number[][][][]>; whole: boolean } | null>(null);
 
+/** The same for the tunnels, by tunnel id (`BridgeSample.id`): `whole` when no tunnel of the view is left out (for its tiles, its length, a missing portal, its kind). */
+export const tunnelFootprints = signal<{ byId: ReadonlyMap<string, number[][][][]>; whole: boolean } | null>(null);
+
 /** The lines of the decks the extension has solved (written by the extension through `host.deckLines`, read by the layer `strassenmarkierungen`). */
 export const deckLines = signal<DeckLines | null>(null);
 
@@ -141,6 +144,12 @@ export const deckLines = signal<DeckLines | null>(null);
  * `footprint`: the corridors of the covered groups; `complete`: every bridge of the view is covered, so whole layers may be muted instead of filtered.
  */
 export const bridgesCovered = signal<{ footprint: number[][][][]; complete: boolean } | null>(null);
+
+/**
+ * Which flat tunnels step aside (from zoom 15, `map/flat-tunnels.ts`): written once the tunnel lines are on screen, like `bridgesCovered`. `footprint`: the corridors
+ * of the covered tunnels; `complete`: every tunnel of the view is covered, so whole layers may be muted instead of filtered.
+ */
+export const tunnelsCovered = signal<{ footprint: number[][][][]; complete: boolean } | null>(null);
 
 /** The one channel for the streets of the view (layer `strassenmarkierungen`). */
 export const roadsChannel: TracksPublisher<RoadNetSample> = createTracksChannel<RoadNetSample>();

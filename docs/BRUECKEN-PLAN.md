@@ -227,22 +227,39 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
   Zebrastreifen und Mittellinien der Straßen am Boden (`roads.ts` ist nur noch Treppen und `LiftIndex`). Die flachen Straßen bleiben mit Pro stehen (bisher wichen sie); nur die Strichel der Treppen weichen der 3D-Treppe. Stufenlose „Treppen“
   (unter zwei Stufen) baut die Bühne nicht mehr, dort bleibt der flache Fußweg.
 - **Tiefenbereich**: `Stage.render` zeichnet im Bereich `depthRangeFor3D` (`gl.depthRange`), außer auf der Kugel und mit eigenem Bildspeicher; die Schattenkarten laufen im ganzen Bereich. Der Tiefen-Zug zur Kamera entfällt für Decks,
-  Pfeiler, Rampenwände und Portale; **die Treppen behalten ihn** bis 4b (sie liegen auf dem gezeichneten Gelände). `alignCompanions` bleibt (Höhen der Decks untereinander).
+  Pfeiler, Rampenwände und Portale; die Treppen hatten ihn bis 4b (jetzt weg). `alignCompanions` bleibt (Höhen der Decks untereinander).
 - **Aus ist aus**: Ohne Pro oder ohne die Option „3D-Brücken“ gibt es keine Zwillingsebene, keine Quelle, keinen Stumm-Aufruf, keinen `setSymbolClip` und kein `setFilter` mehr als auf `main` (getestet).
 - **Dreiecke** (Liebknechtbrücke, Fixture, ohne Straßennetz): 3 580 vorher, 3 262 nachher (−9 %): Die Platte bleibt, Pfeiler und Brüstung machen den Rest aus. Mit Straßennetz fallen dazu alle Platten der Straßen am Boden weg.
 - **`SOLVER_VERSION`** bleibt 2: Gelöst wird dasselbe (der Löser ist unberührt, die Determinismus-Tests gelten weiter), nur was daraus gebaut wird, ist anders.
 - **Nicht im Browser gesehen**: Reihenfolge und Tiefentest der Linien über der Platte, Strichelung in Ebenen mit Profil, Beschriftung auf dem Deck, Stummschalten ohne Flackern, die Kante zwischen flacher Straße und Rampenlinie, Schatten mit dem Tiefenbereich.
 
-#### Phase 4b: Tunnel und Treppen (offen)
-- **Tunnel**:
-  - Die Einfahrt ist das geformte Gelände (Phase 3).
-  - Die Fahrbahn läuft mit einem Profil unter die Erde. Der Unterirdisch-Pass des Forks zeichnet sie dort, mit `line-depth-occlusion-factor` gedimmt statt verdeckt (`net.t.*` bekommt Zwillinge mit `~`/absolutem Profil unter dem Gelände).
-  - Die Bühne stellt Stützmauern, Stirnwand und die dunkle Röhre (Stencil-Mund wie Parchment); der Tunnelmund heute (Portalrahmen mit Bohrung) wird zum Stencil.
-  - Flache Tunnel bleiben unter z15; darüber werden sie bei `layer < 0` stummgeschaltet (`setLayerMuted`, wie bei den Brücken: nur Ebenen, die nur Tunnel zeigen).
-- **Treppen**:
-  - 2D für alle (auch ohne Pro): Stufen-Strichel-Layer ab z17 in der Randfarbe (`net.steps` gibt es; die flache Ebene weicht mit Pro der 3D-Treppe).
-  - 3D: Die Strichel bekommen das Profil der Treppe (Zwilling von `net.steps` mit Profil aus `buildSteps`); die Bühne baut nur noch Stufenkörper und Geländer (`handrail=*`). Dann entfällt auch der Tiefen-Zug der Treppen.
-- **Später** (gleiches Werkzeug): Navi-Route und ÖPNV-Linien auf Brücken und in Tunneln, Schatten der Decks über `setShading` (mit dem Branch `3d-renderer-lighting-shadows` abstimmen).
+#### Phase 4b: Tunnel und Treppen ✓ (erledigt 2026-12-03, im Client; noch nicht im Browser gesehen)
+- **Tunnelfahrbahn** (`pro/bruecken/tunnels.ts`, `tunnelProfile`): Jeder Tunnel mit Portal wird zu **einer** Linie (Ebene -1) von Portal zu Portal, in Zahlen wie die Decks (`DeckLines.lines`, dazu `DeckLines.tunnels`:
+  die Kennungen der Tunnel mit Linie). Regel: Am Portal liegt die Straße auf der Höhe des Einschnitts (`portalCut().level`, die Phase 3 ins Gelände formt; der Einschnitt selbst ist die geformte
+  Erde, die flache Straße darauf bleibt). Zwischen zwei Portalen läuft sie gerade von Höhe zu Höhe (höchstens `TUNNEL_GRADE` = doppelte Brückensteigung; reicht das nicht, so steil wie erlaubt von jedem Ende);
+  mit einem Portal hält sie dessen Höhe. Im Berg liegt sie nie höher als **3 m unter dem (gleichmäßig gelesenen) Gelände**; die Überdeckung wächst von null am Portal auf die 3 m über die Länge, die eine
+  Steigung dafür braucht (so stimmt die Höhe am Portal und die Steigung hält). Danach wird nur nach unten geglättet (vorwärts und rückwärts), die Überdeckung hält also. Bahn bekommt keine Linie (MapLibre zeichnet sie nicht).
+- **Zwillinge der flachen Tunnelebenen** (`strassenmarkierungen.ts`): `net.t.case` und `net.t.surf` bekommen wie die Brücken einen Zwilling (`deckTwin`, gleicher Entwurf, nur Quelle, `.deck` und Profil) auf der Quelle `deck-roads`
+  (Eigenschaft `lv = -1`, `br = 0`), dazu ausdrücklich `line-depth-occlusion-factor: 1`: Der Unterirdisch-Pass des Forks zeichnet ein Stück unter dem Gelände ohne Tiefentest gegen das Gelände, nur was auf dem
+  Boden steht (Bühne, Gebäude) verdeckt es. Gedimmt wird, wie bei den flachen Tunneln, über die Deckkraft der Ebene (0,55), die der Zwilling übernimmt. (Der Faktor dimmt nicht selbst; 0 würde die Straße auch über Gebäude zeichnen.)
+- **Flache Tunnel weichen ab Zoom 15** (`map/flat-bridges.ts`, `tunnelCoverAt`): Erst wenn die Tunnellinien **gezeichnet** sind (`tunnelsCovered`, gleiche Warte wie `bridgesCovered`: `afterDrawn`). Unter 15 (14,9) bleibt alles wie auf `main`,
+  ab 15 (15,0) gilt die Deckung. Eine Ebene, die nur Tunnel zeigt (`brunnel=tunnel`; bei `strassenmarkierungen` `net.t.*`), wird mit `setLayerMuted` stumm geschaltet, **sobald jeder Tunnel im Bild gedeckt ist**; sonst, und für gemischte
+  Ebenen immer, bleibt ein `within`-Filter über den Korridoren der gedeckten Tunnel (`footprintsOfTunnels`). `complete` heißt: kein Tunnel im Bild wurde ausgelassen (Kacheln fehlen, kürzer als 25 m, kein Portal, nicht modelliert wie Fußwegtunnel;
+  `BridgeScan.tunnelsWhole`); sonst bleibt der Filter. Brücken- und Tunnelfilter werden in **einem** Durchgang um den Eigenfilter gelegt (`setFlatBridgesHidden(ml, brücken, tunnel)`), nie doppelt.
+- **Tunnelmund** (Bühne, `deck.ts` `buildPortal`, `tunnels.ts` `cuttingWalls`): Stirnwand (Betonfläche quer über den Mund, bis zum Hang dahinter, höchstens 5 m über dem Sturz), Öffnung mit dunkler Röhre (zwei Töne: Laibung und tiefes Dunkel), **Stützmauern** an beiden
+  Seiten des Einschnitts (so hoch, wie das Gelände neben der Straße steht, höchstens 6 m, dazu eine Lippe; sie enden, wo das Gelände auf Straßenhöhe fällt), dazu die kurze Hülle in den Berg wie bisher.
+  **Kein echter Stencil.** Von einer Custom-Layer aus ist ein Stencil durch MapLibres Gelände nicht möglich: Der Stencil-Puffer der Karte hält die Kachel-Clipping-Masken (Kennungen bis 255, über alle Ebenen derselben Quelle
+  behalten), die eine eigene Ebene weder löschen noch wiederherstellen kann; das Gelände steht schon im Tiefenpuffer. Ersatz: Die Öffnung ist ein dunkles Rechteck **auf der Stirnfläche**, dort, wo der Einschnitt endet und der Hang beginnt. Jeder Pixel der Öffnung zeigt
+  deshalb ein Stück, das **vor** dem Hang dahinter liegt (normaler Tiefentest, `polygonOffset` wie die anderen Körper): Das Gelände hinter der Fläche wird übermalt, das davor (der Einschnittsboden) verdeckt richtig. Die Röhre ist also ein Blendwerk
+  ohne echte Tiefe (kein Röntgenblick durch den Hang bei steilem Blick von oben, den eine Innenbox ohne Tiefentest hätte); die Straße darunter zeichnet MapLibre durch den Berg.
+- **Treppen**: `net.steps` (Strichel ab z16) bekommt einen Zwilling mit dem Profil der Treppe (`roads.ts` `stairProfile`: Linie der Treppe auf Höhe der Stufen, eine halbe Stufenhöhe über der Geraden zwischen den Enden, `incline` und Gelände wie in
+  `buildSteps`), als Linie der Art `steps` (Ebene 0, `cls = steps`) auf `deck-roads`. Die Bühne baut nur noch Stufenkörper, Geländer (`handrail=*`) und den Rampenstreifen. Die flachen Strichel weichen wie bisher (`roadsChannel.presented`).
+  Die Linien der Treppen und Tunnel zählen nicht für die Namen auf Brücken (`deckRuns` nimmt nur Ebene ≥ 1).
+- **Tiefen-Zug weg**: der letzte Nutzer (die Treppen) ist umgestellt; `heightPatch` hat keine Zugvariante mehr, es gibt kein zweites Material und keine Kamera-Uniform mehr (`bruecken.ts`).
+- **Aus ist aus**: Ohne Pro oder ohne die Option gibt es keine Zwillinge, Quellen, Stumm-Aufrufe, Filter oder Signale (`tunnelsCovered` bleibt null; getestet in `strassenmarkierungen.deck.test.ts`). `SOLVER_VERSION` bleibt 2.
+- **Nicht im Browser gesehen**: das Aussehen des Munds (Höhe der Stirnwand zum Hang, Stützmauern am echten Einschnitt, ob der Hang kurz vor der Fläche die Öffnung anschneidet), der Unterirdisch-Pass über Stirnwand und Hülle, die Dimmung der Röhre, Stummschalten der
+  Tunnelebenen ohne Flackern bei Zoom 15, Strichel auf den Stufen (Tiefenvorsatz des Forks gegen die Stufenkörper), Schatten der Mauern.
+- **Später** (gleiches Werkzeug): Navi-Route und ÖPNV-Linien auf Brücken und in Tunneln, Schatten der Decks über `setShading` (mit dem Branch `3d-renderer-lighting-shadows` abstimmen); Fußwegtunnel und Bahntunnel (kein Stück der Bühne, die flachen bleiben).
 
 ### Phase 5: Aussehen
 - Bauform nach `bridge:structure`: Bogen, Fachwerk, Hänge-/Schrägseilbrücke mit Pylonen aus `bridge:support=pylon`.
@@ -258,7 +275,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
 | Phase 2 (Hinweis-Kacheln) ✓ | mittel | echte Höhen, wo OSM sie kennt |
 | Phase 3 (Gelände formen) ✓ | mittel | Rampen, Einschnitte und Straßen am Boden passen |
 | Phase 4a (Linien auf Brücken, Bühne nur Volumen) ✓ | mittel | Fahrbahn, Markierung, Gehweg auf Decks von MapLibre, kein Tiefen-Zug, Namen auf dem Deck |
-| Phase 4b (Tunnel-Mund, Treppen-Strichel) | mittel | Tunnelfahrbahn unter dem Gelände, Treppen mit Profil |
+| Phase 4b (Tunnel-Mund, Treppen-Strichel) ✓ | mittel | Tunnelfahrbahn unter dem Gelände, Treppen mit Profil |
 | Phase 5 | offen | Optik |
 
 ## 7. Offene Entscheidungen
