@@ -4,8 +4,8 @@ import type { CustomLayerInterface, ExpressionSpecification, LayerSpecification,
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { effect } from '@preact/signals';
 import { throttle } from '../core/scheduler';
-import { bridgeFootprints, bridgesChannel, buildingsChannel } from '../ext/channels';
-import { setFlatBridgesHidden } from './flat-bridges';
+import { bridgesCovered, buildingsChannel } from '../ext/channels';
+import { setFlatBridgesHidden, setFlatLabelsClipped } from './flat-bridges';
 import { closeKarteDetail } from '../state/hud';
 import { routePick } from '../state/routes';
 import { clearSelection, selectPlace, setProbe } from '../state/selection';
@@ -249,10 +249,12 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
       replayLook.value;
       if (loaded) (applyBuildings(), applyTerrain());
     }),
-    // bridges with a 3D deck are not drawn flat on the ground as well: where the decks stand (when the published bridges change)
+    // bridges whose deck lines Orbis Pro has on the map are not drawn flat on the ground as well (`bridgesCovered`: set once the lines are on screen)
     effect(() => {
-      const hidden = bridgesChannel.presented.value ? bridgeFootprints.value : null;
-      if (loaded) setFlatBridgesHidden(ml, hidden);
+      const covered = bridgesCovered.value;
+      if (!loaded) return;
+      setFlatBridgesHidden(ml, covered);
+      setFlatLabelsClipped(ml, covered);
     }),
     effect(() => {
       const hide = landmarkMask.value.boxes;
@@ -332,8 +334,9 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
     const shown = isStaticBasemap(basemap) ? basemap : undefined;
     // with Orbis Pro the detailed buildings (roofs-source.ts) include the plain ones: while they are drawn, the 2.5D buildings step aside
     buildingColour.value = buildingColourOf(shown);
-    // bridges with a 3D deck are not drawn flat on the ground as well
-    setFlatBridgesHidden(ml, bridgesChannel.presented.peek() ? bridgeFootprints.peek() : null);
+    // bridges with deck lines on the map are not drawn flat on the ground as well
+    setFlatBridgesHidden(ml, bridgesCovered.peek());
+    setFlatLabelsClipped(ml, bridgesCovered.peek());
     const on = buildings3d.peek() && !buildingsReplaced.peek() && (reliefOn() || buildingsPlainWanted.peek()) && !buildingsChannel.presented.peek();
     for (const id of BASEMAP_IDS) for (const l of BASEMAPS[id].topLayers ?? []) setVis(l.id, on && id === shown);
     setVis(GENERIC_BUILDINGS_ID, on && !hasOwnBuildings(shown) && !hasTiles3d(shown));

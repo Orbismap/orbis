@@ -1,7 +1,7 @@
 // Publishes the bridges and tunnels of the view while the layer `bruecken` runs it. The tiles are fetched here; decoding them, grouping their bridges
 // and selecting the groups of the view is done by the bridge index in a worker (`bridge-backend.ts`), so a scan costs the main thread next to nothing.
 import type { Map as MlMap } from 'maplibre-gl';
-import { bridgeFootprints, bridgesChannel } from '../../ext/channels';
+import { bridgeGroupFootprints, bridgesChannel } from '../../ext/channels';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { createBridgeBackend } from './bridge-backend';
 import { hash64, hintKey } from './groups';
@@ -31,7 +31,7 @@ export function startBridgeSource(ml: MlMap): () => void {
   let lastSig = '';
   let covered: Box | undefined;
   const clear = () => {
-    if (published) { published = false; lastSig = ''; covered = undefined; bridgesChannel.reset(); bridgeFootprints.value = null; }
+    if (published) { published = false; lastSig = ''; covered = undefined; bridgesChannel.reset(); bridgeGroupFootprints.value = null; }
   };
   const scan = async () => {
     timer = undefined;
@@ -66,8 +66,8 @@ export function startBridgeSource(ml: MlMap): () => void {
       if (published && sig === lastSig) return;
       lastSig = sig;
       published = true;
-      // the footprints first: the decks come as the flat lines they replace are left out, never the other way round
-      bridgeFootprints.value = r.footprint;
+      // the footprints by group: the flat bridges of a group step aside once the extension has its deck lines on the map (`bridgesCovered`), never before
+      bridgeGroupFootprints.value = { byGroup: new Map(Object.entries(r.byGroup)), whole: r.more.length === 0 };
       bridgesChannel.publish(() => shown);
     } finally {
       running = false;
@@ -84,6 +84,6 @@ export function startBridgeSource(ml: MlMap): () => void {
     ml.off('moveend', onMoveEnd);
     backend.dispose();
     bridgesChannel.reset();
-    bridgeFootprints.value = null;
+    bridgeGroupFootprints.value = null;
   };
 }

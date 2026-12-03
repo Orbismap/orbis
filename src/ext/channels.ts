@@ -127,14 +127,9 @@ export const buildingsChannel: TracksPublisher<BuildingSample> = createTracksCha
 export const bridgesChannel: TracksPublisher<BridgeSample> = createTracksChannel<BridgeSample>();
 
 /**
- * Where the 3D decks of the published bridges stand: corridors around their lines, as GeoJSON `MultiPolygon` coordinates (`features/bruecken3d/footprint.ts`),
- * or null for none. The flat map leaves out its bridge lines inside them while the decks are presented (`bridgesChannel.presented`), and keeps the others.
- */
-export const bridgeFootprints = signal<number[][][][] | null>(null);
-
-/**
  * The footprints of the bridge groups by group id (`features/bruecken3d/footprint.ts`) and whether the groups of the view are all there (no group left out
- * because its tiles are missing): written with `bridgeFootprints`, read to decide which flat bridges step aside once their deck lines are drawn.
+ * because its tiles are missing): written by the bridge source (`features/bruecken3d/start.ts`), read to decide which flat bridges step aside once their deck
+ * lines are drawn (`layers/verkehr/deck-cover.ts`).
  */
 export const bridgeGroupFootprints = signal<{ byGroup: ReadonlyMap<string, number[][][][]>; whole: boolean } | null>(null);
 
