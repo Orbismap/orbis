@@ -24,6 +24,10 @@ describe('deckFeatures', () => {
     expect(marks.features[0]!.properties).toMatchObject({ mid: 'b', lv: 1 });
     expect(marks.features[0]!.properties[ELEVATION_PROP]).toBe(roads.features[1]!.properties[ELEVATION_PROP]);
   });
+  it('a cycle way is a path of the cycle colour class, so the deck draws it as the flat layer does', () => {
+    const { roads } = deckFeatures(lines(line({ kind: 'path', width: 2, mid: '', cycle: true })));
+    expect(roads.features[0]!.properties).toMatchObject({ pth: 1, cls: 'cycle' });
+  });
   it('is empty without lines', () => {
     expect(deckFeatures(null).roads.features).toEqual([]);
   });

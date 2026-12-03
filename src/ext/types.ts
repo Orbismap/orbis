@@ -200,6 +200,8 @@ export interface BridgeSample {
   needs: { from: number; to: number; clr: number; on: 'line' | 'water' }[];
   /** a bridge: the road or track at ground level that goes on from the start and from the end (starting there, [lng, lat]); the ramp up to the deck is built along it */
   approach: [[number, number][] | null, [number, number][] | null];
+  /** a footway-class piece that is a cycle way (OFM `subclass=cycleway`): the deck draws it in the cycle colour, as the flat layer does; absent: not */
+  cycle?: boolean;
   /** a bridge mapped as an area too (`man_made=bridge`): its outline [lng, lat], which the deck fills out to (the sidewalks, the width of the structure); null: none */
   area: [number, number][] | null;
   /** what the OSM hint tiles (`brunnel`, `features/bruecken3d/hints.ts`) say of this piece; undefined: nothing, or there are no hint tiles */
@@ -263,6 +265,8 @@ export interface DeckLine {
   /** the height of the surface at every vertex of `line` (m above sea level) */
   z: number[];
   kind: 'road' | 'path' | 'steps';
+  /** a path that is a cycle way (`BridgeSample.cycle`): drawn in the cycle colour; absent: not */
+  cycle?: boolean;
   /** width of the carriageway or footway in metres */
   width: number;
   /** the centre line pattern, as in `BridgeSample` (empty: none) */

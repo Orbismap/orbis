@@ -73,7 +73,7 @@ export function deckLines(pieces: readonly Piece[], tails: ReadonlyMap<number, r
     const { line, z } = snapRun(run.p, run.z, fromLocal);
     if (line.length < 2) return;
     lines.push({
-      id: pc.b.id, group: pc.b.group, line, z, kind: pc.b.kind === 'path' ? 'path' : 'road', width: pc.b.widthM, mid: pc.b.kind === 'road' ? pc.b.mid : '', level: levelOfLayer(pc.b.layer),
+      id: pc.b.id, group: pc.b.group, line, z, kind: pc.b.kind === 'path' ? 'path' : 'road', width: pc.b.widthM, mid: pc.b.kind === 'road' ? pc.b.mid : '', level: levelOfLayer(pc.b.layer), ...(pc.b.kind === 'path' && pc.b.cycle ? { cycle: true } : {}),
     });
   });
   const groups = [...new Set(pieces.map((pc) => pc.b.group))].sort();
