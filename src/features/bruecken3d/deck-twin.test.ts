@@ -46,14 +46,14 @@ describe('deckTwin: the same layer on the deck lines', () => {
   } as unknown as LayerSpecification;
   const sources = { 'strassenmarkierungen.roads': 'strassenmarkierungen.deck-roads' };
 
-  it('has the paint, the filter, the zoom range and the layout of the layer it replaces, plus the profile; only the id and the source differ', () => {
+  it('has the paint, the filter, the zoom range and the layout of the layer it replaces, plus the profile and flat ends (round joins stay); only the id and the source differ', () => {
     const twin = deckTwin(spec, sources)! as unknown as Record<string, unknown>;
     const { id, source, layout, ...rest } = twin;
     const { id: _i, source: _s, layout: ownLayout, ...ownRest } = spec as unknown as Record<string, unknown>;
     expect(rest).toEqual(ownRest);
     expect(id).toBe('strassenmarkierungen.net.b.surf.deck');
     expect(source).toBe('strassenmarkierungen.deck-roads');
-    expect(layout).toEqual({ ...(ownLayout as object), 'line-elevation-profile': ['get', ELEVATION_PROP] });
+    expect(layout).toEqual({ ...(ownLayout as object), 'line-cap': 'butt', 'line-elevation-profile': ['get', ELEVATION_PROP] });
   });
   it('adds only the paint it is given (the tunnel twins: never hidden by the terrain over them)', () => {
     const twin = deckTwin(spec, sources, { 'line-depth-occlusion-factor': 1 })! as unknown as { paint: Record<string, unknown> };
