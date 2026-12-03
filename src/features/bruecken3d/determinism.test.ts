@@ -131,6 +131,14 @@ describe('the Liebknechtbrücke with the hint tiles', () => {
       index.addHints(8802, 5373, bytes('hints/8802-5373'));
       expect(near(index, TIGHT)).toEqual(reference());
     });
+    it('solves the group again with the hints when a hint tile that was taken as none (a failed read) comes late: the same keys of tiles, other groups', () => {
+      const index = indexOf(tiles0(), tiles0());
+      for (const [x, y] of FIXTURE_TILES) index.addHints(x, y, null);
+      const bare = near(index, TIGHT);
+      expect(bare.some((b) => b.hints?.outline)).toBe(false);
+      for (const [x, y] of FIXTURE_TILES) index.addHints(x, y, bytes(`hints/${x}-${y}`));
+      expect(near(index, TIGHT)).toEqual(reference());
+    });
     it('does not depend on a hint tile far from the group', () => {
       const corner = FIXTURE_TILES.findIndex(([x, y]) => x === 8800 && y === 5372);
       expect(near(indexOf(tiles0(), tiles0(), [corner]), TIGHT)).toEqual(reference());

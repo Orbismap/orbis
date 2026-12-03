@@ -10,6 +10,8 @@ export class BridgeIndex implements TileSink {
   private hints = new Map<string, HintTile>();
   /** whether there are hint tiles at all: then a tile counts as loaded only with its hint tile (`LoadedTile.hints`) */
   private hinted = false;
+  /** counts the hint tiles taken: one that replaces an earlier one (a late retry) changes what the groups are made of, though the set of keys stays */
+  private hintRev = 0;
   private memo: { key: string; groups: TileGroups } | undefined;
 
   /** takes a tile (its bytes as the server gave them; null: there is none) */
@@ -21,13 +23,13 @@ export class BridgeIndex implements TileSink {
   useHints(on: boolean): void { this.hinted = on; this.memo = undefined; }
 
   /** takes the hint tile of a place (null: there is none) */
-  addHints(x: number, y: number, bytes: Uint8Array | null): void { this.hints.set(tileKey(x, y), bytes ? decodeHints(bytes, x, y) : NO_HINTS); }
+  addHints(x: number, y: number, bytes: Uint8Array | null): void { this.hintRev++; this.hints.set(tileKey(x, y), bytes ? decodeHints(bytes, x, y) : NO_HINTS); }
 
   drop(keys: string[]): void { for (const k of keys) { this.tiles.delete(k); this.hints.delete(k); } }
 
   /** The scan for a box (`scanGroups`); the groups are made again only when tiles came or went. */
   scan(box: Box): BridgeScan {
-    const key = [...this.tiles.keys()].sort().join(' ') + (this.hinted ? `|${[...this.hints.keys()].sort().join(' ')}` : '');
+    const key = [...this.tiles.keys()].sort().join(' ') + (this.hinted ? `|${[...this.hints.keys()].sort().join(' ')}#${this.hintRev}` : '');
     if (this.memo?.key !== key) {
       const all = [...this.tiles].map(([k, t]): LoadedTile => (this.hinted ? { ...t, hints: this.hints.get(k) ?? null } : t));
       this.memo = { key, groups: groupTiles(all) };
