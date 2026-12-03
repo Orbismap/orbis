@@ -18,7 +18,7 @@ import { deckLines, stepsLine, tunnelLine, type Tail } from './lines';
 import { buildSteps, LiftIndex, PATH_TOP, stairProfile, type Lift } from './roads';
 import { buildForm } from './forms';
 import { groundWithoutBridge } from './freeground';
-import { cuttingWalls, tunnelProfile, type PortalLevel } from './tunnels';
+import { tunnelProfile, type PortalLevel } from './tunnels';
 
 export const M_PER_DEG = 111_200;
 /** decks side by side are joined where their heights differ by less than this (m) */
@@ -310,11 +310,7 @@ let streetPart: DeckMesh | null = null;
       const side: XY = [-into[1], into[0]];
       let behind = -Infinity;
       for (const o of [-1, 0, 1]) behind = Math.max(behind, ground(p[0] + into[0] * 2.5 + side[0] * o * b.widthM / 2, p[1] + into[1] * 2.5 + side[1] * o * b.widthM / 2));
-      const half = b.widthM / 2;
-      parts.push(buildPortal({
-        at: p, into, width: b.widthM, kind: b.kind, ground: cutting.level, behind,
-        walls: { left: cuttingWalls(cutting.line, cutting.z, half, 1, ground), right: cuttingWalls(cutting.line, cutting.z, half, -1, ground) }, pal,
-      }));
+      parts.push(buildPortal({ at: p, into, width: b.widthM, kind: b.kind, ground: cutting.level, behind, pal }));
     });
     // the road under the hill, from the cutting's level at a portal on
     if (levels.length) {

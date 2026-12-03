@@ -2,7 +2,6 @@
 // terrain to the other portal. MapLibre draws it in its underground pass (the fork draws a stretch below the terrain without a depth test against the terrain, dimmed
 // by the layer's own opacity); the stage builds the mouth (`deck.ts`, `buildPortal`). Pure: numbers in, numbers out.
 import { GRADE, type Kind } from './profile';
-import type { XY } from './deck';
 
 /** the road stays this far under the (steady) terrain inside the hill (m) */
 export const TUNNEL_COVER_M = 3;
@@ -55,43 +54,4 @@ export function tunnelProfile(s: readonly number[], ground: readonly number[], p
   return z;
 }
 
-/** How far the retaining walls of a cutting reach out of the portal at most (m) */
-export const WALL_LEN_M = 36;
-/** the wall stands this far (m) outside the road's edge, is this thick, and stands this much higher than the terrain behind it (the lip) */
-export const WALL_OFFSET_M = 0.7;
-export const WALL_THICK_M = 0.5;
-export const WALL_LIP_M = 0.35;
-/** a wall is at most this high (m); where the terrain stands over the road by less than WALL_MIN_M there is none */
-export const WALL_MAX_M = 6;
-export const WALL_MIN_M = 0.6;
-
-/** One stretch of a retaining wall: its two ends (local metres), the height of the road at them and of the wall's top over the road. */
-export interface WallRun { a: XY; b: XY; za: number; zb: number; ha: number; hb: number }
-
-/**
- * The retaining walls of a cutting, one side (`side` +1 left of the way out of the portal, -1 right): the cutting's road (`line` from the portal outward at the levels
- * `z`) with the terrain beside it (`ground` at a place). Where the terrain stands over the road by more than WALL_MIN_M the wall holds it back, as high as it
- * stands over the road (at most WALL_MAX_M) and a lip more; it ends where the terrain has come down to the road's level.
- */
-export function cuttingWalls(line: readonly XY[], z: readonly number[], half: number, side: 1 | -1, ground: (x: number, y: number) => number): WallRun[] {
-  const out: WallRun[] = [];
-  const at = (k: number): { p: XY; h: number } => {
-    const p = line[Math.max(0, k - 1)]!, q = line[Math.min(line.length - 1, k + 1)]!;
-    const d = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-    const u: XY = [(q[0] - p[0]) / d, (q[1] - p[1]) / d];
-    const o = half + WALL_OFFSET_M;
-    const p0 = line[k]!;
-    const edge: XY = [p0[0] - u[1] * side * o, p0[1] + u[0] * side * o];
-    // the terrain a little behind the wall, not at it (the shaped terrain slopes up from the road's edge)
-    const behind: XY = [p0[0] - u[1] * side * (o + 1.5), p0[1] + u[0] * side * (o + 1.5)];
-    return { p: edge, h: Math.min(WALL_MAX_M, ground(behind[0], behind[1]) - z[k]!) };
-  };
-  let prev = at(0);
-  for (let k = 1; k < line.length; k++) {
-    const cur = at(k);
-    if (prev.h < WALL_MIN_M && cur.h < WALL_MIN_M) break;
-    out.push({ a: prev.p, b: cur.p, za: z[k - 1]!, zb: z[k]!, ha: Math.max(0, prev.h) + WALL_LIP_M, hb: Math.max(0, cur.h) + WALL_LIP_M });
-    prev = cur;
-  }
-  return out;
-}
+// (The cutting's retaining walls were dropped: on the terrain the map draws, the 1:1.5 cut slope, they hold nothing back and would stand free above it.)

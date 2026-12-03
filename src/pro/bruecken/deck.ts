@@ -3,7 +3,6 @@
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
 // The heights come from profile.ts: this file only builds what it is given.
 
-import { WALL_THICK_M, type WallRun } from './tunnels';
 export type XY = [number, number];
 export type BridgeKind = 'road' | 'path' | 'rail';
 /** the centre line pattern: dash and gap lengths in metres, as the flat road markings have them (layers/verkehr/strassenmarkierungen.ts) */
@@ -405,8 +404,6 @@ export interface PortalInput {
   ground: number;
   /** the terrain 2 to 3 m behind the portal, across the opening (its highest): the headwall reaches up to it, at most HEAD_MAX_M over the lintel */
   behind?: number;
-  /** the retaining walls of the cutting out of the portal, left and right of the way out */
-  walls?: { left: readonly WallRun[]; right: readonly WallRun[] };
   pal?: Palette;
 }
 
@@ -417,7 +414,7 @@ export const HEAD_MAX_M = 5;
 
 /**
  * The structure at a tunnel mouth, seen from the cutting: the headwall (Stirnwand: a concrete face across the mouth, up to the hill behind it), the opening in it with
- * the dark bore, the retaining walls along the cutting, and a short lining going into the hill.
+ * the dark bore, and a short lining going into the hill.
  *
  * The bore is NOT a hole in the terrain. The map's terrain is in the depth buffer and the map's stencil buffer holds its tile masks (which a custom layer can neither
  * clear nor restore), so the mouth is made of what lies in front of the terrain: the face stands at the portal, where the cutting's floor ends and the hill begins,
@@ -458,25 +455,5 @@ export function buildPortal(input: PortalInput): Pick<DeckMesh, 'pos' | 'col' | 
   }
   const roof = mid(slab * 2 + len / 2);
   out.prism(roof[0], roof[1], into, [w + 0.5, len / 2], [w + 0.5, len / 2], ground + open, ground + open + 0.5, C.wall);
-  // the retaining walls of the cutting
-  for (const [runs, sgn] of [[input.walls?.left, 1], [input.walls?.right, -1]] as const) for (const r of runs ?? []) retainingWall(out, r, sgn, C);
   return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor) };
-}
-
-/** One stretch of a retaining wall as a sloped block: its face towards the road, its top, and its back; the foot sinks WALL_FOOT_M into the ground. */
-const WALL_FOOT_M = 0.5;
-function retainingWall(out: Soup, r: WallRun, side: 1 | -1, C: Palette) {
-  const d = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
-  if (d < 1e-6) return;
-  // the unit vector away from the road, across the wall (the wall is on the `side` of the way out)
-  const nx = -(r.b[1] - r.a[1]) / d * side, ny = (r.b[0] - r.a[0]) / d * side;
-  const t = WALL_THICK_M;
-  const a2: XY = [r.a[0] + nx * t, r.a[1] + ny * t], b2: XY = [r.b[0] + nx * t, r.b[1] + ny * t];
-  const v = (p: XY, z: number) => [p[0], p[1], z];
-  const [za, zb] = [r.za - WALL_FOOT_M, r.zb - WALL_FOOT_M];
-  const [ta, tb] = [r.za + r.ha, r.zb + r.hb];
-  const dark = [C.wall[0] * 0.75, C.wall[1] * 0.75, C.wall[2] * 0.75] as Rgb;
-  out.quad(v(r.a, za), v(r.b, zb), v(r.b, tb), v(r.a, ta), [dark, dark, C.wall, C.wall], [-nx, -ny, 0]);
-  out.quad(v(r.a, ta), v(r.b, tb), v(b2, tb), v(a2, ta), C.concrete, [0, 0, 1]);
-  out.quad(v(a2, za), v(b2, zb), v(b2, tb), v(a2, ta), dark, [nx, ny, 0]);
 }
