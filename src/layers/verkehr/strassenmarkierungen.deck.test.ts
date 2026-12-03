@@ -127,6 +127,21 @@ describe('the layer with 3D bridges on and deck lines there', () => {
 });
 
 
+describe('every layer on the deck lines', () => {
+  it('has the profile of its feature and flat ends, hand-built kerbs included (none is drawn flat on the ground, none has a round cap)', () => {
+    const r = rig(true);
+    deckLines.value = DECK;
+    const decks = r.layers.filter((l) => l.id.endsWith('.deck'));
+    expect(decks.length).toBeGreaterThan(8);
+    expect(decks.some((l) => l.id.endsWith('net.c.case.deck')) && decks.some((l) => l.id.endsWith('net.b.case.deck'))).toBe(true);
+    for (const l of decks) {
+      expect(l.layout!['line-elevation-profile'], l.id).toEqual(['get', 'elevation']);
+      expect(l.layout!['line-cap'], l.id).toBe('butt');
+    }
+    r.handle.destroy();
+  });
+});
+
 describe('tunnels and steps with the lines there', () => {
   const FP = [[[[13.39, 52.49], [13.41, 52.49], [13.41, 52.51], [13.39, 52.49]]]];
   const TUNNEL_LINES: DeckLines = { lines: [{ id: 't1', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 28], kind: 'road', width: 7, mid: '', level: -1 }, { id: 's1', group: '', line: [[13.4, 52.5], [13.4001, 52.5]], z: [30, 33], kind: 'steps', width: 2, mid: '', level: 0 }], groups: [], tunnels: ['t1'] };
