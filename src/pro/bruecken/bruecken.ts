@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ReadonlySignal } from '@preact/signals';
 import type { Map as MlMap } from 'maplibre-gl';
-import type { BridgeSample, RoadColours, RoadNetSample } from '../../ext/types';
+import type { BridgeSample, RoadColours, RoadNetSample, TerrainShaping } from '../../ext/types';
 import type { GeoFrame } from '../world3d/frame';
 import type { Stage, StagePart } from '../world3d/stage';
 import { exaggeration } from '../world3d/terrain';
@@ -55,6 +55,13 @@ function heightPatch(material: THREE.Material, u: HeightUniforms, pull: boolean)
   material.customProgramCacheKey = () => (pull ? 'streets-height-pull' : 'streets-height');
 }
 
+/** [west, south, east, north] of a line, some 60 m wider on every side (the ramps and cuttings reach beyond the line) */
+function bounds(line: readonly (readonly [number, number])[]): [number, number, number, number] {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of line) { w = Math.min(w, x); s = Math.min(s, y); e = Math.max(e, x); n = Math.max(n, y); }
+  return [w - 0.0009, s - 0.0006, e + 0.0009, n + 0.0006];
+}
+
 export class BrueckenPart implements StagePart {
   readonly object = new THREE.Group();
   /** decks, piers, ramps, portals (cast shadows) and the streets (cast none) */
@@ -74,6 +81,8 @@ export class BrueckenPart implements StagePart {
   private drawn = false;
   private dark = true;
   private stopDark?: () => void;
+  /** the claim on the terrain shaping while this part is active (the map's elevation tiles are shaped by what the builds solve; the solver itself reads the raw tiles of `elevationTiles`, never those) */
+  private releaseShaping: (() => void) | null = null;
   /** the newest request: an answer for an older one is dropped */
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,7 +98,7 @@ export class BrueckenPart implements StagePart {
   /** told after every build whether streets were built (the flat ones step aside then) */
   onStreets?: (built: boolean) => void;
 
-  constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS, private elevationTiles = 'https://tiles.mapterhorn.com') {
+  constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS, private elevationTiles = 'https://tiles.mapterhorn.com', private shaping?: TerrainShaping) {
     // the colours are stored at half their value (16 bits): the lit tops go over 1 (palette's TOP_GAIN), the material doubles them again
     const material = new THREE.MeshLambertMaterial({ color: new THREE.Color(2, 2, 2), vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     heightPatch(material, this.height, true);
@@ -127,6 +136,8 @@ export class BrueckenPart implements StagePart {
     if (on === this.active) return;
     this.active = on;
     this.object.visible = on;
+    if (on && !this.releaseShaping) this.releaseShaping = this.shaping?.claim() ?? null;
+    else if (!on && this.releaseShaping) { this.releaseShaping(); this.releaseShaping = null; this.shaping?.expect(null); }
     this.stage.wake();
   }
 
@@ -153,6 +164,8 @@ export class BrueckenPart implements StagePart {
 
   /** A new build, once the changes that come together have come (bridges and streets usually arrive one after the other). */
   private rebuild() {
+    // the terrain tiles of the places being solved wait a moment for their shapes
+    this.shaping?.expect(this.items.length ? this.items.map((b) => bounds(b.line)) : null);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.request(), SETTLE_MS);
   }
@@ -160,7 +173,7 @@ export class BrueckenPart implements StagePart {
   private request() {
     this.timer = undefined;
     const gen = ++this.generation;
-    if (!this.items[0]?.line[0] && !this.net) { this.clearMesh(); this.onStreets?.(false); return; }
+    if (!this.items[0]?.line[0] && !this.net) { this.clearMesh(); this.shaping?.expect(null); this.onStreets?.(false); return; }
     const c = this.map.getCenter();
     const base = this.building ?? this.origin;
     this.building = !base || Math.hypot((c.lng - base[0]) * Math.cos((c.lat * Math.PI) / 180), c.lat - base[1]) * M_PER_DEG > ORIGIN_RESET_M ? [c.lng, c.lat] : base;
@@ -189,6 +202,8 @@ export class BrueckenPart implements StagePart {
     this.triangles = (scene.structures.pos.length + scene.streets.pos.length) / 9;
     this.last = scene.stats;
     this.builds++;
+    // a build that lacked ground does not shape the terrain (its heights are not kept either); the next one does
+    if (reply.retry) this.shaping?.expect(null); else this.shaping?.set(scene.shapes);
     this.stage.wake();
     this.onStreets?.(scene.stats.streets > 0);
     if (reply.retry) setTimeout(() => { if (reply.gen === this.generation) this.rebuild(); }, RETRY_MS);
@@ -242,6 +257,8 @@ export class BrueckenPart implements StagePart {
   dispose() {
     this.stopDark?.();
     clearTimeout(this.timer);
+    this.releaseShaping?.();
+    this.releaseShaping = null;
     this.worker?.terminate();
     for (const m of [this.structures, this.streetsMesh]) m.geometry.dispose();
     (this.structures.material as THREE.Material).dispose();

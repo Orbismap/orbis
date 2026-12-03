@@ -22,8 +22,8 @@ const specifiers = (file: string) => [...readFileSync(file, 'utf8').matchAll(SPE
 const isPro = (spec: string) => /(^|\/)pro(\/|$)/.test(spec);
 
 describe('the base never depends on src/pro', () => {
-  // this file names the glob in its assertions, so it is not scanned itself
-  const base = walk(SRC).filter((f) => !relative(SRC, f).startsWith('pro/') && relative(SRC, f) !== 'ext/ext.test.ts');
+  // this file names the glob in its assertions, so it is not scanned itself; nor are the tests that run base and Pro together (src/ext/*.both.test.ts: they are no part of a build)
+  const base = walk(SRC).filter((f) => !relative(SRC, f).startsWith('pro/') && relative(SRC, f) !== 'ext/ext.test.ts' && !/^ext\/[^/]+\.both\.test\.ts$/.test(relative(SRC, f)));
 
   it('no file outside src/pro imports from it, except the glob in ext/loader.ts', () => {
     const offenders: string[] = [];

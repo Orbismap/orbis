@@ -41,7 +41,7 @@ export const extension: OrbisExtension = {
     const power = new StromnetzPart(map, stage);
     const turbines = new WindkraftPart(map, stage, (id) => host.windTurbines.select(id), host.reducedMotion);
     const trees = new BaeumePart(map, stage);
-    const bridges = new BrueckenPart(map, stage, host.mapDark, host.roadColours, host.elevationTiles);
+    const bridges = new BrueckenPart(map, stage, host.mapDark, host.roadColours, host.elevationTiles, host.terrainShaping);
     const buildings = new GebaeudePart(map, stage, host.buildingHeightFactor);
     const landmarks = new LandmarksPart(map, stage, host.buildingHeightFactor, host.mapDark, host.landmarkLabels, host.landmarkTierLimit);
     let tilesPresent = false;

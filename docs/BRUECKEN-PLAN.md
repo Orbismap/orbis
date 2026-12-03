@@ -167,22 +167,33 @@ Bis dahin gilt:
 - `ele`-Datum: vorerst wie Barrelman ohne Umrechnung außerhalb der USA (Fehler unter 1 m); später die GEOID-Korrektur.
 - Speichergrenzen beachten: ein Prozess, feste Blöcke, Wächter.
 
-### Phase 3: Gelände formen (`orbis-dem://`)
-- Das Protokoll (`src/map/dem-protocol.ts`) formt eine DEM-Kachel, bevor es sie zurückgibt. Die Formen kommen aus Phase 1, in fester
-  Reihenfolge:
-  1. Straßenbetten auffüllen, nur nach oben;
-  2. Brückenenden auf Widerlagerhöhe einebnen;
-  3. Tunneleinschnitte absenken;
-  4. kurze Formstelle an Treppen.
-- Nach Position formen, nicht nach Pixel: Nachbarkacheln und Zoomstufen stimmen an den Nähten überein.
-- Zeitfrage: Eine Kachel kann kommen, bevor ihre Gruppen gelöst sind. Vorschlag:
-  - höchstens etwa 150 ms warten, sonst ungeformt zurückgeben;
-  - nach dem Lösen die betroffenen Kacheln neu anfordern (gezielt, nicht die ganze Quelle);
-  - zweiter Besuch: aus dem Cache von Phase 1 sofort geformt.
+### Phase 3: Gelände formen (`orbis-dem://`) ✓ (erledigt 2026-12-03, im Client; noch nicht im Browser gesehen)
+Solange „3D-Brücken, Treppen und Tunnel“ an ist (Pro), liest die Karte ihr Gelände von `orbis-dem-shaped://{z}/{x}/{y}?v=<Formversion>`. Dieses Protokoll holt dieselbe
+Rohkachel wie `orbis-dem://` und formt sie, bevor MapLibre sie bekommt. Aus ist die Option oder Pro, gilt die alte URL und der alte Weg, Byte für Byte.
 
-  Parchment formt bereits geladene Kacheln direkt im Speicher um; das geht nur über MapLibre-Interna und bleibt Plan B.
-- Danach fallen weg: 2.5D-Platten für Straßen am Boden, Tiefen-Zug zur Kamera, „Gehweg auf Straßenhöhe ziehen“.
-- Nur mit Pro und aktiver Ebene. Ohne die Ebene läuft die normale DEM-Kachel (Cache-Schlüssel trennen).
+- **Wer was macht.**
+  - `pro/bruecken/shapes.ts` baut aus dem Ergebnis eines Laufs (`buildScene`) Formen als reine Daten (Zahlenfelder, Vertrag in `ext/types.ts`: `ShapeGroup`). Jede Sache (Brückengruppe `b:`, Tunnelportal `t:`, Treppe `s:`) liegt in Metern um einen eigenen Anker, auf Zentimeter gerundet; ihr `sig` ist ein Hash der Formen. Dieselbe Brücke gibt damit denselben Hash, in welchem Rahmen und in welcher Reihenfolge auch gelöst wurde.
+  - `map/shape-dem.ts` wendet Formen auf ein Höhenfeld an (`shapeTile`; `shapedAt` für einen Punkt). `map/terrarium.ts`: Terrarium ⇄ Float32, verlustfrei. `map/dem-shape-image.ts`: Kachel → Höhen → Formen → PNG; nur geänderte Pixel werden neu kodiert, die anderen behalten ihre Bytes. Das läuft im Worker `map/dem-shape.worker.ts`.
+  - `map/dem-shaping.ts` ist die Gegenseite: Formen-Speicher (neueste zuletzt, höchstens 800), Warten, Nachladen, Umschalten der Quellen. Pro erreicht es nur über den Vertrag `ExtensionHost.terrainShaping` (`claim`, `expect`, `set`); `BrueckenPart` hält den Anspruch, solange es aktiv ist.
+- **Formen**, in fester Reihenfolge (Gruppen nach `id` sortiert, also unabhängig von der Ankunft):
+  1. *Straßenbett* (`bed`): Gelände nur nach oben auf die Rampe (Straßenfläche der Rampe bzw. der Verbindung zwischen zwei Decks) über Straßenbreite + 0,6 m, dann Böschung 1 : 2, höchstens 8 m breit. Nichts hinter dem Anfang (am Deckende): Gelände unter der Brücke bleibt. Löcher, die viel tiefer liegen als das vom Löser gelesene Gelände unter der Straße (Fluss neben der Rampe), werden nicht aufgefüllt (Toleranz 2 m über der Rampenhöhe). Verbindungen, die in der Luft laufen (Höhe über Boden > 3,5 m), bekommen kein Bett.
+  2. *Platz am Brückenende* (`pad`): an jedem Ende, das am Boden aufliegt (und nicht von Treppen erreicht wird), ein ebenes Rechteck (Deckbreite + 2 m, 6 m lang, hinter dem Ende weg vom Deck) auf Höhe der Deckoberfläche, Auffüllen oder Abtragen. Außen fällt es als Böschung 1 : 2 (auffüllen) bzw. 1 : 1,5 (abtragen) bis 14 m ab; unter dem Deck klingt es binnen 1,5 m aus. Gelände, das viel weiter vom Wert unter dem Ende abweicht (Fluss darunter, Hügel darüber), bleibt.
+  3. *Tunneleinschnitt* (`cut`): vom Portal 60 m nach außen (gerade Verlängerung), nur nach unten auf die Straßenhöhe (am Portal der tiefste Wert des Geländes 6 bis 18 m davor, 12 m eben, dann höchstens 6 % Steigung oder dem Gelände folgend), Seiten 1 : 1,5 bis 24 m. Hinter dem Portal nichts: das Gelände über der Röhre bleibt. Das Portal der Bühne steht jetzt auf der Straßenhöhe des Einschnitts statt auf dem Gelände am Portal.
+  4. *Treppenenden* (`stairs`): an jedem Ende, das auf dem Boden endet (nicht an einem Deck), ein 3 m langer ebener Absatz auf der Höhe, die die Treppe dort hat (Boden oder Rampe), 5 m Böschung.
+- **Nach Position, nicht nach Pixel.** Jedes Pixel wird an Länge/Breite seiner Mitte gemessen (Meter um den Anker jeder Gruppe). Gleiche Orte ergeben so auf Nachbarkacheln und in jeder Zoomstufe dieselbe Form (getestet).
+- **Zoomstufen: ab z14.** Der Löser liest sein Gelände in z14 (etwa 3 m je Pixel in Berlin), Brücken werden erst ab Zoom 14,5 gebaut, und eine Straße ist 6 bis 10 m breit: In z13 ist ein Pixel 6 m (Berlin) bis 9,5 m (Äquator) groß: Ein Bett wäre ein bis zwei Pixel breit und Zufall. Kacheln unter z14 gehen unverändert hindurch, Nähte zu ihnen sind klein (die Formen sind Dezimeter bis wenige Meter hoch und laufen aus).
+- **Zeitfrage.**
+  - Pro meldet die Räume, für die gerade gelöst wird (`expect`, Kästen um die Brückenlinien, bei jeder neuen Eingabe). Eine Kachel in so einem Raum wartet höchstens 150 ms (`WAIT_MS`, parallel zum Laden der Rohkachel) und geht sonst ungeformt hinaus.
+  - Kommt ein Lauf (`set`, nicht bei fehlendem Gelände: dann auch kein Cache), werden die schon ausgelieferten Kacheln neu angefordert, die von einer neuen oder geänderten Gruppe berührt werden und sie noch nicht hatten (gleiche `id` und `sig` löst nichts aus). Das ist gezielt (`map.refreshTiles(quelle, kacheln)` auf Gelände- und Schattierungsquelle), entprellt über 300 ms und je Kachel einmal.
+  - Zweiter Besuch: Der Löser holt die Gruppen aus seinem Cache, die Formen stehen sofort im Speicher; eine neu geladene Kachel wird gleich geformt.
+- **Caches getrennt.** Eigenes Protokoll und eigene URL mit Formversion (`SHAPE_VERSION`, in `map/dem-urls.ts`): geformte und rohe Kacheln teilen weder MapLibres Kachelspeicher noch irgendeinen Browser-Cache. Beim Einschalten bekommen die Quellen `setTiles(geformt)`, beim Ausschalten wieder die alte URL; `composeStyle` nimmt die URL des Augenblicks (Basiskartenwechsel). Der Löser liest sein Gelände weiter direkt von Mapterhorn (`elevationTiles`), nie geformt (Test: nichts unter `src/pro` nennt das Protokoll).
+- **Kosten** (Test `ext/terrain-shaping.both.test.ts`, Liebknechtbrücke, 26 Formen): `shapeTile` 0,5–0,8 ms in z14, 1,5 ms in z15, 4,5 ms in z16. Dazu Dekodieren und PNG-Kodieren; alles zusammen im Worker, der Hauptthread kopiert nur die Kachelbytes.
+- **Liebknechtbrücke** (z16): Pads auf 33,7 bis 40,7 m (die meisten 36,6 bis 37,4 m); höchste Hebung 9,4 m (ein Fußweg, dessen Ende 4 m über dem Boden steht, mit langer Rampe zum Ufer), meist unter 1,5 m; tiefster Abtrag 2,0 m; etwa 7 000 Pixel verändert.
+- **Entfernt oder behalten.**
+  - *2.5D-Platten für Straßen am Boden*: **bleiben.** Die Formen heben nur das Gelände unter den Rampen und an den Enden; Straßen am Boden stehen auf dem gelesenen Gelände (`top = max(Boden + 0,12, Rampe)`), die flachen Linien würden also erst mit Phase 4 (Linien mit Höhenprofil) die Platten ersetzen. Ohne die Platten verschwänden außerdem die Kerbs, Pfeile und Zebrastreifen der Bühne, die flachen treten erst bei `roads.present()` zurück.
+  - *Tiefen-Zug zur Kamera*: **bleibt.** Er gleicht aus, dass die gezeichnete Kachel in der Detailstufe der Kamera liegt und der Löser in z14 liest; das ändert sich durch Formen nur in Streifen um die Brücken.
+  - *Gehweg auf Straßenhöhe ziehen* (`alignCompanions`): **bleibt**; das betrifft die Höhen der Decks untereinander, nicht das Gelände.
+- **Nicht gemacht**: Formen für Straßen am Boden ohne Rampe (sie liegen auf dem Gelände; ein geglättetes Bett quer zur Straße käme mit den Linien in Phase 4); geformte Kacheln, die MapLibre schon außerhalb des Bildes im Speicher hat, werden nicht neu angefordert (sie werden beim nächsten Laden geformt); Treppen, die nicht in der Straßennetz-Probe der Ebene stehen.
 
 ### Phase 4: Renderer (mit dem Fork)
 Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet die Bühne.**
@@ -223,7 +234,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
 | Phase 0 und 0b | klein | Fortschritt messbar; Fork-Entscheidung möglich |
 | Phase 1 (deterministisch lösen) | mittel | stabile Brücken weltweit, weniger Sonderregeln |
 | Phase 2 (Hinweis-Kacheln) ✓ | mittel | echte Höhen, wo OSM sie kennt |
-| Phase 3 (Gelände formen) | mittel | Rampen, Einschnitte und Straßen am Boden passen |
+| Phase 3 (Gelände formen) ✓ | mittel | Rampen, Einschnitte und Straßen am Boden passen |
 | Phase 4 (Renderer mit Fork, Tunnel-Mund) | mittel | Linien auf Decks und in Tunneln, deutlich weniger Dreiecke |
 | Phase 5 | offen | Optik |
 
