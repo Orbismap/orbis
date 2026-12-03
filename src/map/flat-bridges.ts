@@ -23,14 +23,24 @@ export function outsideDecks(isBridge: unknown[], footprint: Footprint): unknown
 }
 
 const IS_BRIDGE = ['==', ['get', 'brunnel'], 'bridge'];
-const isBridgeTest = (f: unknown) => JSON.stringify(f) === JSON.stringify(IS_BRIDGE) || JSON.stringify(f) === JSON.stringify(['==', 'brunnel', 'bridge']);
+const IS_TUNNEL = ['==', ['get', 'brunnel'], 'tunnel'];
+const isTest = (is: unknown[], kind: string) => (f: unknown) => JSON.stringify(f) === JSON.stringify(is) || JSON.stringify(f) === JSON.stringify(['==', 'brunnel', kind]);
+const isBridgeTest = isTest(IS_BRIDGE, 'bridge'), isTunnelTest = isTest(IS_TUNNEL, 'tunnel');
+const drawsOnly = (test: (f: unknown) => boolean) => (filter: unknown): boolean => {
+  if (!Array.isArray(filter)) return false;
+  if (test(filter)) return true;
+  return filter[0] === 'all' && filter.slice(1).some(test);
+};
 
 /** Does a layer draw nothing but bridges: its filter is the bridge test, or an `all` that has it among its parts. */
-export function drawsOnlyBridges(filter: unknown): boolean {
-  if (!Array.isArray(filter)) return false;
-  if (isBridgeTest(filter)) return true;
-  return filter[0] === 'all' && filter.slice(1).some(isBridgeTest);
-}
+export const drawsOnlyBridges = drawsOnly(isBridgeTest);
+/** The same for tunnels (`brunnel=tunnel`, the OSM `layer` below zero). */
+export const drawsOnlyTunnels = drawsOnly(isTunnelTest);
+
+/** the zoom from which the tunnel lines of Orbis Pro are drawn (the twins of the flat tunnel layers start there): below it the flat tunnels stay */
+export const TUNNEL_TWIN_ZOOM = 15;
+/** The tunnel cover as it counts at a zoom: none below TUNNEL_TWIN_ZOOM, where the lines are not drawn yet. */
+export const tunnelCoverAt = (zoom: number, cover: FlatCover | null): FlatCover | null => (cover && zoom >= TUNNEL_TWIN_ZOOM ? cover : null);
 
 /** the road layers of the basemap: lines and fills of the transportation layer */
 function roadLayers(ml: MlMap): { id: string; filter: unknown }[] {
@@ -49,10 +59,13 @@ const applied = new Map<string, { original: unknown; wrapped: string }>();
 /** the layers that are muted */
 const muted = new Set<string>();
 
-/** Leaves the covered bridges out of the road layers (muting what draws only bridges once the cover is complete); with null gives everything back. */
-export function setFlatBridgesHidden(ml: MlMap, cover: FlatCover | null): void {
+/**
+ * Leaves the covered bridges and tunnels out of the road layers (muting what draws only bridges, or only tunnels, once the cover is complete); with null gives
+ * everything back. `tunnels` is the tunnel cover AT THE ZOOM OF THE MAP (`tunnelCoverAt`).
+ */
+export function setFlatBridgesHidden(ml: MlMap, cover: FlatCover | null, tunnels: FlatCover | null = null): void {
   // the wrapped part is made once for all layers
-  const outside = cover ? outsideDecks(IS_BRIDGE, cover.footprint) : null;
+  const outside = [cover ? outsideDecks(IS_BRIDGE, cover.footprint) : null, tunnels ? outsideDecks(IS_TUNNEL, tunnels.footprint) : null].filter((f): f is unknown[] => !!f);
   const seen = new Set<string>();
   for (const { id, filter } of roadLayers(ml)) {
     seen.add(id);
@@ -60,12 +73,13 @@ export function setFlatBridgesHidden(ml: MlMap, cover: FlatCover | null): void {
     const mine = applied.get(id);
     // the filter the layer has of its own: the one we replaced, unless a style swap put another there
     const original = mine && mine.wrapped === now ? mine.original : filter;
-    const mute = !!cover && cover.complete && drawsOnlyBridges(original);
+    const mute = (!!cover && cover.complete && drawsOnlyBridges(original)) || (!!tunnels && tunnels.complete && drawsOnlyTunnels(original));
     // muting is asserted again on every call (a style swap may have brought the layer back unmuted), and taken back once
     if (mute || muted.has(id)) ml.setLayerMuted(id, mute);
     if (mute) muted.add(id); else muted.delete(id);
-    if (outside && !mute) {
-      const wrapped = original ? ['all', original, outside] : outside;
+    if (outside.length && !mute) {
+      const keep = outside.length === 1 ? outside[0]! : ['all', ...outside];
+      const wrapped = original ? ['all', original, keep] : keep;
       const text = JSON.stringify(wrapped);
       applied.set(id, { original, wrapped: text });
       if (text !== now) ml.setFilter(id, wrapped as never);

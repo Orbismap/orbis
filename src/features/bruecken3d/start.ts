@@ -1,7 +1,7 @@
 // Publishes the bridges and tunnels of the view while the layer `bruecken` runs it. The tiles are fetched here; decoding them, grouping their bridges
 // and selecting the groups of the view is done by the bridge index in a worker (`bridge-backend.ts`), so a scan costs the main thread next to nothing.
 import type { Map as MlMap } from 'maplibre-gl';
-import { bridgeGroupFootprints, bridgesChannel } from '../../ext/channels';
+import { bridgeGroupFootprints, bridgesChannel, tunnelFootprints } from '../../ext/channels';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { createBridgeBackend } from './bridge-backend';
 import { hash64, hintKey } from './groups';
@@ -31,7 +31,7 @@ export function startBridgeSource(ml: MlMap): () => void {
   let lastSig = '';
   let covered: Box | undefined;
   const clear = () => {
-    if (published) { published = false; lastSig = ''; covered = undefined; bridgesChannel.reset(); bridgeGroupFootprints.value = null; }
+    if (published) { published = false; lastSig = ''; covered = undefined; bridgesChannel.reset(); bridgeGroupFootprints.value = null; tunnelFootprints.value = null; }
   };
   const scan = async () => {
     timer = undefined;
@@ -61,13 +61,14 @@ export function startBridgeSource(ml: MlMap): () => void {
       }
       if (dead) return;
       const { shown } = r;
-      const sig = `${shown.length}:${hash64(shown.map((b) => `${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}|${b.area?.length ?? 0}${hintKey(b.hints)}`).join('\n'))}`;
+      const sig = `${shown.length}:${r.tunnelsWhole ? 1 : 0}:${hash64(shown.map((b) => `${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}|${b.area?.length ?? 0}${hintKey(b.hints)}`).join('\n'))}`;
       covered = box;
       if (published && sig === lastSig) return;
       lastSig = sig;
       published = true;
       // the footprints by group: the flat bridges of a group step aside once the extension has its deck lines on the map (`bridgesCovered`), never before
       bridgeGroupFootprints.value = { byGroup: new Map(Object.entries(r.byGroup)), whole: r.more.length === 0 };
+      tunnelFootprints.value = { byId: new Map(Object.entries(r.tunnels)), whole: r.tunnelsWhole };
       bridgesChannel.publish(() => shown);
     } finally {
       running = false;
@@ -85,5 +86,6 @@ export function startBridgeSource(ml: MlMap): () => void {
     backend.dispose();
     bridgesChannel.reset();
     bridgeGroupFootprints.value = null;
+    tunnelFootprints.value = null;
   };
 }

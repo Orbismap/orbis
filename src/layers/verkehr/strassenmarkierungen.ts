@@ -7,10 +7,10 @@
 //   `line-elevation-profile`) on the deck lines, and the flat bridges step aside once the twins are on screen (`bridgesCovered`).
 // Everything comes from the tiles (no extra requests): the tile rendering assumes the usual layout of each road class. Mapped
 // details from OpenStreetMap (stop lines, turn arrows, mapped crossings, lane counts) are not drawn for now.
-import { computed, effect } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification } from 'maplibre-gl';
 import { runParser } from '../../data/worker/pool';
-import { bridgeGroupFootprints, bridgesCovered, deckLines, roadsChannel } from '../../ext/channels';
+import { bridgeGroupFootprints, bridgesCovered, deckLines, roadsChannel, tunnelFootprints, tunnelsCovered } from '../../ext/channels';
 import { proEnabled } from '../../ext/licence';
 import { proAvailable } from '../../ext/loader';
 import type { RoadNetSample } from '../../ext/types';
@@ -20,9 +20,9 @@ import { StepHintSource } from '../../features/bruecken3d/step-hints';
 import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
-import { outsideDecks } from '../../map/flat-bridges';
+import { outsideDecks, TUNNEL_TWIN_ZOOM } from '../../map/flat-bridges';
 import { afterDrawn } from './deck-draw';
-import { coverOf, deckFeatures, deckTwin, labelFeatures, labelTwin } from './deck-twin';
+import { coverOf, coverOfTunnels, deckFeatures, deckTwin, labelFeatures, labelTwin } from './deck-twin';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type MarkFC, type RawRoad, type RoadFC } from '../../render/roadnet';
@@ -149,6 +149,8 @@ export default defineLayer({
     const specs: LayerSpecification[] = [];
     /** layers that draw bridges flat on the ground: where Orbis Pro has the lines of the decks on the map (`bridgesCovered`) they leave out the `br` features there */
     const flatBridge = new Map<string, Expr | undefined>();
+    /** flat tunnel layers (level -1): they step aside from zoom 15 where Pro has the tunnel lines on screen (`tunnelsCovered`) */
+    const flatTunnel = new Map<string, Expr | undefined>();
     /** the twins of those layers, for the lines of the decks (only while Pro's 3D bridges are on, see `stopDeck`) */
     const twins: LayerSpecification[] = [];
     const deckRoads = `${ctx.id}.deck-roads`, deckMarks = `${ctx.id}.deck-marks`, deckLabels = `${ctx.id}.deck-labels`;
@@ -157,6 +159,10 @@ export default defineLayer({
       w?: [Num, number?]; off?: Num; fade: [number, number, number]; dash?: [number, number]; filter?: Expr; bridge?: boolean;
       /** a layer of the deck lines only (no flat layer): `source` is one of the twin sources */
       deckOnly?: boolean;
+      /** a flat tunnel layer: it gets a twin whose road runs under the terrain, and steps aside from zoom 15 once that is drawn */
+      tunnel?: boolean;
+      /** a flat layer that gets a twin on the deck lines (the dashes of the steps), without stepping aside by itself */
+      twin?: boolean;
     }) => {
       const full = `${ctx.id}.${id}`;
       const type = (spec.type as string) ?? 'line';
@@ -169,8 +175,10 @@ export default defineLayer({
       if (o.deckOnly) twins.push(made);
       else specs.push(made);
       if (o.bridge) flatBridge.set(full, o.filter);
-      // the twin of a flat bridge line: the same layer on the deck lines, with the profile (width, opacity and latitude follow the flat layer's)
-      const twin = o.bridge && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }) : null;
+      if (o.tunnel) flatTunnel.set(full, o.filter);
+      // the twin of a flat bridge line: the same layer on the deck lines, with the profile (width, opacity and latitude follow the flat layer's). A tunnel's road is drawn
+      // by the fork's underground pass, never hidden by the terrain over it, dimmed by the layer's own opacity (0.55)
+      const twin = (o.bridge || o.tunnel || o.twin) && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }, o.tunnel ? { 'line-depth-occlusion-factor': 1 } : undefined) : null;
       if (twin) {
         twins.push(twin);
         fades.set(twin.id, fades.get(full)!);
@@ -205,10 +213,10 @@ export default defineLayer({
     const netLevel = (L: (typeof LEVELS)[number]) => {
       const lvl = L.lv === 0 ? all(lvIs(0), notPath) : lvIs(L.lv); // ground footways are drawn below the roads; bridge and tunnel levels carry their own
       if (L.lv >= 1) add(`net.${L.id}.case`, { source: kerbs, type: 'fill', minzoom: 15, paint: { 'fill-color': ['get', 'c'], 'fill-antialias': true } }, { filter: lvIs(L.lv), fade: [15.2, 16, 1], bridge: true });
-      else add(`net.${L.id}.case`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.kerb } }, { filter: lvl, w: [['+', ['get', 'w'], L.kw] as unknown as Expr], fade: [15.2, 16, 0.9 * L.a] });
+      else add(`net.${L.id}.case`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.kerb } }, { filter: lvl, w: [['+', ['get', 'w'], L.kw] as unknown as Expr], fade: [15.2, 16, 0.9 * L.a], tunnel: L.lv < 0 });
       // the kerb of a bridge on the deck lines: the carriageway's band (0.7 m each side, as the flat kerb polygon and the deck had it), under the surface
       if (L.lv >= 1) add(`net.${L.id}.case.deck`, { source: deckRoads, minzoom: 15, layout: sorted, paint: { 'line-color': L.kerb } }, { filter: all(lvIs(L.lv), notPath), w: [['+', ['get', 'w'], 1.4] as unknown as Expr], fade: [15.2, 16, 1], deckOnly: true });
-      add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a], bridge: L.lv >= 1 });
+      add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a], bridge: L.lv >= 1, tunnel: L.lv < 0 });
       if (!L.marks) return;
       for (const [m, [d, g]] of Object.entries(MID)) {
         add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], dash: [d / MID_W, g / MID_W], fade: [16.4, 17, 0.75], bridge: L.lv >= 1 });
@@ -217,7 +225,7 @@ export default defineLayer({
     // footways and cycle ways lie UNDER the roads (a mapped crossing then shows as the road, not as a pale bar across it)
     const pathLayer = () => {
       add('net.paths', { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': surfColour(FOOT) } }, { filter: all(isPath, lvIs(0)), w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, 0.95] });
-      add('net.steps', { source: roads, minzoom: 16, layout: { 'line-cap': 'butt' }, paint: { 'line-color': STEPS } }, { filter: all(['==', ['get', 'cls'], 'steps'] as unknown as Expr, lvIs(0)), w: [['get', 'w'] as unknown as Expr], dash: [0.2, 0.2], fade: [16, 16.8, 0.9] });
+      add('net.steps', { source: roads, minzoom: 16, layout: { 'line-cap': 'butt' }, paint: { 'line-color': STEPS } }, { filter: all(['==', ['get', 'cls'], 'steps'] as unknown as Expr, lvIs(0)), w: [['get', 'w'] as unknown as Expr], dash: [0.2, 0.2], fade: [16, 16.8, 0.9], twin: true });
     };
     netLevel(LEVELS[0]!);
     pathLayer();
@@ -251,6 +259,23 @@ export default defineLayer({
       const covered = bridgesCovered.value;
       const outside = covered ? (outsideDecks(['==', ['get', 'br'], 1], covered.footprint) as unknown as Expr) : null;
       for (const [id, own] of flatBridge) if (ml.getLayer(id)) ml.setFilter(id, (outside ? (own ? all(own, outside) : outside) : own ?? null) as never);
+    });
+    // the flat tunnels likewise, from zoom 15 on (where the twins are drawn): a layer that draws only tunnels is muted once every tunnel of the view is covered, else its
+    // filter leaves out the tunnels within the corridors of the covered ones
+    const tunnelZoom = signal(ml.getZoom() >= TUNNEL_TWIN_ZOOM);
+    const onTunnelZoom = () => { tunnelZoom.value = ml.getZoom() >= TUNNEL_TWIN_ZOOM; };
+    ml.on('zoom', onTunnelZoom);
+    const mutedTunnels = new Set<string>();
+    const IS_TUNNEL: Expr = ['==', ['get', 'lv'], -1] as unknown as Expr;
+    const stopTunnels = effect(() => {
+      const covered = tunnelZoom.value ? tunnelsCovered.value : null;
+      const outside = covered && !covered.complete ? (outsideDecks(IS_TUNNEL, covered.footprint) as unknown as Expr) : null;
+      for (const [id, own] of flatTunnel) {
+        if (!ml.getLayer(id)) continue;
+        const mute = !!covered?.complete;
+        if (mute !== mutedTunnels.has(id)) { ml.setLayerMuted(id, mute); if (mute) mutedTunnels.add(id); else mutedTunnels.delete(id); }
+        ml.setFilter(id, (outside ? (own ? all(own, outside) : outside) : own ?? null) as never);
+      }
     });
     const ids = specs.map((s) => s.id);
     // Orbis Pro stands the steps in 3D (`roadsChannel.presented`): the flat dashes of the steps step aside. The streets themselves stay flat, on the shaped terrain.
@@ -349,11 +374,12 @@ export default defineLayer({
     const stopDeck = effect(() => {
       const lines = want3d.value ? deckLines.value : null;
       const footprints = bridgeGroupFootprints.value;
-      if (!lines) { disableTwins(); bridgesCovered.value = null; return; }
+      const tunnels = tunnelFootprints.value;
+      if (!lines) { disableTwins(); bridgesCovered.value = null; tunnelsCovered.value = null; return; }
       enableTwins();
       if (lines === lastLines) {
         // the same lines, other corridors (the view moved): they are on screen already
-        if (drawnLines === lines) bridgesCovered.value = coverOf(lines, footprints);
+        if (drawnLines === lines) { bridgesCovered.value = coverOf(lines, footprints); tunnelsCovered.value = coverOfTunnels(lines, tunnels); }
         return;
       }
       lastLines = lines;
@@ -368,6 +394,7 @@ export default defineLayer({
         cancelDraw = undefined;
         drawnLines = lines;
         bridgesCovered.value = coverOf(lines, bridgeGroupFootprints.peek());
+        tunnelsCovered.value = coverOfTunnels(lines, tunnelFootprints.peek());
       });
     });
 
@@ -491,6 +518,6 @@ export default defineLayer({
       }
     };
     const stopOpacity = effect(() => applyOpacity(ctx.opacity.value));
-    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopDeck(); disableTwins(); bridgesCovered.value = null; ml.off('moveend', onLabelsMove); stopBridgeSource?.(); stopListener(); stopD3(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
+    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopDeck(); stopTunnels(); ml.off('zoom', onTunnelZoom); disableTwins(); bridgesCovered.value = null; tunnelsCovered.value = null; ml.off('moveend', onLabelsMove); stopBridgeSource?.(); stopListener(); stopD3(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
   },
 });

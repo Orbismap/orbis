@@ -20,9 +20,8 @@ export { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacin
 // Two meshes in metres around one origin: what casts shadows (decks, piers, ramp walls, portals) and the steps (they lie on the ground, cast none).
 // The heights in the mesh are the real heights of the terrain model; the vertex shader multiplies them by the exaggeration of the moment, so
 // the decks move with the terrain when the camera tilts, without a rebuild; without terrain it draws them over the flat map as high as they
-// stand over their ground. The stage draws in the depth range MapLibre keeps for its 3D layers (`Stage.render`), the volumes need no pull towards
-// the camera any more; only the steps, which lie on the terrain drawn at the camera's detail (a metre or two off the ground read here, `ground.ts`),
-// are pulled by a metre or two (the same pixels, a nearer depth) until their dashes are lines of the map too (docs/BRUECKEN-PLAN.md, Phase 4b).
+// stand over their ground. The stage draws in the depth range MapLibre keeps for its 3D layers (`Stage.render`): nothing here is pulled towards the camera
+// (the steps' dashes are lines of the map with the flight's profile, `roads.ts` `stairProfile`).
 
 /** a build that lacked an elevation tile tries again after this long (ms) */
 const RETRY_MS = 8000;
@@ -37,23 +36,17 @@ const DEFAULT_ROADS: Record<'dark' | 'light', RoadColours> = {
   light: { asphalt: '#8b9099', mark: '#f8f6f2', foot: '#d8d2c8', cycle: '#a3c7b2', kerb: '#70757e', bridgeKerb: '#5f646d' },
 };
 
-/** how far the steps are pulled towards the camera (m, and a share of its distance): the terrain drawn is that much off the ground read */
-const PULL_M = 1.5;
-const PULL_SHARE = 0.004;
-
-interface HeightUniforms { uEx: { value: number }; uEye: { value: THREE.Vector3 } }
-/** Heights by the exaggeration (or over the flat map, by the ground under each point: attribute `gnd`); `pull`: towards the camera, see above. */
-function heightPatch(material: THREE.Material, u: HeightUniforms, pull: boolean) {
+interface HeightUniforms { uEx: { value: number } }
+/** Heights by the exaggeration (or over the flat map, by the ground under each point: attribute `gnd`). */
+function heightPatch(material: THREE.Material, u: HeightUniforms) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uEx = u.uEx;
-    shader.uniforms.uEye = u.uEye;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uEx;\nuniform vec3 uEye;\nattribute float gnd;')
+      .replace('#include <common>', '#include <common>\nuniform float uEx;\nattribute float gnd;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      transformed.z = uEx > 0.0 ? position.z * uEx : position.z - gnd;
-      ${pull ? `{ vec3 toEye = uEye - transformed; float d = length(toEye); transformed += toEye * (min(0.5 * d, ${PULL_M.toFixed(2)} + ${PULL_SHARE} * d) / max(d, 0.001)); }` : ''}`);
+      transformed.z = uEx > 0.0 ? position.z * uEx : position.z - gnd;`);
   };
-  material.customProgramCacheKey = () => (pull ? 'streets-height-pull' : 'streets-height');
+  material.customProgramCacheKey = () => 'streets-height';
 }
 
 /** [west, south, east, north] of a line, some 60 m wider on every side (the ramps and cuttings reach beyond the line) */
@@ -87,9 +80,7 @@ export class BrueckenPart implements StagePart {
   /** the newest request: an answer for an older one is dropped */
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private height: HeightUniforms = { uEx: { value: 1 }, uEye: { value: new THREE.Vector3() } };
-  private toLocal = new THREE.Matrix4();
-  private eye = new THREE.Vector4();
+  private height: HeightUniforms = { uEx: { value: 1 } };
   /** the streets of the view (the network of the road markings): the steps in it are built; null: none */
   private net: RoadNetSample | null = null;
   private last: Partial<SceneStats> = {};
@@ -101,16 +92,12 @@ export class BrueckenPart implements StagePart {
 
   constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS, private elevationTiles = 'https://tiles.mapterhorn.com', private shaping?: TerrainShaping, private deck?: { set(lines: DeckLines | null): void }) {
     // the colours are stored at half their value (16 bits): the lit tops go over 1 (palette's TOP_GAIN), the material doubles them again
-    const lambert = (pull: boolean) => {
-      const m = new THREE.MeshLambertMaterial({ color: new THREE.Color(2, 2, 2), vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-      heightPatch(m, this.height, pull);
-      return m;
-    };
-    const material = lambert(false), stepsMaterial = lambert(true);
+    const material = new THREE.MeshLambertMaterial({ color: new THREE.Color(2, 2, 2), vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    heightPatch(material, this.height);
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    heightPatch(depth, this.height, false);
+    heightPatch(depth, this.height);
     const mesh = (cast: boolean) => {
-      const m = new THREE.Mesh(new THREE.BufferGeometry(), cast ? material : stepsMaterial);
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), material);
       m.customDepthMaterial = depth;
       m.matrixAutoUpdate = false;
       m.frustumCulled = false;
@@ -244,10 +231,6 @@ export class BrueckenPart implements StagePart {
     if (hide) return false;
     this.height.uEx.value = exaggeration(this.map);
     frame.place(this.matrix, lng + 360 * Math.round((this.map.getCenter().lng - lng) / 360), lat, 0);
-    // the camera in the mesh's own metres: the point that projects to w = 0
-    this.toLocal.multiplyMatrices(frame.proj, this.matrix).invert();
-    this.eye.set(0, 0, 1, 0).applyMatrix4(this.toLocal);
-    if (Math.abs(this.eye.w) > 1e-12) this.height.uEye.value.set(this.eye.x / this.eye.w, this.eye.y / this.eye.w, this.eye.z / this.eye.w);
     for (const m of [this.structures, this.streetsMesh]) { m.matrix.copy(this.matrix); m.matrixWorldNeedsUpdate = true; }
     this.drawn = true;
     return false;
@@ -270,6 +253,6 @@ export class BrueckenPart implements StagePart {
     this.deck?.set(null);
     this.worker?.terminate();
     for (const m of [this.structures, this.streetsMesh]) m.geometry.dispose();
-    for (const m of [this.structures, this.streetsMesh]) (m.material as THREE.Material).dispose();
+    (this.structures.material as THREE.Material).dispose();
   }
 }

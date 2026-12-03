@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { decodeProfile, toGrid } from '../../ext/profile-codec';
 import type { DeckLine, DeckLines } from '../../ext/types';
 import { afterDrawn, DRAWN_TIMEOUT_MS, type DrawnHooks } from './deck-draw';
-import { coverOf, deckFeatures, deckTwin, densifyLine, ELEVATION_PROP, labelFeatures, labelProfile, labelTwin } from './deck-twin';
+import { coverOf, coverOfTunnels, deckFeatures, deckRuns, deckTwin, densifyLine, ELEVATION_PROP, labelFeatures, labelProfile, labelTwin } from './deck-twin';
 
 const line = (o: Partial<DeckLine> = {}): DeckLine => ({ id: 'p1', group: 'g1', line: [[13.4, 52.5], [13.4003, 52.5], [13.4006, 52.5]], z: [30, 32, 34], kind: 'road', width: 7, mid: 'a', level: 1, ...o });
-const lines = (...l: DeckLine[]): DeckLines => ({ lines: l, groups: [...new Set(l.map((x) => x.group))] });
+const lines = (...l: DeckLine[]): DeckLines => ({ lines: l, groups: [...new Set(l.map((x) => x.group))], tunnels: [] });
 
 describe('deckFeatures', () => {
   it('has a road feature per line with the properties of the flat roads, and the profile that is the line with its heights', () => {
@@ -27,6 +27,16 @@ describe('deckFeatures', () => {
   it('is empty without lines', () => {
     expect(deckFeatures(null).roads.features).toEqual([]);
   });
+  it('has a tunnel as level -1 off the bridges, and a flight of steps as steps on the ground, each with its profile', () => {
+    const { roads, marks } = deckFeatures(lines(line({ id: 't', level: -1, mid: '', z: [100, 98, 96] }), line({ id: 's', kind: 'steps', level: 0, width: 2.5, mid: '', z: [10, 11, 12] })));
+    expect(roads.features[0]!.properties).toMatchObject({ lv: -1, br: 0, pth: 0, cls: 'primary' });
+    expect(roads.features[1]!.properties).toMatchObject({ lv: 0, br: 0, pth: 1, cls: 'steps', w: 2.5 });
+    expect(marks.features).toHaveLength(0);
+    expect(decodeProfile(roads.features[0]!.properties[ELEVATION_PROP] as string)[0]!.points.map((p) => p.z)).toEqual([100, 98, 96]);
+  });
+  it('lets only decks carry the heights of a bridge label', () => {
+    expect(deckRuns(lines(line({ id: 'b' }), line({ id: 't', level: -1 }), line({ id: 's', kind: 'steps', level: 0 })))).toHaveLength(1);
+  });
 });
 
 describe('deckTwin: the same layer on the deck lines', () => {
@@ -44,6 +54,10 @@ describe('deckTwin: the same layer on the deck lines', () => {
     expect(id).toBe('strassenmarkierungen.net.b.surf.deck');
     expect(source).toBe('strassenmarkierungen.deck-roads');
     expect(layout).toEqual({ ...(ownLayout as object), 'line-elevation-profile': ['get', ELEVATION_PROP] });
+  });
+  it('adds only the paint it is given (the tunnel twins: never hidden by the terrain over them)', () => {
+    const twin = deckTwin(spec, sources, { 'line-depth-occlusion-factor': 1 })! as unknown as { paint: Record<string, unknown> };
+    expect(twin.paint).toEqual({ ...(spec as unknown as { paint: object }).paint, 'line-depth-occlusion-factor': 1 });
   });
   it('does not change the layer it is made from', () => {
     const before = JSON.stringify(spec);
@@ -176,5 +190,20 @@ describe('afterDrawn: the flat bridges step aside after the lines are on screen'
     c2();
     q.frame();
     expect(k).toBe(0);
+  });
+});
+
+
+describe('coverOfTunnels', () => {
+  const fp = [[[[13, 52], [13.1, 52], [13.1, 52.1], [13, 52]]]];
+  const tl = (...ids: string[]): DeckLines => ({ lines: [], groups: [], tunnels: ids });
+  it('covers the tunnels that have a line, and is complete when all of the view do and none was left out', () => {
+    const f = { byId: new Map([['a', fp], ['b', fp]]), whole: true };
+    expect(coverOfTunnels(tl('a', 'b'), f)).toMatchObject({ complete: true });
+    expect(coverOfTunnels(tl('a'), f)).toMatchObject({ complete: false });
+    expect(coverOfTunnels(tl('a', 'b'), { ...f, whole: false })).toMatchObject({ complete: false });
+    expect(coverOfTunnels(tl('x'), f)).toBeNull();
+    expect(coverOfTunnels(null, f)).toBeNull();
+    expect(coverOfTunnels(tl('a'), null)).toBeNull();
   });
 });

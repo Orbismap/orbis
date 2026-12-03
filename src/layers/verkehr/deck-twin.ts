@@ -23,9 +23,10 @@ export function deckFeatures(lines: DeckLines | null): { roads: Fc; marks: Fc } 
   for (const l of lines?.lines ?? []) {
     const profile = lineProfile(l.line, l.z);
     if (!profile) continue;
-    const path = l.kind === 'path';
-    const base = { lv: l.level, br: 1 };
-    roads.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, cls: path ? 'foot' : 'primary', rank: path ? 0 : 5, w: l.width, mid: '', ow: 0, pth: path ? 1 : 0, [ELEVATION_PROP]: profile } });
+    const steps = l.kind === 'steps', path = l.kind === 'path' || steps;
+    // `br`: on a bridge (the flat bridge layers read it); a tunnel (level -1) and steps (level 0) are not
+    const base = { lv: l.level, br: l.level >= 1 ? 1 : 0 };
+    roads.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, cls: steps ? 'steps' : path ? 'foot' : 'primary', rank: path ? 0 : 5, w: l.width, mid: '', ow: 0, pth: path ? 1 : 0, [ELEVATION_PROP]: profile } });
     if (l.mid) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, mid: l.mid, [ELEVATION_PROP]: profile } });
   }
   return { roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
@@ -35,11 +36,11 @@ export function deckFeatures(lines: DeckLines | null): { roads: Fc; marks: Fc } 
  * The twin of a flat line layer: the same spec (paint, layout, filter, zoom range) on another source and with the profile of the feature; its id is the
  * flat layer's with `.deck`. Null for a layer that is not a line, or that reads a source without a twin.
  */
-export function deckTwin(spec: LayerSpecification, sources: Readonly<Record<string, string>>): LayerSpecification | null {
+export function deckTwin(spec: LayerSpecification, sources: Readonly<Record<string, string>>, paint?: Readonly<Record<string, unknown>>): LayerSpecification | null {
   if (spec.type !== 'line') return null;
   const source = sources[spec.source as string];
   if (!source) return null;
-  return { ...spec, id: `${spec.id}.deck`, source, layout: { ...(spec.layout as object), 'line-elevation-profile': ELEVATION } } as unknown as LayerSpecification;
+  return { ...spec, id: `${spec.id}.deck`, source, layout: { ...(spec.layout as object), 'line-elevation-profile': ELEVATION }, ...(paint ? { paint: { ...(spec.paint as object), ...paint } } : {}) } as unknown as LayerSpecification;
 }
 
 /** The twin of a road label layer of the basemap (`transportation_name`): the same label, on the features of `source` (which carry the label's properties and a profile). */
@@ -62,6 +63,19 @@ export function coverOf(lines: DeckLines | null, footprints: { byGroup: Readonly
   for (const [g, f] of footprints.byGroup) if (have.has(g)) footprint.push(...f);
   if (!footprint.length) return null;
   return { footprint, complete: footprints.whole && [...footprints.byGroup.keys()].every((g) => have.has(g)) };
+}
+
+/**
+ * Which flat tunnels step aside, from the tunnels the extension has lines of and the corridors of the tunnels the base published: the corridors of the covered
+ * tunnels, and whether that is every tunnel of the view (`complete`: nothing is left out, that the extension does not model: whole layers may then be muted).
+ */
+export function coverOfTunnels(lines: DeckLines | null, footprints: { byId: ReadonlyMap<string, Coords>; whole: boolean } | null): { footprint: Coords; complete: boolean } | null {
+  if (!lines || !footprints) return null;
+  const have = new Set(lines.tunnels);
+  const footprint: Coords = [];
+  for (const [id, f] of footprints.byId) if (have.has(id)) footprint.push(...f);
+  if (!footprint.length) return null;
+  return { footprint, complete: footprints.whole && [...footprints.byId.keys()].every((id) => have.has(id)) };
 }
 
 /** the line with points added so that none is further than `stepM` metres from the next (straight between them) */
@@ -94,8 +108,8 @@ export function labelProfile(line: readonly (readonly [number, number])[], heigh
 /** how far from a deck line a label's point may be and still sit on the deck (m) */
 const LABEL_REACH_M = 12;
 
-/** The deck lines as runs of the codec (heights read straight off them). */
-export const deckRuns = (lines: DeckLines): ProfileRun[] => lines.lines.map((l) => ({ points: l.line.map(([lng, lat], i) => ({ lng, lat, z: l.z[i]! })) }));
+/** The lines of the decks as runs of the codec (heights read straight off them; a tunnel's and a flight's lines are no deck). */
+export const deckRuns = (lines: DeckLines): ProfileRun[] => lines.lines.filter((l) => l.level >= 1).map((l) => ({ points: l.line.map(([lng, lat], i) => ({ lng, lat, z: l.z[i]! })) }));
 
 type LabelIn = { geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> | null };
 

@@ -4,7 +4,7 @@
 //
 // One line per piece, the ramps up to it included: the ramp on the road beyond a raised end is part of the same line, so the profile is one run with no
 // jump where the road meets the deck. A link between two decks (a short stretch of road between two bridges) belongs to the first piece that built it.
-import type { DeckLine, DeckLines } from '../../ext/types';
+import type { BridgeSample, DeckLine, DeckLines } from '../../ext/types';
 import type { XY } from './deck';
 import type { Piece } from './scene';
 
@@ -43,6 +43,24 @@ export function pieceRun(pc: Pick<Piece, 'p' | 'z'>, tails: readonly Tail[]): { 
   return { p, z };
 }
 
+/** a run in local metres as a line on the profile's grid: the vertices snapped, vertices that fall together one (the higher height wins: a ramp meeting the deck) */
+export function snapRun(p: readonly XY[], z: readonly number[], fromLocal: (p: XY) => [number, number]): { line: [number, number][]; z: number[] } {
+  const line: [number, number][] = [], heights: number[] = [];
+  p.forEach((q, i) => {
+    const [lng, lat] = fromLocal(q);
+    const c: [number, number] = [snap(lng), snap(lat)];
+    const before = line[line.length - 1];
+    if (before && Math.hypot((c[0] - before[0]) * 111_200 * Math.cos((c[1] * Math.PI) / 180), (c[1] - before[1]) * 111_200) < SAME_M) {
+      // the same place twice: the higher surface is the deck's (a ramp meeting it)
+      heights[heights.length - 1] = Math.max(heights[heights.length - 1]!, z[i]!);
+      return;
+    }
+    line.push(c);
+    heights.push(z[i]!);
+  });
+  return { line, z: heights };
+}
+
 /**
  * The lines of a build: one for every road or footway piece (a railway is not drawn by the map), with the ramps it has in `tails` (by piece index).
  * `fromLocal`: local metres to [lng, lat]. The vertices are snapped to the 1e-7 degree grid of the profile.
@@ -52,24 +70,25 @@ export function deckLines(pieces: readonly Piece[], tails: ReadonlyMap<number, r
   pieces.forEach((pc, k) => {
     if (pc.b.kind === 'rail') return;
     const run = pieceRun(pc, tails.get(k) ?? []);
-    const line: [number, number][] = [], heights: number[] = [];
-    run.p.forEach((q, i) => {
-      const [lng, lat] = fromLocal(q);
-      const c: [number, number] = [snap(lng), snap(lat)];
-      const before = line[line.length - 1];
-      if (before && Math.hypot((c[0] - before[0]) * 111_200 * Math.cos((c[1] * Math.PI) / 180), (c[1] - before[1]) * 111_200) < SAME_M) {
-        // the same place twice: the higher surface is the deck's (a ramp meeting it)
-        heights[heights.length - 1] = Math.max(heights[heights.length - 1]!, run.z[i]!);
-        return;
-      }
-      line.push(c);
-      heights.push(run.z[i]!);
-    });
+    const { line, z } = snapRun(run.p, run.z, fromLocal);
     if (line.length < 2) return;
     lines.push({
-      id: pc.b.id, group: pc.b.group, line, z: heights, kind: pc.b.kind === 'path' ? 'path' : 'road', width: pc.b.widthM, mid: pc.b.kind === 'road' ? pc.b.mid : '', level: levelOfLayer(pc.b.layer),
+      id: pc.b.id, group: pc.b.group, line, z, kind: pc.b.kind === 'path' ? 'path' : 'road', width: pc.b.widthM, mid: pc.b.kind === 'road' ? pc.b.mid : '', level: levelOfLayer(pc.b.layer),
     });
   });
   const groups = [...new Set(pieces.map((pc) => pc.b.group))].sort();
-  return { lines, groups };
+  return { lines, groups, tunnels: [] };
+}
+
+/** The line of a tunnel's road (level -1): from portal to portal under the terrain, null for a railway (the map draws none) or a line too short to carry a profile. */
+export function tunnelLine(b: Pick<BridgeSample, 'id' | 'group' | 'kind' | 'widthM'>, p: readonly XY[], z: readonly number[], fromLocal: (p: XY) => [number, number]): DeckLine | null {
+  if (b.kind === 'rail') return null;
+  const { line, z: heights } = snapRun(p, z, fromLocal);
+  return line.length < 2 ? null : { id: b.id, group: b.group, line, z: heights, kind: 'road', width: b.widthM, mid: '', level: -1 };
+}
+
+/** The line of a flight of steps (level 0) on its treads: `z` at every vertex of `p`. */
+export function stepsLine(id: string, width: number, p: readonly XY[], z: readonly number[], fromLocal: (p: XY) => [number, number]): DeckLine | null {
+  const { line, z: heights } = snapRun(p, z, fromLocal);
+  return line.length < 2 ? null : { id, group: '', line, z: heights, kind: 'steps', width, mid: '', level: 0 };
 }

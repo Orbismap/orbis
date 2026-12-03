@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { drawsOnlyBridges, setFlatBridgesHidden, setFlatLabelsClipped, type FlatCover } from './flat-bridges';
+import { drawsOnlyBridges, drawsOnlyTunnels, setFlatBridgesHidden, setFlatLabelsClipped, TUNNEL_TWIN_ZOOM, tunnelCoverAt, type FlatCover } from './flat-bridges';
 
 function fakeMap(layers: Record<string, unknown>[]) {
   const calls: string[] = [];
@@ -135,5 +135,53 @@ describe('setFlatLabelsClipped', () => {
     expect(calls.slice(-1)).toEqual(['clip road-label off']);
     setFlatLabelsClipped(ml, null);
     expect(calls).toHaveLength(2);
+  });
+});
+
+
+describe('flat tunnels', () => {
+  const TUNNEL = ['==', ['get', 'brunnel'], 'tunnel'];
+  it('knows the layers that draw only tunnels', () => {
+    expect(drawsOnlyTunnels(TUNNEL)).toBe(true);
+    expect(drawsOnlyTunnels(['all', ['==', 'brunnel', 'tunnel'], ['==', 'class', 'minor']])).toBe(true);
+    expect(drawsOnlyTunnels(['==', ['get', 'brunnel'], 'bridge'])).toBe(false);
+    expect(drawsOnlyTunnels(undefined)).toBe(false);
+  });
+  it('counts the tunnel cover only from zoom 15: 14.9 leaves the flat tunnels alone, 15 steps them aside', () => {
+    expect(TUNNEL_TWIN_ZOOM).toBe(15);
+    expect(tunnelCoverAt(14.9, whole)).toBeNull();
+    expect(tunnelCoverAt(14.99, whole)).toBeNull();
+    expect(tunnelCoverAt(15, whole)).toBe(whole);
+    expect(tunnelCoverAt(17, null)).toBeNull();
+  });
+  it('mutes a layer that draws only tunnels once all are covered, filters it before, and gives both back', () => {
+    const layers = [road('tunnel-street', TUNNEL), road('road-street', ['==', ['get', 'class'], 'minor'])];
+    const { ml, calls } = fakeMap(layers);
+    setFlatBridgesHidden(ml, null, tunnelCoverAt(14.9, whole));
+    expect(calls).toEqual([]);
+    setFlatBridgesHidden(ml, null, tunnelCoverAt(15, part));
+    expect(JSON.stringify(layers[0]!.filter)).toContain('within');
+    expect(JSON.stringify(layers[1]!.filter)).toContain('"tunnel"');
+    expect(calls.some((c) => c.startsWith('mute'))).toBe(false);
+    setFlatBridgesHidden(ml, null, tunnelCoverAt(15, whole));
+    expect(calls).toContain('mute tunnel-street');
+    expect(calls).not.toContain('mute road-street');
+    setFlatBridgesHidden(ml, null, null);
+    expect(calls).toContain('unmute tunnel-street');
+    expect(layers[0]!.filter).toEqual(TUNNEL);
+    expect(layers[1]!.filter).toEqual(['==', ['get', 'class'], 'minor']);
+  });
+  it('combines both covers in one filter without wrapping twice, and takes them back', () => {
+    const own = ['==', ['get', 'class'], 'minor'];
+    const layers = [road('road-street', own)];
+    const { ml } = fakeMap(layers);
+    setFlatBridgesHidden(ml, part, part);
+    const first = JSON.stringify(layers[0]!.filter);
+    setFlatBridgesHidden(ml, part, part);
+    expect(JSON.stringify(layers[0]!.filter)).toBe(first);
+    expect(first).toContain('bridge');
+    expect(first).toContain('tunnel');
+    setFlatBridgesHidden(ml, null, null);
+    expect(layers[0]!.filter).toEqual(own);
   });
 });

@@ -1,7 +1,7 @@
 // The layer with Orbis Pro's deck lines: twins derived from the flat bridge layers, nothing at all while the 3D option is off.
 import { signal } from '@preact/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bridgeGroupFootprints, bridgesCovered, deckLines } from '../../ext/channels';
+import { bridgeGroupFootprints, bridgesCovered, deckLines, tunnelFootprints, tunnelsCovered } from '../../ext/channels';
 import type { DeckLines } from '../../ext/types';
 
 const pro = vi.hoisted(() => ({ on: null as unknown as { value: boolean } }));
@@ -26,7 +26,7 @@ function rig(d3: boolean) {
     getSource: (id: string) => (sources.has(id) ? { setData: (d: unknown) => { sources.set(id, d); log.push(`data ${id}`); } } : undefined),
     isSourceLoaded: () => true,
     setFilter(id: string, f: unknown) { const l = layers.find((x) => x.id === id); if (l) l.filter = f; },
-    setLayoutProperty() {}, setPaintProperty() {},
+    setLayoutProperty() {}, setPaintProperty() {}, setLayerMuted(id: string, m: boolean) { log.push(`${m ? 'mute' : 'unmute'} ${id}`); },
     moveLayer(id: string, before: string) { const i = layers.findIndex((l) => l.id === id); const [l] = layers.splice(i, 1); layers.splice(layers.findIndex((x) => x.id === before), 0, l!); log.push(`move ${id}`); },
     getStyle: () => ({ layers }), querySourceFeatures: () => [],
   };
@@ -40,9 +40,9 @@ function rig(d3: boolean) {
   const handle = (layer as unknown as { mount(c: unknown): { destroy(): void } }).mount(ctx);
   return { layers, sources, log, handle, ctx };
 }
-const DECK: DeckLines = { lines: [{ id: 'p', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 31], kind: 'road', width: 7, mid: 'a', level: 1 }], groups: ['g'] };
+const DECK: DeckLines = { lines: [{ id: 'p', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 31], kind: 'road', width: 7, mid: 'a', level: 1 }], groups: ['g'], tunnels: [] };
 
-beforeEach(() => { vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16)); pro.on.value = true; deckLines.value = null; bridgesCovered.value = null; bridgeGroupFootprints.value = null; });
+beforeEach(() => { vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16)); pro.on.value = true; deckLines.value = null; bridgesCovered.value = null; bridgeGroupFootprints.value = null; tunnelsCovered.value = null; tunnelFootprints.value = null; });
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -53,6 +53,8 @@ describe('the layer with 3D bridges off', () => {
     expect(r.layers.some((l) => l.id.endsWith('.deck'))).toBe(false);
     expect([...r.sources.keys()].some((s) => s.includes('deck'))).toBe(false);
     expect(bridgesCovered.value).toBeNull();
+    expect(tunnelsCovered.value).toBeNull();
+    expect(r.log.some((l) => l.startsWith('mute') || l.startsWith('unmute'))).toBe(false);
     r.handle.destroy();
   });
   it('adds none while Pro is off, nor before the first lines come', () => {
@@ -119,6 +121,58 @@ describe('the layer with 3D bridges on and deck lines there', () => {
     expect(r.layers.some((l) => l.id.endsWith('.deck'))).toBe(false);
     expect([...r.sources.keys()].some((s) => s.includes('deck'))).toBe(false);
     expect(JSON.stringify(r.layers.find((l) => l.id === 'strassenmarkierungen.net.b.surf')!.filter)).not.toContain('within');
+    vi.useRealTimers();
+    r.handle.destroy();
+  });
+});
+
+
+describe('tunnels and steps with the lines there', () => {
+  const FP = [[[[13.39, 52.49], [13.41, 52.49], [13.41, 52.51], [13.39, 52.49]]]];
+  const TUNNEL_LINES: DeckLines = { lines: [{ id: 't1', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 28], kind: 'road', width: 7, mid: '', level: -1 }, { id: 's1', group: '', line: [[13.4, 52.5], [13.4001, 52.5]], z: [30, 33], kind: 'steps', width: 2, mid: '', level: 0 }], groups: [], tunnels: ['t1'] };
+
+  it('has a twin of the flat tunnel layers (under the terrain, never hidden by it) and of the dashes of the steps, nothing for the flat ground roads', () => {
+    const r = rig(true);
+    deckLines.value = TUNNEL_LINES;
+    const twin = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}.deck`)!;
+    for (const id of ['net.t.case', 'net.t.surf']) {
+      expect(twin(id), id).toBeDefined();
+      expect(twin(id).source).toBe('strassenmarkierungen.deck-roads');
+      expect(twin(id).paint!['line-depth-occlusion-factor']).toBe(1);
+      expect(twin(id).layout!['line-elevation-profile']).toEqual(['get', 'elevation']);
+      expect(twin(id).filter).toEqual(r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!.filter);
+    }
+    expect(twin('net.steps')).toBeDefined();
+    expect(twin('net.steps').paint!['line-dasharray']).toEqual([0.2, 0.2]);
+    expect(twin('net.steps').minzoom).toBe(16);
+    expect(twin('net.g.surf')).toBeUndefined();
+    expect(twin('net.paths')).toBeUndefined();
+    const roads = r.sources.get('strassenmarkierungen.deck-roads') as { features: { properties: Record<string, unknown> }[] };
+    expect(roads.features.map((f) => f.properties.lv)).toEqual([-1, 0]);
+    r.handle.destroy();
+  });
+  it('steps the flat tunnels aside only once the lines are drawn: filtered for part of the tunnels, muted for all of them; and gives them back', () => {
+    const r = rig(true);
+    tunnelFootprints.value = { byId: new Map([['t1', FP], ['t2', FP]]), whole: true };
+    vi.useFakeTimers();
+    deckLines.value = TUNNEL_LINES;
+    expect(tunnelsCovered.value).toBeNull();
+    expect(r.log.some((l) => l.startsWith('mute'))).toBe(false);
+    vi.advanceTimersByTime(40);
+    // t2 has no line: part of the tunnels, the flat layers are filtered
+    expect(tunnelsCovered.value).toMatchObject({ complete: false });
+    expect(JSON.stringify(r.layers.find((l) => l.id === 'strassenmarkierungen.net.t.surf')!.filter)).toContain('within');
+    expect(r.log.some((l) => l.startsWith('mute'))).toBe(false);
+    // all of them: muted
+    tunnelFootprints.value = { byId: new Map([['t1', FP]]), whole: true };
+    expect(tunnelsCovered.value).toMatchObject({ complete: true });
+    expect(r.log).toContain('mute strassenmarkierungen.net.t.surf');
+    expect(r.log).toContain('mute strassenmarkierungen.net.t.case');
+    expect(r.log.some((l) => l.includes('net.g.'))).toBe(false);
+    deckLines.value = null;
+    expect(tunnelsCovered.value).toBeNull();
+    expect(r.log).toContain('unmute strassenmarkierungen.net.t.surf');
+    expect(JSON.stringify(r.layers.find((l) => l.id === 'strassenmarkierungen.net.t.surf')!.filter)).not.toContain('within');
     vi.useRealTimers();
     r.handle.destroy();
   });

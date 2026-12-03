@@ -99,3 +99,14 @@ export function footprintsByGroup(samples: readonly BridgeSample[]): Record<stri
   }
   return out;
 }
+
+/** The corridors of the tunnels by id (`BridgeSample.id`): the flat copy of a tunnel steps aside from zoom 15 once its line is drawn. */
+export function footprintsOfTunnels(samples: readonly BridgeSample[]): Record<string, MultiPolygon> {
+  const out: Record<string, MultiPolygon> = {};
+  for (const b of samples) {
+    if (!b.tunnel) continue;
+    const c = corridor(b.line, b.widthM);
+    if (c) out[b.id] = [c];
+  }
+  return out;
+}

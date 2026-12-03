@@ -90,6 +90,28 @@ export function railSides(handrail: StepHints['handrail'], climbsAlong: boolean)
   return handrail === 'both' ? [1, -1] : handrail === 'left' ? [left] : handrail === 'right' ? [-left] : handrail === 'center' ? [0] : [];
 }
 
+/** how many treads a flight has: the hint tiles' count, else one per riser */
+function stepCountOf(rise: number, hint?: StepHints): number {
+  return hint?.stepCount && hint.stepCount >= 2 ? Math.min(400, Math.round(hint.stepCount)) : Math.max(2, Math.min(400, Math.round(Math.abs(rise) / RISER)));
+}
+
+/**
+ * The profile of the dashes on a flight of steps (the flat layer `net.steps` as a twin with a height profile): the line of the flight at the height of its
+ * treads, which stand a little over the straight slope between the two ends (the mean of the tread tops over a step is half a riser above it). Null where the
+ * flight is not built (`buildSteps` builds nothing for a rise under two risers, or a line under 0.8 m).
+ */
+export function stairProfile(line: readonly XY[], from0: number, to0: number, hint?: StepHints): { p: XY[]; z: number[] } | null {
+  const p = line.slice();
+  const s = [0];
+  for (let i = 1; i < p.length; i++) s.push(s[i - 1]! + Math.hypot(p[i]![0] - p[i - 1]![0], p[i]![1] - p[i - 1]![1]));
+  const total = s[s.length - 1] ?? 0;
+  const [from, to] = inclined(from0, to0, hint?.incline);
+  const rise = to - from;
+  if (p.length < 2 || Math.abs(rise) < 2 * RISER || total < 0.8) return null;
+  const tread = Math.abs(rise) / stepCountOf(rise, hint) / 2;
+  return { p, z: s.map((d) => from + (rise * d) / total + tread) };
+}
+
 /**
  * A flight of steps from one end of its line to the other: the top at the start is `from`, at the end `to` (the ground, or the deck of the
  * footbridge it leads up to), every step one block down into the ground, its nosing light. Nearly level: a footway.
@@ -108,7 +130,7 @@ export function buildSteps(out: Soup, line: readonly XY[], from0: number, to0: n
     // nearly level: the flat footway of the map is the way, nothing is built
     return 0;
   }
-  const count = hint?.stepCount && hint.stepCount >= 2 ? Math.min(400, Math.round(hint.stepCount)) : Math.max(2, Math.min(400, Math.round(Math.abs(rise) / RISER)));
+  const count = stepCountOf(rise, hint);
   const point = (d: number) => {
     let i = 0;
     while (i < n - 2 && s[i + 1]! < d) i++;
