@@ -13,12 +13,12 @@ import { M_PER_DEG, type SceneMesh, type SceneStats } from './scene';
 
 export { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacing, placePiers, type Piece } from './scene';
 
-// The bridges in 3D on Orbis Pro's stage: the VOLUMES of the decks the base publishes (`features/bruecken3d/source.ts`) (slab, parapets, piers, abutments), the
-// walls of the ramps up to them, the steps and the tunnel portals. What is a line is drawn by MapLibre: the road, kerb, footway and centre line of
-// every deck and ramp as lines with a height profile (`lines.ts`, handed to the base with `host.deckLines`), the streets at ground level on the terrain
-// shaped by the builds (`ShapeGroup`). What is built is worked out in scene.ts, in a worker (`scene.worker.ts`): the main thread only hands over the
+// The streets in 3D on Orbis Pro's stage: the VOLUMES of the decks the base publishes (`features/bruecken3d/source.ts`) (slab, parapets, piers, abutments), the
+// walls of the ramps up to them, the streets at ground level as 2.5D slabs with their markings, the steps and the tunnel portals. What is a line is drawn by
+// MapLibre: the road, kerb, footway and centre line of every deck and ramp as lines with a height profile (`lines.ts`, handed to the base with
+// `host.deckLines`), on terrain shaped by the builds (`ShapeGroup`); the slabs of the streets end where a ramp's line takes over (`roads.ts` `offLifts`). What is built is worked out in scene.ts, in a worker (`scene.worker.ts`): the main thread only hands over the
 // lines and puts the finished arrays on the GPU, so a big city does not stop the map. The old meshes stay until the new ones are there.
-// Two meshes in metres around one origin: what casts shadows (decks, piers, ramp walls, portals) and the steps (they lie on the ground, cast none).
+// Two meshes in metres around one origin: what casts shadows (decks, piers, ramp walls, portals) and the streets with the steps (they lie on the ground, cast none).
 // The heights in the mesh are the real heights of the terrain model; the vertex shader multiplies them by the exaggeration of the moment, so
 // the decks move with the terrain when the camera tilts, without a rebuild; without terrain it draws them over the flat map as high as they
 // stand over their ground. The stage draws in the depth range MapLibre keeps for its 3D layers (`Stage.render`): nothing here is pulled towards the camera
@@ -59,7 +59,7 @@ function bounds(line: readonly (readonly [number, number])[]): [number, number, 
 
 export class BrueckenPart implements StagePart {
   readonly object = new THREE.Group();
-  /** decks, piers, ramp walls, portals (cast shadows) and the steps (cast none) */
+  /** decks, piers, ramp walls, portals (cast shadows) and the streets with the steps (cast none) */
   private structures: THREE.Mesh;
   private streetsMesh: THREE.Mesh;
   /** what the base published; `items` is what of it is drawn */
@@ -91,14 +91,14 @@ export class BrueckenPart implements StagePart {
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private height: HeightUniforms = { uEx: { value: 1 } };
-  /** the streets of the view (the network of the road markings): the steps in it are built; null: none */
+  /** the streets of the view (the network of the road markings): the streets at ground level and the steps in it are built; null: none */
   private net: RoadNetSample | null = null;
   private last: Partial<SceneStats> = {};
   private builds = 0;
   private worker: Worker | null = null;
   private inline: ((req: SceneRequest) => Promise<SceneReply | null>) | null = null;
-  /** told after every build whether steps were built (the flat dashes of the steps step aside then) */
-  onSteps?: (built: boolean) => void;
+  /** told after every build whether streets or steps were built (the flat roads, footways, markings and dashes of the steps at ground level step aside then) */
+  onStreets?: (built: boolean) => void;
 
   constructor(private map: MlMap, private stage: Stage, dark?: ReadonlySignal<boolean>, private roads: Readonly<Record<'dark' | 'light', RoadColours>> = DEFAULT_ROADS, private elevationTiles = 'https://tiles.mapterhorn.com', private shaping?: TerrainShaping, private deck?: { set(lines: DeckLines | null): void }) {
     // the colours are stored at half their value (16 bits): the lit tops go over 1 (palette's TOP_GAIN), the material doubles them again
@@ -178,7 +178,7 @@ export class BrueckenPart implements StagePart {
   private request() {
     this.timer = undefined;
     const gen = ++this.generation;
-    if (!this.items[0]?.line[0] && !this.net) { this.clearMesh(); this.shaping?.expect(null); this.deck?.set(null); this.onSteps?.(false); return; }
+    if (!this.items[0]?.line[0] && !this.net) { this.clearMesh(); this.shaping?.expect(null); this.deck?.set(null); this.onStreets?.(false); return; }
     const c = this.map.getCenter();
     const base = this.building ?? this.origin;
     this.building = !base || Math.hypot((c.lng - base[0]) * Math.cos((c.lat * Math.PI) / 180), c.lat - base[1]) * M_PER_DEG > ORIGIN_RESET_M ? [c.lng, c.lat] : base;
@@ -212,7 +212,7 @@ export class BrueckenPart implements StagePart {
     this.stage.wake();
     // the lines of the decks go to the map with the volumes (a build that lacked ground is not given: its heights are not kept either)
     if (!reply.retry) this.deck?.set(scene.lines.lines.length ? scene.lines : null);
-    this.onSteps?.(scene.stats.stairs > 0);
+    this.onStreets?.(scene.stats.streets + scene.stats.stairs > 0);
     if (reply.retry) setTimeout(() => { if (reply.gen === this.generation) this.rebuild(); }, RETRY_MS);
   }
 
@@ -252,7 +252,7 @@ export class BrueckenPart implements StagePart {
     const l = this.last;
     return {
       bridges: this.items.filter((b) => !b.tunnel).length, tunnels: this.items.filter((b) => b.tunnel).length, bridgeTriangles: this.triangles,
-      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.lines ?? 0, stairs: l.stairs ?? 0,
+      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.streets ?? 0, lines: l.lines ?? 0, stairs: l.stairs ?? 0,
       builds: this.builds, msBridges: l.msBridges ?? 0, msStreets: l.msStreets ?? 0, msAssemble: l.msAssemble ?? 0, msTotal: l.msTotal ?? 0,
     };
   }

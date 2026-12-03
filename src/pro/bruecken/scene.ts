@@ -1,12 +1,12 @@
-// The bridges in 3D as one system, built as a whole: the volumes of the decks (slab, parapets, piers; profile.ts gives their heights), the walls of the
-// ramps up to them, the steps (`roads.ts`) and the tunnel portals, and for MapLibre the lines of the decks with their height profile (`lines.ts`: road,
-// kerb, footway, centre line are drawn by the map, not built here). Pure: lines in, typed arrays out, no three.js and no map, so that it runs in a worker
+// The streets in 3D as one system, built as a whole: the volumes of the bridges (decks' slab, parapets, piers; profile.ts gives their heights), the walls of the
+// ramps up to them, the streets at ground level as 2.5D slabs with their markings, the steps (`roads.ts`) and the tunnel portals, and for MapLibre the lines of
+// the decks with their height profile (`lines.ts`: road, kerb, footway, centre line on decks and ramps are drawn by the map, not built here). Pure: lines in, typed arrays out, no three.js and no map, so that it runs in a worker
 // (`scene.worker.ts`) and the map keeps its frame rate while a big city is built.
 //
 // The steps of a build: the bridges solved group by group (see `solveBridges`): the lines rounded and sampled, the ground read steadily under
 // them; the heights solved for every run of pieces that hang together (lowest layers first, so a deck over another clears it); decks side by
 // side (one way per direction) joined into one; piers placed (in line across joined decks, clear of the roads and rivers under them); then the
-// ramps worked out and the streets under them raised into them (a ramp no street takes is built on its own); then the meshes.
+// ramps worked out (the street under a ramp is left to the ramp's line, the slab of the street meets it at the foot); then the meshes.
 import type { BridgeSample, DeckLine, DeckLines, RoadNetSample } from '../../ext/types';
 import { buildDeck, buildPortal, densify, MERGE_GAP_M, sideNormals, Soup, STEP_M, THICKNESS, type DeckMesh, type Palette, type XY } from './deck';
 import { tilesOfBox, type TileXY } from './ground';
@@ -15,7 +15,7 @@ import { easeCurves, roundLine, solveProfiles, steadyGround, type ProfilePiece }
 import type { ShapeGroup } from '../../ext/types';
 import { hash64, portalCut, ShapeSink, type UnitBuilder } from './shapes';
 import { deckLines, stepsLine, tunnelLine, type Tail } from './lines';
-import { buildSteps, LiftIndex, PATH_TOP, stairProfile, type Lift } from './roads';
+import { blendTops, buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, kerbNear, LiftIndex, offLifts, PATH_TOP, ROAD_TOP, stairProfile, streetLine, SurfaceIndex, type Lift } from './roads';
 import { buildForm } from './forms';
 import { groundWithoutBridge } from './freeground';
 import { tunnelProfile, type PortalLevel } from './tunnels';
@@ -40,8 +40,8 @@ const RAMP_FROM_M = 0.04;
 export interface SceneInput { items: readonly BridgeSample[]; net: RoadNetSample | null; origin: [number, number]; pal: Palette; /** build the forms of the bridges (arches, trusses, pylons and cables, `forms.ts`): from map zoom 15.5 on; absent: no */ forms?: boolean }
 /** a mesh as it goes to the GPU: colours at half their value in 16 bits, normals in 8, the ground under every point */
 export interface SceneMesh { pos: Float32Array; col: Uint16Array; nor: Int8Array; gnd: Float32Array }
-export interface SceneStats { forms: number; piers: number; ramps: number; lines: number; stairs: number; msBridges: number; msStreets: number; msAssemble: number; msTotal: number }
-/** what casts shadows (decks, piers, ramp walls, portals) and the steps (they lie on the ground and cast none); `lines`: what the map draws on the decks */
+export interface SceneStats { forms: number; piers: number; ramps: number; streets: number; lines: number; stairs: number; msBridges: number; msStreets: number; msAssemble: number; msTotal: number }
+/** what casts shadows (decks, piers, ramp walls, portals) and the streets with the steps (they lie on the ground and cast none); `lines`: what the map draws on the decks */
 export interface Scene { structures: SceneMesh; streets: SceneMesh; lines: DeckLines; stats: SceneStats; /** what the terrain is shaped by: the ramps' beds, the pads at the bridge ends, the tunnel cuts, the landings of steps (`shapes.ts`) */ shapes: ShapeGroup[] }
 
 /** local metres around an origin (x east, y north) */
@@ -202,7 +202,7 @@ const unitOf = (b: BridgeSample): UnitBuilder => {
   if (!anchors.has(b.group)) anchors.set(b.group, b.line[0]!);
   return sink.unit(`b:${b.group}`, anchors.get(b.group)!);
 };
-const stats = { forms: 0, piers: 0, ramps: 0, lines: 0, stairs: 0, msBridges: 0, msStreets: 0, msAssemble: 0, msTotal: 0 };
+const stats = { forms: 0, piers: 0, ramps: 0, streets: 0, lines: 0, stairs: 0, msBridges: 0, msStreets: 0, msAssemble: 0, msTotal: 0 };
 const parts: { pos: Float32Array; col: Float32Array; nor: Float32Array }[] = [];
 let streetPart: DeckMesh | null = null;
 
@@ -219,7 +219,7 @@ let streetPart: DeckMesh | null = null;
   // the grounded ends of the decks, where a ramp that runs on to one becomes a link between the two
   const ends = pieces.flatMap((pc) => ([0, 1] as const).filter((e) => pc.b.grounded[e]).map((e) => ({ pc, e, at: pc.p[e === 0 ? 0 : pc.p.length - 1]! })));
   const linked = new Set<string>();
-  /** the ramps (and links): the road under each is raised into it (the steps that start on one stand on it); each is built as its walls */
+  /** the ramps (and links): the street under each is left to its line (the steps that start on one stand on it); each is built as its walls */
   const ramps: { lift: Lift; build: () => DeckMesh | null }[] = [];
   /** the roads that run on from the deck ends, by piece: the line of the piece is the deck and these in one (`lines.ts`) */
   const tails = new Map<number, Tail[]>();
@@ -281,8 +281,8 @@ let streetPart: DeckMesh | null = null;
   const t1 = performance.now();
   const lifts = new LiftIndex(ramps.map((r) => r.lift));
   const extraLines: DeckLine[] = [];
-  if (input.net) streetPart = buildSteps3d(input.net, pieces, lifts, toLocal, fromLocal, ground, pal, stats, sink, extraLines);
-  // the walls of every ramp: the road on it is a line of the map, the terrain under it is shaped up to it
+  if (input.net) streetPart = buildStreets3d(input.net, pieces, lifts, toLocal, fromLocal, ground, pal, stats, sink, extraLines);
+  // the walls of every ramp: the road on it is a line of the map, the terrain under it is shaped up to it, the street slabs end at its foot
   for (const r of ramps) {
     const m = r.build();
     if (m) { parts.push(m); stats.ramps++; }
@@ -336,10 +336,12 @@ let streetPart: DeckMesh | null = null;
 
 
 /**
- * The flights of steps of the street network, from end to end (the roads at ground level are the map's own lines on the shaped terrain, the bridges' are
- * lines with a profile: the stage builds no road). A flight reaches up to a deck end near it, else it stands on the ground or on a ramp under it.
+ * The street network at ground level: every road, footway and cycle way of level 0 as a slab (`buildStreet`) wherever no ramp or link carries it (those are
+ * lines of the map, `lifts`: the slab ends where the ramp's line takes over and comes to its height there), the markings painted on the slabs, and the flights of
+ * steps from end to end (a flight reaches up to a deck end near it, else it stands on the ground or on a ramp under it; a flight too low for steps is a footway
+ * slab). Raised roads that are no bridge (level 1 and 2 without `bridge`) stay the flat layer's.
  */
-function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, fromLocal: (p: XY) => [number, number], ground: (x: number, y: number) => number, pal: Palette, stats: { stairs: number }, sink: ShapeSink, lines: DeckLine[]): DeckMesh {
+function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftIndex, toLocal: (p: readonly [number, number]) => XY, fromLocal: (p: XY) => [number, number], ground: (x: number, y: number) => number, pal: Palette, stats: { streets: number; stairs: number }, sink: ShapeSink, lines: DeckLine[]): DeckMesh {
   const out = new Soup();
   const deckEnds = new Grid<{ x: number; y: number; z: number }>(30);
   for (const pc of pieces) for (const i of [0, pc.p.length - 1]) deckEnds.add({ x: pc.p[i]![0], y: pc.p[i]![1], z: pc.z[i]! });
@@ -349,10 +351,39 @@ function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
     return best;
   };
   const topAt = (x: number, y: number, tx: number, ty: number, base: number) => Math.max(ground(x, y) + base, lifts.at(x, y, tx, ty) ?? -Infinity);
+  // first the surfaces (where every street lies, but where a ramp carries it), then what is built on them: a street that ends on another has no round end
+  // there, and the paint takes the height of the surface it lies on
+  const surfaces = new SurfaceIndex();
+  const streets: { p: XY[]; top: number[]; g: number[]; r: RoadNetSample['roads'][number]; cut: [boolean, boolean] }[] = [];
+  for (const r of net.roads) {
+    if (r.bridge || r.line.length < 2 || r.cls === 'steps' || r.level !== 0) continue;
+    const { p, t } = streetLine(r.line.map(toLocal));
+    for (const st of offLifts(p, t, (x, y, tx, ty) => lifts.at(x, y, tx, ty))) {
+      const g = st.p.map(([x, y]) => ground(x, y));
+      const top = blendTops(st.p, g, r.path ? PATH_TOP : ROAD_TOP, st.from, st.to);
+      surfaces.add(streets.length, st.p, top, r.width / 2);
+      streets.push({ p: st.p, top, g, r, cut: [st.from !== undefined, st.to !== undefined] });
+    }
+  }
+  const isPath = streets.map((x) => x.r.path);
+  out.upright = true;
+  streets.forEach(({ p, top, g, r, cut }, id) => {
+    const n = p.length;
+    // a round end where the street ends free (a dead end), not where it runs into another one, onto a deck or a ramp, nor where a ramp takes over from it
+    const free = (e: XY, cutHere: boolean) => {
+      if (cutHere || nearestEnd(e[0], e[1], 1.5) || lifts.at(e[0], e[1]) !== undefined) return false;
+      const on = surfaces.at(e[0], e[1], 0.2, id);
+      return !on || (!r.path && isPath[on.id]!);
+    };
+    const surface = r.cls === 'cycle' ? pal.cycle : r.path ? pal.path : pal.road;
+    const kerbRgb = r.path ? undefined : p.map(([x, y]) => kerbNear(pal, nearestEnd(x, y, 20)?.d ?? Infinity));
+    buildStreet(out, { p, top, ground: g, half: r.width / 2, kerb: !r.path, surface, kerbRgb, caps: [free(p[0]!, cut[0]), free(p[n - 1]!, cut[1])] }, pal);
+    stats.streets++;
+  });
+  out.upright = false;
   for (const r of net.roads) {
     if (r.bridge || r.line.length < 2 || r.cls !== 'steps') continue;
     const line = r.line.map(toLocal);
-    // a flight of steps from end to end: up to a deck end it reaches (a footbridge's), else from the ground to the ground
     const n = line.length;
     const land: { e: XY; out: XY; z: number }[] = [];
     const endTop = (e: XY, next: XY) => {
@@ -376,7 +407,28 @@ function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
         const unit = sink.unit(`s:${key}`, r.line[0]!);
         for (const l of land) unit.landing(l.e, l.out, l.z, r.width / 2, ground(l.e[0], l.e[1]));
       }
+    } else if (r.level === 0) {
+      // nearly level, no steps to build: the footway in the colour of steps, between the heights of its ends (the flat footway of the map steps aside)
+      const { p, s } = densify(line, 1);
+      const total = s[s.length - 1] ?? 0;
+      const g = p.map(([x, y]) => ground(x, y));
+      buildStreet(out, { p, top: p.map((_, i) => top0 + ((top1 - top0) * s[i]!) / (total || 1)), ground: g, half: r.width / 2, kerb: false, surface: pal.steps }, pal);
     }
+  }
+  // paint: on the highest street surface at its place (a little beyond the edge for the ends of a stripe), else on the ground; nowhere a ramp carries the road
+  const paintAt = (x: number, y: number) => surfaces.at(x, y, 0.5)?.z ?? ground(x, y) + ROAD_TOP;
+  const onRamp = (x: number, y: number, tx: number, ty: number) => lifts.at(x, y, tx, ty) !== undefined;
+  out.upright = true;
+  for (const m of net.marks) if (!m.bridge && m.level === 0 && m.line.length >= 2) buildDashes(out, m.line.map(toLocal), m.mid, paintAt, pal, onRamp);
+  for (const a of net.arrows) {
+    if (a.bridge || a.level !== 0) continue;
+    const at = toLocal(a.at), rad = (a.rot * Math.PI) / 180;
+    if (!onRamp(at[0], at[1], Math.sin(rad), Math.cos(rad))) buildArrow(out, at, a.rot, paintAt, pal);
+  }
+  for (const zb of net.zebras) {
+    if (zb.bridge || zb.level !== 0 || !zb.stripes.length) continue;
+    const stripes = zb.stripes.map((q) => q.map(toLocal));
+    if (!stripes.some((q) => q.some(([x, y]) => lifts.at(x, y) !== undefined))) buildZebra(out, stripes, paintAt, pal);
   }
   return { pos: new Float32Array(out.pos), col: new Float32Array(out.col), nor: new Float32Array(out.nor), piers: 0 };
 }
