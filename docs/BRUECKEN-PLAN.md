@@ -212,7 +212,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
   (`strassenmarkierungen.deck-roads`, `.deck-marks`, ohne Vereinfachung: ein weggerechneter Punkt nähme seine Höhe mit) mit den Eigenschaften der flachen Quellen (`cls`, `rank`, `w`, `mid`,
   `lv`, `pth`, `br`) und `elevation`. Von **jeder** flachen Brückenebene der Ebene (`net.b.*`, `net.c.*`: Fahrbahn, Mittellinien-Muster) wird ein Zwilling abgeleitet (`deckTwin`): derselbe Entwurf
   (Farbe, Breite in Metern, Filter, Zoombereich, Layout), nur andere Quelle, `.deck` am Namen und `line-elevation-profile`; Breite, Deckkraft und die Nachführung mit der Breite folgen der flachen Ebene.
-  Der Kerb ist als Polygon keine Linie: er bekommt eine Randlinie (Fahrbahnbreite + 1,4 m) unter der Fahrbahn. Bögen, Zebrastreifen (Symbole, Flächen) bleiben ohne Zwilling und fallen auf Brücken weg
+  Der Kerb ist als Polygon keine Linie: er bekommt eine Randlinie (Fahrbahnbreite + 1,4 m) unter der Fahrbahn. Pfeile und Zebrastreifen (Symbole, Flächen) bleiben ohne Zwilling und fallen auf Brücken weg
   (die Bühne hat sie dort auch nicht gebaut). Die Zwillinge liegen **direkt über der Bühne** (erste Ebene nach dem Marker der Punkte-Ebene): Die Bühne zeichnet erst die Platte, die Linien
   testen im Tiefenpuffer gegen sie und liegen, vom Fork zur Kamera gezogen, über ihr.
 - **Stumm statt Filter** (`map/flat-bridges.ts`, `layers/verkehr/deck-draw.ts`): Die flachen Brücken weichen erst, wenn die Zwillinge **gezeichnet** sind (`bridgesCovered`, gesetzt, wenn beide Quellen ihre
@@ -230,7 +230,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
   Pfeiler, Rampenwände und Portale; **die Treppen behalten ihn** bis 4b (sie liegen auf dem gezeichneten Gelände). `alignCompanions` bleibt (Höhen der Decks untereinander).
 - **Aus ist aus**: Ohne Pro oder ohne die Option „3D-Brücken“ gibt es keine Zwillingsebene, keine Quelle, keinen Stumm-Aufruf, keinen `setSymbolClip` und kein `setFilter` mehr als auf `main` (getestet).
 - **Dreiecke** (Liebknechtbrücke, Fixture, ohne Straßennetz): 3 580 vorher, 3 262 nachher (−9 %): Die Platte bleibt, Pfeiler und Brüstung machen den Rest aus. Mit Straßennetz fallen dazu alle Platten der Straßen am Boden weg.
-- **`SOLVER_VERSION`** bleibt 2: Gelöst wird dasselbe (die Höhen sind unverändert festgehalten, Test), nur was daraus gebaut wird, ist anders.
+- **`SOLVER_VERSION`** bleibt 2: Gelöst wird dasselbe (der Löser ist unberührt, die Determinismus-Tests gelten weiter), nur was daraus gebaut wird, ist anders.
 - **Nicht im Browser gesehen**: Reihenfolge und Tiefentest der Linien über der Platte, Strichelung in Ebenen mit Profil, Beschriftung auf dem Deck, Stummschalten ohne Flackern, die Kante zwischen flacher Straße und Rampenlinie, Schatten mit dem Tiefenbereich.
 
 #### Phase 4b: Tunnel und Treppen (offen)
