@@ -5,7 +5,7 @@ import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
 import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
-import { footprintOf, type MultiPolygon } from './footprint';
+import { footprintOf, footprintsByGroup, type MultiPolygon } from './footprint';
 import { attachHints } from './hint-attach';
 import type { HintTile } from './hints';
 import { bridgeGroups, lineKey } from './groups';
@@ -286,7 +286,7 @@ export function groupTiles(tiles: readonly LoadedTile[]): TileGroups {
 }
 
 /** What a scan publishes: the bridges, the tiles still wanted for groups that are not whole, and the places of the decks (`footprint.ts`). */
-export interface BridgeScan { shown: BridgeSample[]; more: [number, number][]; footprint: MultiPolygon | null }
+export interface BridgeScan { shown: BridgeSample[]; more: [number, number][]; footprint: MultiPolygon | null; /** the same by group */ byGroup: Record<string, MultiPolygon> }
 
 /**
  * The bridges of a set of tiles: the groups (`selectBridges`) of which one piece is near the box, as far as all the tiles each stands on are among
@@ -295,7 +295,7 @@ export interface BridgeScan { shown: BridgeSample[]; more: [number, number][]; f
 export function scanGroups({ grouped, loaded }: TileGroups, box: Box): BridgeScan {
   const r = selectBridges(grouped, box, loaded);
   const shown = r.shown.filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
-  return { shown, more: r.more, footprint: footprintOf(shown, [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]) };
+  return { shown, more: r.more, footprint: footprintOf(shown, [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]), byGroup: footprintsByGroup(shown) };
 }
 
 /** `scanGroups` of tiles at once */

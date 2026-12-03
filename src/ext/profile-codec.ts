@@ -60,7 +60,7 @@ export function lineProfile(line: readonly (readonly [number, number])[], z: rea
 }
 
 /**
- * The height of a profile at a place: the run point nearest to it (within `reach` metres), interpolated along the run's segments; undefined where no run passes.
+ * The height of a profile at a place: the run nearest to it (within `reach` metres), interpolated along its segments; undefined where no run passes.
  * Used to cut the profile of a label from that of the road it stands on.
  */
 export function profileHeightAt(runs: readonly ProfileRun[], lng: number, lat: number, reach: number): number | undefined {
@@ -73,7 +73,11 @@ export function profileHeightAt(runs: readonly ProfileRun[], lng: number, lat: n
       const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
       const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
       const d = Math.hypot(ax + dx * t, ay + dy * t);
-      if (d <= reach && (!best || d < best.d)) best = { z: a.z + (b.z - a.z) * t, d };
+      const z = a.z + (b.z - a.z) * t;
+      if (d > reach) continue;
+      // the nearest run; of two about as near (decks one over the other) the higher
+      if (!best || d < best.d - 0.5) best = { z, d };
+      else if (d <= best.d + 0.5 && z > best.z) best = { z, d: Math.min(d, best.d) };
     }
   }
   return best?.z;

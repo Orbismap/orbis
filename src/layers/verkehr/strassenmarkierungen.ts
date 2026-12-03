@@ -1,15 +1,16 @@
 // Streets at street scale: roads in their real width with their markings, the bridges and tunnels, and the steps, as ONE layer.
 //   Everywhere (flat): from zoom 15 this layer paints REAL-SIZE roads (metres, scaled with the zoom) from the OpenFreeMap vector tiles:
 //   smoothed asphalt, dashed centre lines that stop at junctions, oneway arrows, zebra crossings derived from footways that cross a street.
-//   With Orbis Pro (3D): the same street network goes to the 3D stage (`roadsChannel`), which stands it on its own ground as one system with
-//   the bridges (`features/bruecken3d/source.ts`, started here), the ramps up to them and the steps; while it does, the flat roads step aside
-//   (the tunnels stay, dim, below ground).
+//   With Orbis Pro (3D): the stage builds the VOLUMES (slab, parapets, piers, ramp walls, steps; `roadsChannel` hands it the network, the bridges come from
+//   `features/bruecken3d/source.ts`, started here) and gives back the lines of the decks with their heights (`deckLines`). The roads at ground level stay
+//   flat layers on the terrain the builds shape; the bridges get a TWIN of each of their flat layers (`deck-twin.ts`: the same paint and layout, plus
+//   `line-elevation-profile`) on the deck lines, and the flat bridges step aside once the twins are on screen (`bridgesCovered`).
 // Everything comes from the tiles (no extra requests): the tile rendering assumes the usual layout of each road class. Mapped
 // details from OpenStreetMap (stop lines, turn arrows, mapped crossings, lane counts) are not drawn for now.
 import { computed, effect } from '@preact/signals';
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification } from 'maplibre-gl';
 import { runParser } from '../../data/worker/pool';
-import { bridgeFootprints, bridgesChannel, roadsChannel } from '../../ext/channels';
+import { bridgeGroupFootprints, bridgesCovered, deckLines, roadsChannel } from '../../ext/channels';
 import { proEnabled } from '../../ext/licence';
 import { proAvailable } from '../../ext/loader';
 import type { RoadNetSample } from '../../ext/types';
@@ -20,6 +21,8 @@ import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
 import { outsideDecks } from '../../map/flat-bridges';
+import { afterDrawn } from './deck-draw';
+import { coverOf, deckFeatures, deckTwin, labelFeatures, labelTwin } from './deck-twin';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type MarkFC, type RawRoad, type RoadFC } from '../../render/roadnet';
@@ -144,11 +147,16 @@ export default defineLayer({
     const dyn: { id: string; prop: string; make(k: number): Expr }[] = [];
     const fades = new Map<string, { prop: string; z0: number; z1: number; max: number }>();
     const specs: LayerSpecification[] = [];
-    /** layers that draw bridges flat on the ground: while Orbis Pro stands 3D decks on them (surface and markings on the deck) they leave out the `br` features */
+    /** layers that draw bridges flat on the ground: where Orbis Pro has the lines of the decks on the map (`bridgesCovered`) they leave out the `br` features there */
     const flatBridge = new Map<string, Expr | undefined>();
+    /** the twins of those layers, for the lines of the decks (only while Pro's 3D bridges are on, see `stopDeck`) */
+    const twins: LayerSpecification[] = [];
+    const deckRoads = `${ctx.id}.deck-roads`, deckMarks = `${ctx.id}.deck-marks`, deckLabels = `${ctx.id}.deck-labels`;
     /** Registers a layer; `w`/`off` are lengths in metres that follow the zoom (and the latitude, see below). */
     const add = (id: string, spec: Record<string, unknown>, o: {
       w?: [Num, number?]; off?: Num; fade: [number, number, number]; dash?: [number, number]; filter?: Expr; bridge?: boolean;
+      /** a layer of the deck lines only (no flat layer): `source` is one of the twin sources */
+      deckOnly?: boolean;
     }) => {
       const full = `${ctx.id}.${id}`;
       const type = (spec.type as string) ?? 'line';
@@ -157,8 +165,17 @@ export default defineLayer({
       if (o.off !== undefined) { const v = o.off; paint['line-offset'] = metres(v, k); dyn.push({ id: full, prop: 'line-offset', make: (kk) => metres(v, kk) }); }
       if (o.dash) paint['line-dasharray'] = o.dash;
       fades.set(full, { prop: type === 'fill' ? 'fill-opacity' : type === 'symbol' ? 'icon-opacity' : 'line-opacity', z0: o.fade[0], z1: o.fade[1], max: o.fade[2] });
-      specs.push({ ...spec, id: full, type, paint, ...(o.filter ? { filter: o.filter } : {}) } as unknown as LayerSpecification);
+      const made = { ...spec, id: full, type, paint, ...(o.filter ? { filter: o.filter } : {}) } as unknown as LayerSpecification;
+      if (o.deckOnly) twins.push(made);
+      else specs.push(made);
       if (o.bridge) flatBridge.set(full, o.filter);
+      // the twin of a flat bridge line: the same layer on the deck lines, with the profile (width, opacity and latitude follow the flat layer's)
+      const twin = o.bridge && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }) : null;
+      if (twin) {
+        twins.push(twin);
+        fades.set(twin.id, fades.get(full)!);
+        for (const d of dyn.filter((x) => x.id === full)) dyn.push({ ...d, id: twin.id });
+      }
     };
     const round = { 'line-cap': 'round', 'line-join': 'round' };
     const roads = `${ctx.id}.roads`, marks = `${ctx.id}.marks`, kerbs = `${ctx.id}.kerbs`, zebras = `${ctx.id}.zebras`, arrowPts = `${ctx.id}.arrows`;
@@ -189,6 +206,8 @@ export default defineLayer({
       const lvl = L.lv === 0 ? all(lvIs(0), notPath) : lvIs(L.lv); // ground footways are drawn below the roads; bridge and tunnel levels carry their own
       if (L.lv >= 1) add(`net.${L.id}.case`, { source: kerbs, type: 'fill', minzoom: 15, paint: { 'fill-color': ['get', 'c'], 'fill-antialias': true } }, { filter: lvIs(L.lv), fade: [15.2, 16, 1], bridge: true });
       else add(`net.${L.id}.case`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.kerb } }, { filter: lvl, w: [['+', ['get', 'w'], L.kw] as unknown as Expr], fade: [15.2, 16, 0.9 * L.a] });
+      // the kerb of a bridge on the deck lines: the carriageway's band (0.7 m each side, as the flat kerb polygon and the deck had it), under the surface
+      if (L.lv >= 1) add(`net.${L.id}.case.deck`, { source: deckRoads, minzoom: 15, layout: sorted, paint: { 'line-color': L.kerb } }, { filter: all(lvIs(L.lv), notPath), w: [['+', ['get', 'w'], 1.4] as unknown as Expr], fade: [15.2, 16, 1], deckOnly: true });
       add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a], bridge: L.lv >= 1 });
       if (!L.marks) return;
       for (const [m, [d, g]] of Object.entries(MID)) {
@@ -227,19 +246,18 @@ export default defineLayer({
     add('zebra.derived', { source: zebras, type: 'fill', minzoom: 15.5, paint: { 'fill-color': ZEBRA, 'fill-antialias': true } }, { fade: [15.5, 16.2, 0.95], bridge: true });
 
     for (const s of specs) ctx.map.addLayer(s, 'lines');
-    // Orbis Pro draws the bridges as 3D decks with their own surface and markings (`pro/bruecken/`): the flat copy leaves them out
+    // Where Orbis Pro has the lines of the decks on the map (`bridgesCovered`: set once they are on screen) the flat bridges leave out their `br` features there
     const stopBridges = effect(() => {
-      // only where a deck stands (`bridgeFootprints`): a bridge without one keeps its flat surface and markings
-      const decks = bridgesChannel.presented.value ? bridgeFootprints.value : null;
-      const outside = decks ? (outsideDecks(['==', ['get', 'br'], 1], decks) as unknown as Expr) : null;
+      const covered = bridgesCovered.value;
+      const outside = covered ? (outsideDecks(['==', ['get', 'br'], 1], covered.footprint) as unknown as Expr) : null;
       for (const [id, own] of flatBridge) if (ml.getLayer(id)) ml.setFilter(id, (outside ? (own ? all(own, outside) : outside) : own ?? null) as never);
     });
     const ids = specs.map((s) => s.id);
-    // Orbis Pro stands the whole network in 3D (`roadsChannel.presented`): the flat roads step aside, the dim tunnels below ground stay
-    const aboveGround = ids.filter((id) => !id.startsWith(`${ctx.id}.net.t.`));
+    // Orbis Pro stands the steps in 3D (`roadsChannel.presented`): the flat dashes of the steps step aside. The streets themselves stay flat, on the shaped terrain.
     const stopRoads3d = effect(() => {
       const solid = roadsChannel.presented.value;
-      for (const id of aboveGround) if (ml.getLayer(id)) ml.setLayoutProperty(id, 'visibility', solid ? 'none' : 'visible');
+      const steps = `${ctx.id}.net.steps`;
+      if (ml.getLayer(steps)) ml.setLayoutProperty(steps, 'visibility', solid ? 'none' : 'visible');
     });
     // the bridges and tunnels for the 3D stage (Orbis Pro), from the same tiles
     let stopBridgeSource: (() => void) | undefined;
@@ -261,6 +279,96 @@ export default defineLayer({
     const stopPro = effect(() => {
       stopBridgeSource?.();
       stopBridgeSource = want3d.value ? startBridgeSource(ml) : undefined;
+    });
+
+    // ---- the lines of the decks (Orbis Pro, with "3D-Brücken" on) ----------------------------------------------------------------------------------------
+    // Without them nothing of this exists: no source, no twin layer, no muted layer, no clip. The stage gives the lines (`deckLines`); they go to two sources
+    // (roads, centre lines) read by the twins of the flat bridge layers, and the road names on the bridges to a third (a label layer per road label layer of the
+    // basemap). The twins stand right above the stage in the stack: the stage draws the slab first, the lines are drawn over it (the fork lifts them towards the camera).
+    const labelTwinIds = new Set<string>();
+    let twinsOn = false;
+    let lastLines: typeof deckLines.value = null;
+    let drawnLines: typeof deckLines.value = null;
+    let cancelDraw: (() => void) | undefined;
+    let lastLabels = '';
+    const aboveStage = (layerIds: string[]) => {
+      const layers = ml.getStyle().layers ?? [];
+      const at = layers.findIndex((l) => l.id === 'slot:points');
+      const anchor = at >= 0 ? layers.slice(at + 1).find((l) => !layerIds.includes(l.id))?.id : undefined;
+      if (anchor) for (const id of layerIds) if (ml.getLayer(id)) ml.moveLayer(id, anchor);
+    };
+    const refreshWidths = (layerIds: readonly string[]) => {
+      for (const d of dyn) if (layerIds.includes(d.id) && ml.getLayer(d.id)) ml.setPaintProperty(d.id, d.prop as never, d.make(k) as never);
+    };
+    const setData = (id: string, data: unknown) => (ml.getSource(id) as GeoJSONSource | undefined)?.setData(data as never);
+    const enableTwins = () => {
+      if (twinsOn) return;
+      twinsOn = true;
+      // not simplified: the points of a profile lie on the line, and a vertex the tiling dropped would take its height with it
+      for (const id of [deckRoads, deckMarks]) ctx.map.addSource(id, { type: 'geojson', data: EMPTY as never, tolerance: 0 });
+      for (const t of twins) ctx.map.addLayer(t, 'labels');
+      const mine = twins.map((t) => t.id);
+      aboveStage(mine);
+      refreshWidths(mine);
+      applyOpacity(ctx.opacity.peek());
+    };
+    const disableTwins = () => {
+      cancelDraw?.();
+      cancelDraw = undefined;
+      lastLines = drawnLines = null;
+      lastLabels = '';
+      if (!twinsOn) return;
+      twinsOn = false;
+      ctx.map.remove({ layers: [...labelTwinIds, ...twins.map((t) => t.id)].reverse(), sources: [deckLabels, deckRoads, deckMarks] });
+      labelTwinIds.clear();
+    };
+    /** the road name layers of the basemap get a twin each on the label source (derived from them, so a basemap's labels look the same on a bridge); styles swap, so this is asked again */
+    const syncLabels = () => {
+      if (!twinsOn || !lastLines) return;
+      const found = new Map<string, LayerSpecification>();
+      for (const l of ml.getStyle().layers ?? []) {
+        if (l.id.endsWith('.deck')) continue;
+        const twin = labelTwin(l as LayerSpecification, deckLabels);
+        if (twin) found.set(twin.id, twin);
+      }
+      if (!ml.getSource(deckLabels)) ctx.map.addSource(deckLabels, { type: 'geojson', data: EMPTY as never, tolerance: 0 });
+      // a twin whose label layer went (a basemap swap) or is not shown any more goes too
+      const gone = [...labelTwinIds].filter((id) => !found.has(id));
+      if (gone.length) { ctx.map.remove({ layers: gone }); for (const id of gone) labelTwinIds.delete(id); }
+      const fresh: string[] = [];
+      for (const [id, twin] of found) if (!ml.getLayer(id)) { ctx.map.addLayer(twin, 'labels'); labelTwinIds.add(id); fresh.push(id); }
+      if (fresh.length) aboveStage([...fresh]);
+      const lines = lastLines;
+      const features = ml.querySourceFeatures('ofm', { sourceLayer: 'transportation_name', filter: ['==', ['get', 'brunnel'], 'bridge'] as never });
+      const data = labelFeatures(features as never, lines);
+      const sig = `${lines.lines.length}:${data.features.length}:${JSON.stringify(data.features).length}`;
+      if (sig !== lastLabels) { lastLabels = sig; setData(deckLabels, data); }
+    };
+    const onLabelsMove = () => { if (twinsOn && lastLines) syncLabels(); };
+    ml.on('moveend', onLabelsMove);
+    const stopDeck = effect(() => {
+      const lines = want3d.value ? deckLines.value : null;
+      const footprints = bridgeGroupFootprints.value;
+      if (!lines) { disableTwins(); bridgesCovered.value = null; return; }
+      enableTwins();
+      if (lines === lastLines) {
+        // the same lines, other corridors (the view moved): they are on screen already
+        if (drawnLines === lines) bridgesCovered.value = coverOf(lines, footprints);
+        return;
+      }
+      lastLines = lines;
+      const features = deckFeatures(lines);
+      setData(deckRoads, features.roads);
+      setData(deckMarks, features.marks);
+      lastLabels = '';
+      syncLabels();
+      // the flat bridges step aside when the lines are drawn, not before
+      cancelDraw?.();
+      cancelDraw = afterDrawn(ml, [deckRoads, deckMarks], () => {
+        cancelDraw = undefined;
+        drawnLines = lines;
+        bridgesCovered.value = coverOf(lines, bridgeGroupFootprints.peek());
+      });
     });
 
     // the zoom-to-metres factor depends on the latitude: refresh when the view moved far enough north/south to matter
@@ -374,15 +482,15 @@ export default defineLayer({
     schedule();
 
     ctx.status({ state: 'ready', note: 'Fahrbahnen und Markierungen aus den Kartenkacheln (ohne OpenStreetMap-Detailabfrage)' });
-    const stopOpacity = effect(() => {
-      const o = ctx.opacity.value;
+    const applyOpacity = (o: number) => {
       for (const [id, f] of fades) {
         if (!ml.getLayer(id)) continue;
         const v = ['interpolate', ['linear'], ['zoom'], f.z0, 0, f.z1, Math.max(0.03, f.max * o)];
         if (f.prop === 'icon-opacity') ml.setPaintProperty(id, 'icon-opacity', v as never);
         else ml.setPaintProperty(id, f.prop as never, v as never);
       }
-    });
-    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopBridgeSource?.(); stopListener(); stopD3(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
+    };
+    const stopOpacity = effect(() => applyOpacity(ctx.opacity.value));
+    return { destroy: () => { dead = true; stopTerrain?.(); releaseTerrain?.(); stopOpacity(); stopBridges(); stopRoads3d(); stopPro(); stopDeck(); disableTwins(); bridgesCovered.value = null; ml.off('moveend', onLabelsMove); stopBridgeSource?.(); stopListener(); stopD3(); roadsChannel.reset(); ml.off('moveend', onMove); ml.off('moveend', schedule); ml.off('sourcedata', onSource); clearTimeout(netTimer); ml.off('styleimagemissing', onMissing); ctx.map.remove({ layers: [...ids].reverse(), sources: [roads, marks, kerbs, zebras, arrowPts] }); } };
   },
 });

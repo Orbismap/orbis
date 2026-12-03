@@ -88,3 +88,14 @@ export function footprintOf(samples: readonly BridgeSample[], centre: readonly [
   const out = bridges.flatMap((b) => { const c = corridor(b.line, b.widthM); return c ? [c] : []; });
   return out.length ? out : null;
 }
+
+/** The corridors by bridge group (`BridgeSample.group`), tunnels left out: the flat copy of a group steps aside when that group's deck lines are drawn. */
+export function footprintsByGroup(samples: readonly BridgeSample[]): Record<string, MultiPolygon> {
+  const out: Record<string, MultiPolygon> = {};
+  for (const b of samples) {
+    if (b.tunnel) continue;
+    const c = corridor(b.line, b.widthM);
+    if (c) (out[b.group] ??= []).push(c);
+  }
+  return out;
+}

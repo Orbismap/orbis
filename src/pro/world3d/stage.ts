@@ -104,6 +104,8 @@ export class Stage implements CustomLayerInterface {
   /** the object a camera looks at ([lon, lat, altitude m]): the depth range reaches in to it (see GeoFrame `focus`) */
   focus: Vec3 | null = null;
   private renderer?: THREE.WebGLRenderer;
+  /** the depth range the scene is drawn in right now (null: the whole range) */
+  private range: [number, number] | null = null;
   private target?: THREE.WebGLRenderTarget;
   private scene = new THREE.Scene();
   private camera = new THREE.Camera();
@@ -179,6 +181,13 @@ export class Stage implements CustomLayerInterface {
     this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // the shadow maps have a depth buffer of their own: they are drawn in the whole range, the scene after them in the map's (see `draw`)
+    const shadows = this.renderer.shadowMap, drawShadows = shadows.render.bind(shadows);
+    shadows.render = (...a: Parameters<typeof drawShadows>) => {
+      if (this.range) gl.depthRange(0, 1);
+      drawShadows(...a);
+      if (this.range) gl.depthRange(this.range[0], this.range[1]);
+    };
     map.on('mousemove', this.onMouseMove);
     map.on('mouseout', this.onMouseOut);
     map.on('click', this.onClick);
@@ -202,7 +211,7 @@ export class Stage implements CustomLayerInterface {
     this.parts = [];
   }
 
-  render(_gl: WebGL2RenderingContext, args: CustomRenderMethodInput) {
+  render(gl: WebGL2RenderingContext, args: CustomRenderMethodInput) {
     const renderer = this.renderer;
     if (!renderer) return;
     const canvas = this.map.getCanvas();
@@ -225,14 +234,14 @@ export class Stage implements CustomLayerInterface {
     this.lower(this.parts.some((p) => p.object.visible && p.coversMap?.()));
     // nothing to draw: no framebuffer and no pass over the whole screen
     if (this.parts.some((p) => p.object.visible)) {
-      this.draw(renderer, frame, canvas);
+      this.draw(renderer, frame, canvas, gl, args.depthRangeFor3D);
       this.frames++;
     }
     if (this.mouse && performance.now() - this.lastHover > HOVER_FRAME_MS) this.updateHover();
     if (moving && !document.hidden) this.repaint();
   }
 
-  private draw(renderer: THREE.WebGLRenderer, frame: GeoFrame, canvas: HTMLCanvasElement) {
+  private draw(renderer: THREE.WebGLRenderer, frame: GeoFrame, canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, range?: readonly [number, number]) {
     this.camera.projectionMatrix.copy(frame.proj);
     this.earth.visible = frame.t >= 1;
     this.earth.position.set(-frame.origin[0], -frame.origin[1], -frame.origin[2]);
@@ -258,7 +267,14 @@ export class Stage implements CustomLayerInterface {
       renderer.render(this.overlay, this.camera);
     } else {
       renderer.setRenderTarget(null);
+      // in the map's own depth buffer the stage draws in the range MapLibre keeps for its 3D layers (extrusions, models): the volumes of the bridges and the
+      // lines of the map with a profile (which test against them) share it with the buildings, and a slab no longer needs pulling towards the camera
+      // (`depthRangeFor3D`, the fork's `CustomRenderMethodInput`; without it the whole range)
+      this.range = range && (range[0] !== 0 || range[1] !== 1) ? [range[0], range[1]] : null;
+      if (this.range) gl.depthRange(this.range[0], this.range[1]);
       renderer.render(this.scene, this.camera);
+      if (this.range) gl.depthRange(0, 1);
+      this.range = null;
     }
   }
 
