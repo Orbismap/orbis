@@ -152,3 +152,24 @@ export function terminatorPolygon(t: number, altitude = 0, step = 2): Feature<Po
   ring.push([180, darkPole], [-180, darkPole], ring[0]!);
   return { type: 'Feature', properties: { altitude }, geometry: { type: 'Polygon', coordinates: [ring] } };
 }
+
+/** Douglas-Peucker on a planar line (any metric units): the points that stay within `tol` of the line they are the simplification of. */
+export function simplifyLine(pts: readonly (readonly [number, number])[], tol: number): [number, number][] {
+  const keep = new Array<boolean>(pts.length).fill(false);
+  keep[0] = keep[pts.length - 1] = true;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const [ax, ay] = pts[a]!, [bx, by] = pts[b]!;
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    let far = -1, worst = tol;
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = pts[i]!;
+      const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+      const d = Math.hypot(px - ax - dx * t, py - ay - dy * t);
+      if (d > worst) { worst = d; far = i; }
+    }
+    if (far >= 0) { keep[far] = true; stack.push([a, far], [far, b]); }
+  }
+  return pts.filter((_, i) => keep[i]).map((p) => [p[0], p[1]]);
+}

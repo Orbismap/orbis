@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ShapeGroup, TerrainShape } from '../ext/types';
+import type { AreaShape, ShapeGroup, TerrainShape } from '../ext/types';
 import { BED_SHOULDER_M, CUT_SIDE_M, PAD_UNDER_M, SHAPE_M_PER_DEG, shapedAt, shapeTile, tileBox } from './shape-dem';
 import { DEM_SIZE } from './terrarium';
 
@@ -229,5 +229,24 @@ describe('tiles and boxes', () => {
     expect([w, e]).toEqual([-180, 180]);
     expect(n).toBeCloseTo(85.0511, 3);
     expect(s).toBeCloseTo(-85.0511, 3);
+  });
+});
+
+describe('level area', () => {
+  const square: AreaShape = { rings: [[0, 0, 100, 0, 100, 100, 0, 100], [40, 40, 60, 40, 60, 60, 40, 60]], z: 30, blend: 10 };
+  const level = (): ShapeGroup => ({ ...group('v', []), areas: [square] });
+  const at = (x: number, y: number, h: number) => shapedAt([level()], ANCHOR[0] + x / (111_200 * Math.cos((ANCHOR[1] * Math.PI) / 180)), ANCHOR[1] + y / 111_200, h);
+  it('levels inside, leaves a hole as it is beyond the blend, and fades outside', () => {
+    expect(at(20, 20, 22)).toBe(30);
+    expect(at(20, 20, 41)).toBe(30);
+    expect(at(104, 50, 22)).toBeCloseTo(28);
+    expect(at(104, 50, 41)).toBeCloseTo(30 + 4 / 1.5);
+    expect(at(115, 50, 22)).toBe(22);
+  });
+  it('shapes a tile as it shapes single places', () => {
+    const t = grid(17, 22);
+    expect(shapeTile(t.h, t.z, t.x, t.y, [level()])).toBe(true);
+    expect(t.h.reduce((a, b) => Math.max(a, b))).toBe(30);
+    expect(t.h.reduce((a, b) => Math.min(a, b))).toBeGreaterThanOrEqual(22);
   });
 });

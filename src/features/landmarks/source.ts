@@ -5,7 +5,7 @@
 // the extension the samples and the mask, and sets the credit line in the corner of the map.
 import { computed, effect } from '@preact/signals';
 import type { LayerSpecification } from 'maplibre-gl';
-import { EMPTY_MASK, LANDMARKS_CREDIT, LANDMARKS_REPO, landmarkMask, landmarksShown, loadCatalogue, loadFootprints, loadTile, maskOf, tilesInView } from '../../data/landmarks';
+import { EMPTY_MASK, LANDMARKS_CREDIT, LANDMARKS_REPO, landmarksShown, loadCatalogue, loadFootprints, loadTile, maskOf, setBuildingCut, tilesInView } from '../../data/landmarks';
 import { landmarksChannel } from '../../ext/channels';
 import { proEnabled } from '../../ext/licence';
 import { proAvailable } from '../../ext/loader';
@@ -48,7 +48,7 @@ export function startLandmarks(): () => void {
       const shapes = items.length ? await loadFootprints().catch(() => undefined) : {};
       if (dead || my !== run) return;
       key = shapes ? next : undefined;
-      landmarkMask.value = items.length ? maskOf(items, shapes) : EMPTY_MASK;
+      setBuildingCut('landmarks', items.length ? maskOf(items, shapes) : EMPTY_MASK);
       landmarksShown.value = items.length > 0;
       landmarksChannel.publish(() => items);
     };
@@ -113,7 +113,7 @@ export function startLandmarks(): () => void {
       stopCredit();
       stopMask?.();
       key = '';
-      landmarkMask.value = EMPTY_MASK;
+      setBuildingCut('landmarks', EMPTY_MASK);
       landmarksShown.value = false;
       landmarksChannel.reset();
     };

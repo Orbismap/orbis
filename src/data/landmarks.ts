@@ -2,7 +2,7 @@
 // The site is a static dataset: `api/v1/latest.json` points at a release catalogue (small: the tile index with the occupied
 // z12 tiles), and every occupied tile has a JSON with the landmarks in it (anchor, bearing, scale, OSM ids it replaces, model
 // URLs by content hash). Models are CC0-1.0; the placements are derived from OpenStreetMap (ODbL, © OpenStreetMap contributors).
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import type { LandmarkSample } from '../ext/types';
 import type { MultiPolygon } from 'polygon-clipping';
 
@@ -31,7 +31,21 @@ export interface LandmarkMask {
   footprints: readonly { geometry: MultiPolygon; ids: number[] }[];
 }
 export const EMPTY_MASK: LandmarkMask = { ids: new Set(), boxes: [], footprints: [] };
-export const landmarkMask = signal<LandmarkMask>(EMPTY_MASK);
+/** Who cuts buildings out of the basemap: the 3D landmarks, and an indoor plan that stands where its house was. */
+export type CutOwner = 'landmarks' | 'indoor';
+const cuts = signal<Partial<Record<CutOwner, LandmarkMask>>>({});
+/** Everything cut out of the basemap right now: the contributions of all owners together. */
+export const landmarkMask = computed(() => mergeMasks(Object.values(cuts.value)));
+/** Sets what one owner cuts out (`EMPTY_MASK`: nothing); the others keep theirs. */
+export function setBuildingCut(owner: CutOwner, mask: LandmarkMask): void {
+  cuts.value = { ...cuts.peek(), [owner]: mask };
+}
+/** Masks in one; `boxes` and `footprints` stay index by index. */
+export function mergeMasks(masks: readonly LandmarkMask[]): LandmarkMask {
+  const used = masks.filter((m) => m.ids.size || m.boxes.length || m.footprints.length);
+  if (used.length < 2) return used[0] ?? EMPTY_MASK;
+  return { ids: new Set(used.flatMap((m) => [...m.ids])), boxes: used.flatMap((m) => m.boxes), footprints: used.flatMap((m) => m.footprints) };
+}
 
 /**
  * The OSM outlines the dataset cuts out of the basemap, by landmark id (~3 MB, ODbL, © OpenStreetMap contributors). They are not part

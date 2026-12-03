@@ -5,10 +5,10 @@
 // The order is fixed, whatever order the groups came in (they are sorted by id):
 //   0. the bridge out of the terrain: under a deck the terrain is lowered (only down) to the ground without the bridge (the elevation tiles hold the bridges: a ridge up to the deck);
 //   1. road beds: the terrain is raised to the road (only up), the largest of all beds wins, so their order does not matter;
-//   2. pads: level at the end of a bridge (cut or fill), blended into the surroundings;
+//   2. pads: level at the end of a bridge (cut or fill), blended into the surroundings, then the level ground under a whole place;
 //   3. tunnel cuts: lowered to the road (only down), the lowest of all wins;
 //   4. the ends of steps: a short level landing, as the pads.
-import type { BedShape, CutShape, DigShape, PadShape, ShapeGroup, TerrainShape } from '../ext/types';
+import type { AreaShape, BedShape, CutShape, DigShape, PadShape, ShapeGroup, TerrainShape } from '../ext/types';
 import { DEM_SIZE } from './terrarium';
 
 /** Tiles are shaped from this zoom on. The solver reads its ground at zoom 14 (about 3 m a pixel in Berlin), bridges are modelled from zoom 14.5, and a road is 6 to 10 m wide: at zoom 13 a pixel is 6 m and a bed would be one or two of them, shaped by chance. */
@@ -140,7 +140,38 @@ function padPoint(s: PadShape, x: number, y: number, h: number): number {
   return a <= -PAD_UNDER_M ? h : h + (out - h) * smooth(1 + a / PAD_UNDER_M);
 }
 
-const PHASES = ['dig', 'bed', 'pad', 'cut', 'stairs'] as const;
+/** the place an area can change */
+function areaReach(s: AreaShape): [number, number, number, number] {
+  const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of s.rings) {
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      box[0] = Math.min(box[0], r[i]! - s.blend); box[1] = Math.min(box[1], r[i + 1]! - s.blend);
+      box[2] = Math.max(box[2], r[i]! + s.blend); box[3] = Math.max(box[3], r[i + 1]! + s.blend);
+    }
+  }
+  return box;
+}
+
+/** the height at (x, y) once an area has levelled it: `z` inside; outside as around a pad */
+function areaPoint(s: AreaShape, x: number, y: number, h: number): number {
+  let inside = false, near = Infinity;
+  for (const r of s.rings) {
+    for (let i = 0, j = r.length - 2; i + 1 < r.length; j = i, i += 2) {
+      const ax = r[j]!, ay = r[j + 1]!, bx = r[i]!, by = r[i + 1]!;
+      if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) inside = !inside;
+      // an edge farther off than what is known already needs no distance
+      if (Math.min(ax, bx) - x > near || x - Math.max(ax, bx) > near || Math.min(ay, by) - y > near || y - Math.max(ay, by) > near) continue;
+      const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1e-9)));
+      near = Math.min(near, Math.hypot(x - ax - dx * t, y - ay - dy * t));
+    }
+  }
+  if (inside) return s.z;
+  if (near > s.blend) return h;
+  return s.z >= h ? Math.max(h, s.z - near * BED_SLOPE) : Math.min(h, s.z + near * CUT_SLOPE);
+}
+
+const PHASES = ['dig', 'bed', 'pad', 'area', 'cut', 'stairs'] as const;
+/** `area` is not a kind of `shapes`: its phase takes the groups' `areas` */
 /** one stretch of a line shape applied to one place */
 function lineSegment(s: BedShape | CutShape | DigShape, k: number, x: number, y: number, h: number): number {
   return s.kind === 'bed' ? bedSegment(s, k, x, y, h) : s.kind === 'dig' ? digSegment(s, k, x, y, h) : cutSegment(s, k, x, y, h);
@@ -162,6 +193,7 @@ export function shapedAt(groups: readonly ShapeGroup[], lng: number, lat: number
   for (const phase of PHASES) {
     for (const g of mine) {
       const x = (lng - g.anchor[0]) * frameOf(g), y = (lat - g.anchor[1]) * SHAPE_M_PER_DEG;
+      if (phase === 'area') for (const a of g.areas ?? []) h = areaPoint(a, x, y, h);
       for (const s of g.shapes) if (s.kind === phase) h = point(s, x, y, h);
     }
   }
@@ -184,6 +216,12 @@ export function shapeTile(h: Float32Array, z: number, x: number, y: number, grou
   for (const phase of PHASES) {
     mine.forEach((g, k) => {
       const { px, py } = frames[k]!;
+      if (phase === 'area') {
+        for (const a of g.areas ?? []) {
+          const w = windowOf(areaReach(a), px, py);
+          if (w) for (let j = w[2]; j <= w[3]; j++) for (let i = w[0]; i <= w[1]; i++) h[j * N + i] = areaPoint(a, px[i]!, py[j]!, h[j * N + i]!);
+        }
+      }
       for (const s of g.shapes) {
         if (s.kind !== phase) continue;
         if (!('line' in s)) {

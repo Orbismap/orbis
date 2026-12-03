@@ -91,6 +91,16 @@ describe('with a claim', () => {
     release = demShaping.api.claim();
   });
 
+  it('one owner takes its shapes out again while others keep theirs: its tiles are asked for again', async () => {
+    demShaping.api.set([group('a'), far]);
+    await get('orbis-dem-shaped', Z, X, Y);
+    demShaping.remove(['a', 'unknown']);
+    expect(demShaping.shapesFor(Z, X, Y)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshTiles).toHaveBeenCalledWith('terrain-dem', [{ z: Z, x: X, y: Y }]);
+    expect(demShaping.active).toBe(true);
+  });
+
   it('claims count: the sources stay shaped until the last is given back', () => {
     const second = demShaping.api.claim();
     release();
