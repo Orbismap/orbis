@@ -122,11 +122,15 @@ function patch(proto: Binder) {
 }
 
 let ids: string[] | undefined;
-const extrusionIds = (ml: MlMap) => (ml.getStyle().layers ?? []).filter((l) => l.type === 'fill-extrusion').map((l) => l.id);
+const extrusionIds = (ml: MlMap) => (ml.getStyle()?.layers ?? []).filter((l) => l.type === 'fill-extrusion').map((l) => l.id);
 
 type Found = 'patched' | 'wait' | 'missing';
 function discover(ml: MlMap): Found {
-  ids ??= extrusionIds(ml);
+  // the style can still be missing when the map loads late: nothing to look at yet, and no ids to cache
+  if (!ids) {
+    if (!ml.getStyle()) return 'wait';
+    ids = extrusionIds(ml);
+  }
   const managers = (ml.style as unknown as { tileManagers?: Record<string, TileManager> }).tileManagers;
   let sawBucket = false;
   for (const src of SOURCES) {
