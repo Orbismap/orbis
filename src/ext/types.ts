@@ -247,6 +247,36 @@ export interface RoadNetSample {
   zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
 }
 
+/**
+ * One deck's road or footway as a line MapLibre draws (`pro/bruecken/lines.ts`): the solved piece with the ramps up to it as ONE line, no jump where they meet,
+ * with the height of its surface at every vertex (`z`: absolute, metres above sea level in the DEM's datum). The base writes them as the fork's
+ * `line-elevation-profile` (`ext/profile-codec.ts`: the points of the profile are the vertices of `line`).
+ */
+export interface DeckLine {
+  /** stable for the same piece (the id of the bridge piece) */
+  id: string;
+  /** the group of bridges it belongs to (`BridgeSample.group`) */
+  group: string;
+  /** [lng, lat] on the 1e-7 degree grid of the profile */
+  line: [number, number][];
+  /** the height of the surface at every vertex of `line` (m above sea level) */
+  z: number[];
+  kind: 'road' | 'path';
+  /** width of the carriageway or footway in metres */
+  width: number;
+  /** the centre line pattern, as in `BridgeSample` (empty: none) */
+  mid: '' | 'a' | 'b' | 'c' | 'd';
+  /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge */
+  level: number;
+}
+
+/** What the extension gives the base to draw on the decks: the lines, and the groups the stage has built volumes for (the flat copy of their bridges steps aside). */
+export interface DeckLines {
+  lines: DeckLine[];
+  /** the bridge groups (`BridgeSample.group`) the build covers whole: their lines are in `lines`, their volumes on the stage */
+  groups: string[];
+}
+
 /** The colours of a road at street scale, sRGB hex. */
 export interface RoadColours {
   asphalt: string;
@@ -451,6 +481,8 @@ export interface ExtensionHost {
   readonly roads: TracksChannel<RoadNetSample>;
   /** Shapes the elevation tiles the map draws (ramps, bridge ends, tunnel cuttings, steps); the tiles `elevationTiles` names stay raw. */
   readonly terrainShaping: TerrainShaping;
+  /** Gives the base the lines of the decks to draw with MapLibre (heights as a profile); null takes them back (the flat bridges come back at once). */
+  readonly deckLines: { set(lines: DeckLines | null): void };
   /** The elevation tiles (Terrarium, 512 px, `{base}/{z}/{x}/{y}.webp`) the terrain is drawn from: a part that stands things on the ground reads them itself. */
   readonly elevationTiles: string;
   /** Channel for 3D landmark models (`features/landmarks/source.ts`, no layer: they are always drawn, in front of OSM buildings). */
