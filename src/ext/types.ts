@@ -173,7 +173,13 @@ export interface BuildingSample {
 export interface BridgeSample {
   /** stable for the same bridge while it stays in view */
   id: string;
-  /** the centre line, [lng, lat], in driving direction */
+  /**
+   * The group of bridges that are solved together: pieces that meet end to end, decks side by side (the carriageways, a sidewalk), decks over each
+   * other. The same for all of them, the hash of their geometry: it does not depend on the view, the tiles loaded or the order. A group is published
+   * whole or not at all.
+   */
+  group: string;
+  /** the centre line, [lng, lat], on a grid of 1e-7 degrees, the end with the smaller longitude first */
   line: [number, number][];
   kind: 'road' | 'path' | 'rail';
   /** width of the carriageway in metres */

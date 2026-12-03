@@ -1,0 +1,77 @@
+// The same bridge in, the same deck out: whatever order its pieces come in, wherever the build's origin is, solved now or taken from the cache.
+// Solves the Liebknechtbrücke of Berlin (fixtures/: its pieces as the base publishes them, the elevation tiles around it) with the real solver.
+// That the base publishes the same pieces whatever the tiles and the view is tested in `features/bruecken3d/determinism.test.ts`.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { BridgeSample } from '../../ext/types';
+import { bridgeGroups } from './groups';
+import { forgetSolved, solveBridges, type GroundAt } from './scene';
+import { fixtureGround, liebknechtSamples, LIEBKNECHT, solveAll, type Solved } from './testkit';
+
+const CM = 0.01;
+let groundAt: GroundAt;
+let samples: BridgeSample[];
+beforeAll(async () => { groundAt = await fixtureGround(); samples = liebknechtSamples(); forgetSolved(); });
+
+const shuffled = <T>(list: readonly T[], seed: number) => { const a = list.slice(); let s = seed; for (let i = a.length - 1; i > 0; i--) { s = (s * 1103515245 + 12345) & 0x7fffffff; const j = s % (i + 1); [a[i], a[j]] = [a[j]!, a[i]!]; } return a; };
+
+/** the two runs have the same pieces, with the same heights and the same piers to a centimetre */
+function expectSame(a: Map<string, Solved>, b: Map<string, Solved>) {
+  expect([...b.keys()].sort()).toEqual([...a.keys()].sort());
+  for (const [k, x] of a) {
+    const y = b.get(k)!;
+    expect(y.z).toHaveLength(x.z.length);
+    x.z.forEach((z, i) => expect(Math.abs(y.z[i]! - z), `${k.slice(0, 40)} point ${i}`).toBeLessThan(CM));
+    expect(y.piers).toHaveLength(x.piers.length);
+    x.piers.forEach((d, i) => expect(Math.abs(y.piers[i]! - d), `${k.slice(0, 40)} pier ${i}`).toBeLessThan(CM));
+  }
+}
+
+describe('the Liebknechtbrücke solved', () => {
+  const origin = LIEBKNECHT;
+  const reference = () => solveAll(samples, groundAt, origin);
+
+  it('has the pieces of one group, each solved', () => {
+    expect(reference().size).toBe(samples.length);
+    expect(bridgeGroups(samples)).toHaveLength(1);
+  });
+  describe('whatever order the pieces come in', () => {
+    for (const seed of [1, 2, 3]) it(`shuffled ${seed}`, () => expectSame(reference(), solveAll(shuffled(samples, seed), groundAt, origin)));
+    it('reversed', () => expectSame(reference(), solveAll(samples.slice().reverse(), groundAt, origin)));
+  });
+  describe('wherever the origin is', () => {
+    it('1 km north', () => expectSame(reference(), solveAll(samples, groundAt, [origin[0], origin[1] + 0.009])));
+    it('1 km south-east', () => expectSame(reference(), solveAll(samples, groundAt, [origin[0] + 0.009, origin[1] - 0.006])));
+    it('4 km away', () => expectSame(reference(), solveAll(samples, groundAt, [origin[0] + 0.03, origin[1] + 0.02])));
+  });
+  it('is in the same place at any origin (the pieces move with it)', () => {
+    const near = solveBridges(samples, origin, groundAt, false), far = solveBridges(samples, [origin[0] + 0.03, origin[1] + 0.02], groundAt, false);
+    const [a, b] = [near.pieces[0]!, far.pieces[0]!];
+    // metres east of the first point: the same bridge, 0.03 degrees of longitude (some 2 km) further from the origin
+    expect(b.p[0]![0] - a.p[0]![0]).toBeLessThan(-1500);
+    expect(Math.hypot(b.p[1]![0] - b.p[0]![0] - (a.p[1]![0] - a.p[0]![0]), b.p[1]![1] - b.p[0]![1] - (a.p[1]![1] - a.p[0]![1]))).toBeLessThan(0.1);
+  });
+  describe('solved once', () => {
+    it('is taken from the cache the next time, for any origin, the same as solved afresh', () => {
+      forgetSolved();
+      const first = solveBridges(samples, origin, groundAt);
+      // the ground is never asked for again: a ground that fails would show it
+      const cached = solveBridges(shuffled(samples, 4), [origin[0] + 0.03, origin[1] + 0.02], () => () => { throw new Error('solved again'); });
+      expect(cached.pieces).toHaveLength(first.pieces.length);
+      expect(new Set(cached.pieces.map((pc) => pc.z.join()))).toEqual(new Set(first.pieces.map((pc) => pc.z.join())));
+      forgetSolved();
+    });
+    it('is not kept when the ground of the build was not complete', () => {
+      forgetSolved();
+      solveBridges(samples, origin, groundAt, false);
+      expect(() => solveBridges(samples, origin, () => () => { throw new Error('solved again'); })).toThrow('solved again');
+      forgetSolved();
+    });
+    it('is solved again when it is another bridge (the key follows what goes into the solution)', () => {
+      forgetSolved();
+      solveBridges(samples, origin, groundAt);
+      const wider = samples.map((b, i) => (i === 0 ? { ...b, widthM: b.widthM + 1 } : b));
+      expect(() => solveBridges(wider, origin, () => () => { throw new Error('solved again'); })).toThrow('solved again');
+      forgetSolved();
+    });
+  });
+});

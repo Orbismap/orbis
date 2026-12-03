@@ -126,6 +126,12 @@ export const buildingsChannel: TracksPublisher<BuildingSample> = createTracksCha
 /** The one channel for bridges (`features/bruecken3d/source.ts`). */
 export const bridgesChannel: TracksPublisher<BridgeSample> = createTracksChannel<BridgeSample>();
 
+/**
+ * Where the 3D decks of the published bridges stand: corridors around their lines, as GeoJSON `MultiPolygon` coordinates (`features/bruecken3d/footprint.ts`),
+ * or null for none. The flat map leaves out its bridge lines inside them while the decks are presented (`bridgesChannel.presented`), and keeps the others.
+ */
+export const bridgeFootprints = signal<number[][][][] | null>(null);
+
 /** The one channel for the streets of the view (layer `strassenmarkierungen`). */
 export const roadsChannel: TracksPublisher<RoadNetSample> = createTracksChannel<RoadNetSample>();
 

@@ -9,13 +9,14 @@
 import { computed, effect } from '@preact/signals';
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification } from 'maplibre-gl';
 import { runParser } from '../../data/worker/pool';
-import { bridgesChannel, roadsChannel } from '../../ext/channels';
+import { bridgeFootprints, bridgesChannel, roadsChannel } from '../../ext/channels';
 import { proEnabled } from '../../ext/licence';
 import { proAvailable } from '../../ext/loader';
 import type { RoadNetSample } from '../../ext/types';
-import { startBridgeSource } from '../../features/bruecken3d/source';
+import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
+import { outsideDecks } from '../../map/flat-bridges';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type MarkFC, type RawRoad, type RoadFC } from '../../render/roadnet';
@@ -221,9 +222,10 @@ export default defineLayer({
     for (const s of specs) ctx.map.addLayer(s, 'lines');
     // Orbis Pro draws the bridges as 3D decks with their own surface and markings (`pro/bruecken/`): the flat copy leaves them out
     const stopBridges = effect(() => {
-      const solid = bridgesChannel.presented.value;
-      const notBridge = ['!=', ['get', 'br'], 1] as unknown as Expr;
-      for (const [id, own] of flatBridge) if (ml.getLayer(id)) ml.setFilter(id, (solid ? (own ? all(own, notBridge) : notBridge) : own ?? null) as never);
+      // only where a deck stands (`bridgeFootprints`): a bridge without one keeps its flat surface and markings
+      const decks = bridgesChannel.presented.value ? bridgeFootprints.value : null;
+      const outside = decks ? (outsideDecks(['==', ['get', 'br'], 1], decks) as unknown as Expr) : null;
+      for (const [id, own] of flatBridge) if (ml.getLayer(id)) ml.setFilter(id, (outside ? (own ? all(own, outside) : outside) : own ?? null) as never);
     });
     const ids = specs.map((s) => s.id);
     // Orbis Pro stands the whole network in 3D (`roadsChannel.presented`): the flat roads step aside, the dim tunnels below ground stay

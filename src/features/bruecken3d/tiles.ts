@@ -4,20 +4,19 @@
 // is cut off at a tile edge, the tile it runs on into, until the bridge is whole (the browser's cache holds the tiles the map loaded already).
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
-import { tileOf, tilePosition } from '../../data/tilePoints';
+import { tileOf } from '../../data/tilePoints';
 import { OFM_URL } from '../../data/endpoints';
+import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
 import type { LngLat } from './chains';
+import { GROUP_REACH_M } from './groups';
+import { APPROACH_M } from './under';
 
 export const TILE_ZOOM = 14;
-/** most tiles kept (the view of a tilted camera over a big city is some 9) */
-const KEEP_TILES = 40;
+/** most tiles kept (the view of a tilted camera over a big city is some 9; the bridges of it ask for more, see `MAX_EXTRA_TILES` in source.ts) */
+const KEEP_TILES = 64;
 /** a failed tile is tried again after this long (ms) */
 const RETRY_MS = 15_000;
-/** the width of a zoom-14 tile in metres at the equator */
-const TILE_M = 40_075_016 / 2 ** TILE_ZOOM;
-/** a tile's buffer is 64 of 4096 units: a way cut at the tile reaches that far beyond its edge (m, with a margin) */
-const EDGE_M = 60;
 
 export type Feature = { properties?: Record<string, unknown> | null; geometry: { type: string; coordinates: unknown } };
 
@@ -34,9 +33,6 @@ export interface TileData {
   areas?: LngLat[][];
 }
 
-const cache = new Map<string, TileData>();
-const inflight = new Map<string, Promise<void>>();
-const failed = new Map<string, number>();
 let template: Promise<string | undefined> | undefined;
 
 export const tileKey = (x: number, y: number) => `${TILE_ZOOM}/${x}/${y}`;
@@ -53,8 +49,35 @@ export function tilesCovering(box: Box, max = 30): [number, number][] {
   return out.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy)).slice(0, max);
 }
 
-/** The data of a tile, once it is loaded. */
-export const cachedTile = (x: number, y: number): TileData | undefined => cache.get(tileKey(x, y));
+/** the tile that holds a place and, in `into`, those within `reach` metres of it */
+function addTiles(into: Map<string, [number, number]>, p: LngLat, reach: number) {
+  const dLat = reach / 111_320, dLng = reach / (111_320 * Math.max(0.05, Math.cos((p[1] * Math.PI) / 180)));
+  const [x0, y1] = tileOf(p[0] - dLng, p[1] - dLat, TILE_ZOOM), [x1, y0] = tileOf(p[0] + dLng, p[1] + dLat, TILE_ZOOM);
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) into.set(tileKey(x, y), [x, y]);
+}
+
+/**
+ * The zoom-14 tiles that a group of bridges is built from, whatever the view: those its lines pass over (and a margin beyond them: the neighbours
+ * that make it a group, what is under the deck), and, around an end that rests on the ground, as far as the ramp is followed. A group is built only
+ * when all of them are loaded (`bridgesOfTiles`): with one missing it would come out different.
+ */
+export function tilesOfGroup(members: readonly BridgeSample[]): [number, number][] {
+  const out = new Map<string, [number, number]>();
+  for (const b of members) {
+    const kx = 111_320 * Math.cos((b.line[0]![1] * Math.PI) / 180);
+    for (let i = 0; i < b.line.length; i++) {
+      const p = b.line[i]!;
+      addTiles(out, p, GROUP_REACH_M);
+      if (i === 0) continue;
+      // along the segment, so that a long straight stretch that crosses a tile without a vertex in it is covered
+      const q = b.line[i - 1]!;
+      const n = Math.floor(Math.hypot((p[0] - q[0]) * kx, (p[1] - q[1]) * 111_320) / 100);
+      for (let k = 1; k <= n; k++) addTiles(out, [q[0] + ((p[0] - q[0]) * k) / (n + 1), q[1] + ((p[1] - q[1]) * k) / (n + 1)], GROUP_REACH_M);
+    }
+    if (!b.tunnel) ([0, 1] as const).forEach((end) => { if (b.grounded[end]) addTiles(out, end === 0 ? b.line[0]! : b.line[b.line.length - 1]!, APPROACH_M + GROUP_REACH_M); });
+  }
+  return [...out.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
 
 /** Reads the layers of a tile that bridges are built from. */
 export function decodeTile(data: Uint8Array, x: number, y: number, z = TILE_ZOOM): TileData {
@@ -92,45 +115,41 @@ function tileCorner(x: number, y: number, z: number): [number, number] {
   return [(x / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI];
 }
 
-/** Loads a tile (once; a failed one is tried again after a while). Resolves when it is in the cache, or has failed. */
-export function loadTile(x: number, y: number): Promise<void> {
-  const key = tileKey(x, y);
-  if (cache.has(key)) return Promise.resolve();
-  const running = inflight.get(key);
-  if (running) return running;
-  if (Date.now() - (failed.get(key) ?? -Infinity) < RETRY_MS) return Promise.resolve();
-  const p = (async () => {
-    const pattern = await addressPattern();
-    if (!pattern) throw new Error('no tile address');
-    const res = await fetch(pattern.replace('{z}', String(TILE_ZOOM)).replace('{x}', String(x)).replace('{y}', String(y)));
-    // no tile is an empty tile (open sea)
-    const data = res.ok ? decodeTile(new Uint8Array(await res.arrayBuffer()), x, y) : res.status === 404 ? { bridges: [], ground: [], water: [], waterway: [] } : undefined;
-    if (!data) throw new Error(`tile ${res.status}`);
-    cache.set(key, data);
-    if (cache.size > KEEP_TILES) cache.delete(cache.keys().next().value!);
-  })().catch(() => { failed.set(key, Date.now()); }).finally(() => { inflight.delete(key); });
-  inflight.set(key, p);
-  return p;
-}
+/** where the bytes of the tiles go (the bridge index, in a worker or inline): `bytes` null is no tile (open sea) */
+export interface TileSink { add(x: number, y: number, bytes: Uint8Array | null): void; drop(keys: string[]): void }
 
-/**
- * The tile a bridge runs on into, for an end that is cut off at a tile edge: `p` is the end, `q` the point before it. Null where the end lies away from
- * every edge (the bridge really ends there).
- */
-export function tileBeyond(p: LngLat, q: LngLat): [number, number] | null {
-  const [fx, fy] = tilePosition(p[0], p[1], TILE_ZOOM);
-  const m = TILE_M * Math.cos((p[1] * Math.PI) / 180);
-  const near = Math.min(fx - Math.floor(fx), Math.ceil(fx) - fx, fy - Math.floor(fy), Math.ceil(fy) - fy) * m;
-  if (near > EDGE_M) return null;
-  const kx = 111_320 * Math.cos((p[1] * Math.PI) / 180), ky = 111_320;
-  const dx = (p[0] - q[0]) * kx, dy = (p[1] - q[1]) * ky;
-  const l = Math.hypot(dx, dy);
-  if (l < 1e-6) return null;
-  // 100 m on, in the direction the bridge runs: past the buffer, into the next tile
-  const beyond: LngLat = [p[0] + ((dx / l) * 100) / kx, p[1] + ((dy / l) * 100) / ky];
-  return tileOf(beyond[0], beyond[1], TILE_ZOOM);
-}
+/** Fetches the tiles for a sink and remembers which it has (the oldest are dropped past KEEP_TILES). */
+export class TileFeed {
+  private known = new Set<string>();
+  private inflight = new Map<string, Promise<void>>();
+  private failed = new Map<string, number>();
+  constructor(private sink: TileSink) {}
 
-/** for tests */
-export function forgetTiles() { cache.clear(); inflight.clear(); failed.clear(); }
-export function putTile(x: number, y: number, data: TileData) { cache.set(tileKey(x, y), data); }
+  /** whether the sink has the tile */
+  has(x: number, y: number): boolean { return this.known.has(tileKey(x, y)); }
+
+  /** Loads a tile (once; a failed one is tried again after a while). Resolves when the sink has it, or it has failed. */
+  load(x: number, y: number): Promise<void> {
+    const key = tileKey(x, y);
+    if (this.known.has(key)) return Promise.resolve();
+    const running = this.inflight.get(key);
+    if (running) return running;
+    if (Date.now() - (this.failed.get(key) ?? -Infinity) < RETRY_MS) return Promise.resolve();
+    const p = (async () => {
+      const pattern = await addressPattern();
+      if (!pattern) throw new Error('no tile address');
+      const res = await fetch(pattern.replace('{z}', String(TILE_ZOOM)).replace('{x}', String(x)).replace('{y}', String(y)));
+      // no tile is an empty tile (open sea)
+      if (!res.ok && res.status !== 404) throw new Error(`tile ${res.status}`);
+      this.sink.add(x, y, res.ok ? new Uint8Array(await res.arrayBuffer()) : null);
+      this.known.add(key);
+      if (this.known.size > KEEP_TILES) {
+        const old = [...this.known].slice(0, this.known.size - KEEP_TILES);
+        for (const k of old) this.known.delete(k);
+        this.sink.drop(old);
+      }
+    })().catch(() => { this.failed.set(key, Date.now()); }).finally(() => { this.inflight.delete(key); });
+    this.inflight.set(key, p);
+    return p;
+  }
+}
