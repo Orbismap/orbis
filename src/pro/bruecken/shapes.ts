@@ -22,6 +22,8 @@ export const CUT_STEP_M = 6;
 export const CUT_FLAT_M = 12;
 export const CUT_GRADE = 0.06;
 export const CUT_EDGE_M = 1.5;
+/** the terrain under a deck is lowered to the bridge-free ground this far beyond its edge (m) */
+export const DIG_EDGE_M = 1;
 
 /** FNV-1a, twice with different starts: 64 bits as 16 hex digits */
 export function hash64(s: string): string {
@@ -68,6 +70,11 @@ export class UnitBuilder {
   landing(at: XY, out: XY, z: number, half: number, ground: number) {
     const [x, y] = this.to(at), [dx, dy] = this.dir(out);
     this.shapes.push({ kind: 'stairs', x, y, dx, dy, z: cm(z), half: cm(half + PAD_EDGE_M), len: STAIRS_LEN_M, blend: STAIRS_BLEND_M, g: cm(ground) });
+  }
+  /** the terrain under a deck along `p` is lowered (only down) to `z`, the ground without the bridge, across `half` and a little more */
+  dig(p: readonly XY[], z: readonly number[], half: number) {
+    if (p.length < 2) return;
+    this.shapes.push({ kind: 'dig', line: p.flatMap((q) => this.to(q)), z: z.map(cm), half: cm(half + DIG_EDGE_M) });
   }
   /** the cutting before a portal: `p` leads out of the portal, `z` the road's level along it */
   cut(p: readonly XY[], z: readonly number[], half: number) {

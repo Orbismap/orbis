@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import type { BridgeSample } from '../../ext/types';
+import { groundWithoutBridge } from './freeground';
+import { forgetSolved, localFrame, solveBridges, type GroundAt } from './scene';
+
+// A deck 200 m long along x over a valley, as the elevation model holds it: plateaus at 10 m at both ends, a valley at 0 under the middle, and the deck's own
+// ridge (10 m) along the line, 12 m wide (the bridge in the terrain model).
+const ORIGIN: [number, number] = [13.4, 52.5];
+const { kx } = localFrame(ORIGIN);
+const model = (x: number, y: number) => (x < 30 || x > 170 ? 10 : Math.abs(y) <= 6 ? 10 : 0);
+const groundAt: GroundAt = () => model;
+const sample = (o: Partial<BridgeSample> = {}): BridgeSample => ({
+  id: 'b1', group: 'g', line: [ORIGIN, [ORIGIN[0] + 200 / kx, ORIGIN[1]]], kind: 'road', widthM: 8, layer: 1, mid: '', tunnel: false, portals: [false, false], grounded: [true, true],
+  joins: [[], []], needs: [], approach: [null, null], area: null, ...o,
+});
+
+describe('the ground without the bridge', () => {
+  it('is the valley under the deck, and the real ground at grounded ends', () => {
+    forgetSolved();
+    const { pieces, stations } = solveBridges([sample()], ORIGIN, groundAt, false);
+    const pc = pieces[0]!;
+    pc.p.forEach(([x], i) => {
+      const x0 = x - pc.p[0]![0];
+      if (x0 > 60 && x0 < 140) expect(pc.ground[i]!, `at ${x0}`).toBeLessThan(0.3);
+      if (x0 < 1 || x0 > 199) expect(pc.ground[i]!).toBeGreaterThan(9.5);
+    });
+    expect(pc.ridge).toBeGreaterThan(5);
+    // the deck stands high over the valley now: it has piers where the ridge made it a dam
+    expect(stations[0]!.length).toBeGreaterThan(0);
+    pc.p.forEach((_, i) => { if (pc.s[i]! > 60 && pc.s[i]! < 140) expect(pc.z[i]! - pc.ground[i]!).toBeGreaterThan(5); });
+  });
+  it('takes nothing out where the ground beside the deck is no lower (a cutting, a flat bridge)', () => {
+    const p: [number, number][] = [[0, 0], [10, 0], [20, 0]];
+    const n: [number, number][] = p.map(() => [0, 1]);
+    const centre = [5, 5, 5];
+    expect(groundWithoutBridge(p, n, [0, 10, 20], centre, 4, () => 5, [false, false])).toEqual(centre);
+    expect(groundWithoutBridge(p, n, [0, 10, 20], centre, 4, () => 9, [false, false])).toEqual(centre);
+    expect(groundWithoutBridge(p, n, [0, 10, 20], centre, 4, () => NaN, [false, false])).toEqual(centre);
+  });
+  it('is the lowest of both sides (a neighbouring deck on one side does not count)', () => {
+    const p: [number, number][] = [[0, 0], [10, 0]];
+    const n: [number, number][] = [[0, 1], [0, 1]];
+    const g = (_x: number, y: number) => (y > 0 ? 9 : 2);
+    expect(groundWithoutBridge(p, n, [0, 10], [9, 9], 4, g, [false, false])).toEqual([2, 2]);
+  });
+  it('is the same wherever the build\'s origin is', () => {
+    forgetSolved();
+    const a = solveBridges([sample()], ORIGIN, groundAt, false).pieces[0]!;
+    const shift = (x: number, y: number) => model(x, y);
+    forgetSolved();
+    const b = solveBridges([sample()], [ORIGIN[0] + 0.01, ORIGIN[1] + 0.005], () => shift, false).pieces[0]!;
+    expect(b.ground).toEqual(a.ground);
+  });
+});

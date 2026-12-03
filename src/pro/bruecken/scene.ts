@@ -17,6 +17,7 @@ import { hash64, portalCut, ShapeSink, type UnitBuilder } from './shapes';
 import { deckLines, stepsLine, tunnelLine, type Tail } from './lines';
 import { buildSteps, LiftIndex, PATH_TOP, stairProfile, type Lift } from './roads';
 import { buildForm } from './forms';
+import { groundWithoutBridge } from './freeground';
 import { cuttingWalls, tunnelProfile, type PortalLevel } from './tunnels';
 
 export const M_PER_DEG = 111_200;
@@ -26,6 +27,8 @@ const JOIN_STEP_M = 1.5;
 const SIDEWALK_GAP_M = 16;
 /** a parapet between two joined stretches shorter than this is left out (m) */
 const PARAPET_RUN_M = 15;
+/** the terrain under a deck is dug out where the model holds a ridge at least this high (m) */
+const DIG_MIN_M = 0.5;
 /** how steep the ramp on the road beyond a raised end comes down (rise per metre) */
 const RAMP_GRADE = 0.06;
 /** a link between two decks runs straight where that stays this close over the ground (m) */
@@ -108,6 +111,8 @@ export interface Piece {
   /** how it is built, from the hints (`bridge:structure`, `bridge:support`): `forms.ts` builds arches, trusses, pylons and cables from them */
   structure?: string;
   support?: string;
+  /** how far the ground under the deck was lowered to the ground without the bridge (m, the highest of any point): the terrain is dug out under it when it is more than a few decimetres */
+  ridge?: number;
 }
 
 /** points of the decks in a grid of cells, to find the deck beside, over or under a place */
@@ -224,6 +229,8 @@ let streetPart: DeckMesh | null = null;
     const { b } = pc;
     const deck = buildDeck({ p: pc.p, s: pc.s, top: pc.z, ground: pc.ground, width: b.widthM, kind: b.kind, mid: b.mid, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, piers: stations[k], pierKind: b.kind === 'path' && (pc.wallL.some((w) => !w) || pc.wallR.some((w) => !w)) ? 'road' : b.kind, lines: true, pal });
     if (deck) { parts.push(deck); stats.piers += deck.piers; }
+    // the bridge out of the terrain: the terrain model holds the deck's ridge, the terrain is lowered under the deck to the ground the solver stands it on
+    if ((pc.ridge ?? 0) >= DIG_MIN_M) unitOf(b).dig(pc.p, pc.ground, Math.max(...pc.left, ...pc.right));
     if (input.forms && (pc.structure || pc.support)) {
       const form = buildForm({ p: pc.p, s: pc.s, z: pc.z, ground: pc.ground, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, kind: b.kind, stations: stations[k]!, water: b.needs.filter((n) => n.on === 'water'), structure: pc.structure, support: pc.support, pal });
       if (form) { parts.push(form); stats.forms++; }
@@ -382,11 +389,14 @@ function buildSteps3d(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
 /** a bridge's line rounded, sampled and stood on the ground (read steadily: a tree or a stray pixel of the terrain does not lift it) */
 export function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, number]) => XY, ground: (x: number, y: number) => number): Piece {
   const { p, s } = densify(roundLine(b.line.map(toLocal)));
-  const g = steadyGround(p.map(([x, y]) => ground(x, y)), s);
   const nm = sideNormals(p);
   const n = nm.map(([x, y]) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l] as XY; });
   const half = b.widthM / 2;
+  // the model contains the bridge itself (a ridge up to the deck): the ground is the ground beside it, `freeground.ts`
+  const centre = steadyGround(p.map(([x, y]) => ground(x, y)), s);
+  const g = steadyGround(groundWithoutBridge(p, n, s, p.map(([x, y]) => ground(x, y)), half, ground, b.grounded), s);
   return {
+    ridge: Math.max(0, ...centre.map((c, i) => c - g[i]!)),
     b, p, s, ground: g, n, t: n.map(([x, y]) => [y, -x] as XY), half, thick: THICKNESS[b.kind], z: [],
     // the half widths along the miter normals of deck.ts: a corner is as wide as a straight
     left: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)), right: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)),

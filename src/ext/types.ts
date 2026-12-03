@@ -433,7 +433,12 @@ export interface BedShape { kind: 'bed'; line: number[]; z: number[]; half: numb
 export interface PadShape { kind: 'pad' | 'stairs'; x: number; y: number; dx: number; dy: number; z: number; half: number; len: number; blend: number; /** the ground at the end as the solver read it: ground that differs from `z` by much more than from this is not touched */ g?: number }
 /** The cutting before a tunnel portal: the terrain is lowered (only down) to `z` along the line, which starts at the portal and leads out, with sloped sides. Nothing is changed behind the portal. */
 export interface CutShape { kind: 'cut'; line: number[]; z: number[]; half: number }
-export type TerrainShape = BedShape | PadShape | CutShape;
+/**
+ * The bridge taken out of the terrain model: the elevation tiles contain the bridges themselves (a ridge from the water up to the deck), so the terrain is lowered (only
+ * down) to `z` (the ground without the bridge, one height per point) along the line, across `half` to each side and a short blend beyond.
+ */
+export interface DigShape { kind: 'dig'; line: number[]; z: number[]; half: number }
+export type TerrainShape = BedShape | PadShape | CutShape | DigShape;
 
 /** The shapes of one thing (a group of bridges, a tunnel, a flight of steps): replaced as a whole when it is solved again. */
 export interface ShapeGroup {

@@ -3,11 +3,12 @@
 // anchor of each group), so two tiles side by side, or the same place at two zooms, are shaped by the same function and agree at the seams.
 //
 // The order is fixed, whatever order the groups came in (they are sorted by id):
+//   0. the bridge out of the terrain: under a deck the terrain is lowered (only down) to the ground without the bridge (the elevation tiles hold the bridges: a ridge up to the deck);
 //   1. road beds: the terrain is raised to the road (only up), the largest of all beds wins, so their order does not matter;
 //   2. pads: level at the end of a bridge (cut or fill), blended into the surroundings;
 //   3. tunnel cuts: lowered to the road (only down), the lowest of all wins;
 //   4. the ends of steps: a short level landing, as the pads.
-import type { BedShape, CutShape, PadShape, ShapeGroup, TerrainShape } from '../ext/types';
+import type { BedShape, CutShape, DigShape, PadShape, ShapeGroup, TerrainShape } from '../ext/types';
 import { DEM_SIZE } from './terrarium';
 
 /** Tiles are shaped from this zoom on. The solver reads its ground at zoom 14 (about 3 m a pixel in Berlin), bridges are modelled from zoom 14.5, and a road is 6 to 10 m wide: at zoom 13 a pixel is 6 m and a bed would be one or two of them, shaped by chance. */
@@ -19,6 +20,8 @@ export const BED_SHOULDER_M = 8;
 /** a cutting's sides rise this much a metre (1 : 1.5) and end this far from the road's edge (m) */
 export const CUT_SLOPE = 1 / 1.5;
 export const CUT_SIDE_M = 24;
+/** the terrain under a deck is lowered fully across the deck and fades out over this beyond its edge (m) */
+export const DIG_BLEND_M = 3;
 /** under a deck a pad fades out within this long (m) */
 export const PAD_UNDER_M = 1.5;
 /** ground is filled or cut only this far (m) beyond what the solver read under the road: a river or a pit beside a road stays, a hill over a road is not cut away */
@@ -101,6 +104,20 @@ function cutSegment(s: CutShape, k: number, x: number, y: number, h: number): nu
   return target < h ? target : h;
 }
 
+/** the height at (x, y) once the stretch k..k+1 of a deck's footprint has lowered it to the bridge-free ground (never higher than `h`) */
+function digSegment(s: DigShape, k: number, x: number, y: number, h: number): number {
+  const x0 = s.line[k * 2]!, y0 = s.line[k * 2 + 1]!;
+  const sx = s.line[k * 2 + 2]! - x0, sy = s.line[k * 2 + 3]! - y0;
+  const qx = x - x0, qy = y - y0;
+  const t = Math.min(1, Math.max(0, (qx * sx + qy * sy) / (sx * sx + sy * sy || 1e-9)));
+  const d = Math.hypot(qx - t * sx, qy - t * sy);
+  if (d > s.half + DIG_BLEND_M) return h;
+  const target = s.z[k]! + (s.z[k + 1]! - s.z[k]!) * t;
+  if (target >= h) return h;
+  const w = d <= s.half ? 1 : smooth(1 - (d - s.half) / DIG_BLEND_M);
+  return h - (h - target) * w;
+}
+
 /** whether (x, y) lies behind the start of a line, on the far side of the line across its first stretch: nothing is shaped there (the ground under a bridge, over a tunnel's bore stays) */
 function behindStart(line: readonly number[], x: number, y: number): boolean {
   return (x - line[0]!) * (line[2]! - line[0]!) + (y - line[1]!) * (line[3]! - line[1]!) < 0;
@@ -123,12 +140,16 @@ function padPoint(s: PadShape, x: number, y: number, h: number): number {
   return a <= -PAD_UNDER_M ? h : h + (out - h) * smooth(1 + a / PAD_UNDER_M);
 }
 
-const PHASES = ['bed', 'pad', 'cut', 'stairs'] as const;
+const PHASES = ['dig', 'bed', 'pad', 'cut', 'stairs'] as const;
+/** one stretch of a line shape applied to one place */
+function lineSegment(s: BedShape | CutShape | DigShape, k: number, x: number, y: number, h: number): number {
+  return s.kind === 'bed' ? bedSegment(s, k, x, y, h) : s.kind === 'dig' ? digSegment(s, k, x, y, h) : cutSegment(s, k, x, y, h);
+}
 /** one shape applied to one place */
 function point(s: TerrainShape, x: number, y: number, h: number): number {
   if (!('line' in s)) return padPoint(s, x, y, h);
   if (behindStart(s.line, x, y)) return h;
-  for (let k = 0; k + 1 < s.z.length; k++) h = s.kind === 'bed' ? bedSegment(s, k, x, y, h) : cutSegment(s, k, x, y, h);
+  for (let k = 0; k + 1 < s.z.length; k++) h = lineSegment(s, k, x, y, h);
   return h;
 }
 
@@ -171,7 +192,7 @@ export function shapeTile(h: Float32Array, z: number, x: number, y: number, grou
           continue;
         }
         // a line stretch by stretch: each reaches only the pixels near it (the stretches' results combine by max or min, so their order does not matter)
-        const r = s.half + (s.kind === 'bed' ? BED_SHOULDER_M : CUT_SIDE_M);
+        const r = s.half + (s.kind === 'bed' ? BED_SHOULDER_M : s.kind === 'dig' ? DIG_BLEND_M : CUT_SIDE_M);
         for (let k = 0; k + 1 < s.z.length; k++) {
           const xa = s.line[k * 2]!, ya = s.line[k * 2 + 1]!, xb = s.line[k * 2 + 2]!, yb = s.line[k * 2 + 3]!;
           const w = windowOf([Math.min(xa, xb) - r, Math.min(ya, yb) - r, Math.max(xa, xb) + r, Math.max(ya, yb) + r], px, py);
@@ -179,7 +200,7 @@ export function shapeTile(h: Float32Array, z: number, x: number, y: number, grou
           for (let j = w[2]; j <= w[3]; j++) {
             for (let i = w[0]; i <= w[1]; i++) {
               if (behindStart(s.line, px[i]!, py[j]!)) continue;
-              h[j * N + i] = s.kind === 'bed' ? bedSegment(s, k, px[i]!, py[j]!, h[j * N + i]!) : cutSegment(s, k, px[i]!, py[j]!, h[j * N + i]!);
+              h[j * N + i] = lineSegment(s, k, px[i]!, py[j]!, h[j * N + i]!);
             }
           }
         }
