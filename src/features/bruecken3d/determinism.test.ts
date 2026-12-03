@@ -5,8 +5,9 @@ import { writeFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
+import type { MultiPolygon } from './footprint';
 import { memberKey } from './groups';
-import { bridgesOfTiles, type LoadedTile } from './source';
+import { bridgeLook, bridgesOfTiles, type LoadedTile } from './source';
 import { distanceTo, FIXTURE_BOX, fixtureTiles, LIEBKNECHT, liebknecht } from './testkit';
 
 /** the box around the whole fixture area, a screen around the bridge, and a tight one around it */
@@ -74,3 +75,37 @@ describe('the Liebknechtbrücke as published', () => {
 });
 
 function tiles0() { return [0, 1, 2, 3, 4, 5, 6, 7, 8]; }
+
+/** whether a place lies in a ring (ray casting) */
+const inRing = (ring: number[][], [x = 0, y = 0]: number[]) => {
+  let r = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if (ring[i]![1]! > y !== ring[j]![1]! > y && x < ((ring[j]![0]! - ring[i]![0]!) * (y - ring[i]![1]!)) / (ring[j]![1]! - ring[i]![1]!) + ring[i]![0]!) r = !r;
+  return r;
+};
+const inFootprint = (f: MultiPolygon | null, p: number[]) => !!f?.some((poly) => inRing(poly[0]!, p));
+/** the points of the modelled bridge lines of the tiles (a MapLibre `within` holds a line that lies wholly inside; here: every vertex does) */
+const flatBridges = (list: readonly LoadedTile[]) => list.flatMap((t) => t.data.bridges).filter((f) => f.properties?.brunnel === 'bridge' && bridgeLook(f.properties))
+  .flatMap((f) => (f.geometry.type === 'LineString' ? [f.geometry.coordinates as number[][]] : f.geometry.type === 'MultiLineString' ? (f.geometry.coordinates as number[][][]) : []));
+
+describe('the flat bridges that a deck replaces (`within` the footprint)', () => {
+  it('every flat line of a published bridge lies inside the footprint', () => {
+    const r = bridgesOfTiles(tiles, ALL);
+    let checked = 0;
+    for (const line of flatBridges(tiles)) {
+      // a line of a published bridge: it starts on one of the published lines
+      if (!r.shown.some((b) => distanceTo(b, line[0] as [number, number]) < 0.5)) continue;
+      checked++;
+      for (const p of line) expect(inFootprint(r.footprint, p), `${p}`).toBe(true);
+    }
+    expect(checked).toBeGreaterThan(50);
+  });
+  it('the flat lines of a bridge that is not published stay outside it', () => {
+    // the middle tile alone: the Liebknechtbrücke waits for its eastern tile, the bridges whose tiles are whole are published
+    const r = bridgesOfTiles([tiles[4]!], ALL);
+    expect(r.footprint).not.toBeNull();
+    expect(r.shown.some((b) => distanceTo(b, LIEBKNECHT) < 120)).toBe(false);
+    const near = flatBridges([tiles[4]!]).filter((line) => line.some((p) => distanceTo({ line: [[p[0]!, p[1]!], [p[0]!, p[1]!]] }, LIEBKNECHT) < 60));
+    expect(near.length).toBeGreaterThan(0);
+    for (const line of near) expect(line.every((p) => inFootprint(r.footprint, p))).toBe(false);
+  });
+});

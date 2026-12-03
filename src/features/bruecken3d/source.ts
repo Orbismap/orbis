@@ -1,21 +1,15 @@
-// Bridges and tunnels for Orbis Pro's 3D stage. The layer `bruecken` starts this while it is on: the bridges and tunnels of the loaded
+// Bridges and tunnels for Orbis Pro's 3D stage (`start.ts` runs it): the bridges and tunnels of the loaded
 // OpenFreeMap tiles (`transportation`, `brunnel=bridge|tunnel`) are joined across tile borders and published as `BridgeSample`s;
 // `pro/bruecken/` stands a deck on each bridge (surface and centre line on it) and a portal at each end of a tunnel that comes up to the ground.
-import type { Map as MlMap } from 'maplibre-gl';
-import { bridgesChannel } from '../../ext/channels';
 import type { BridgeSample } from '../../ext/types';
-import { boxInside, reachBox, type Box } from '../../map/view-reach';
+import type { Box } from '../../map/view-reach';
 import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
+import { footprintOf, type MultiPolygon } from './footprint';
 import { bridgeGroups, lineKey } from './groups';
-import { cachedTile, loadTile, tileKey, tilesCovering, tilesOfGroup, type Feature, type TileData } from './tiles';
+import { tileKey, tilesOfGroup, type Feature, type TileData } from './tiles';
 import { approachAt, bridgeNeeds, CLEARANCE, frameAt, LineIndex, waterIndex, type UnderLine, type WaterArea } from './under';
 
-const SOURCE = 'ofm';
-/** bridges and tunnels are modelled from here on (the street-scale rendering starts about here too) */
-export const BRIDGE_MIN_ZOOM = 14.5;
-const SCAN_DELAY_MS = 250;
-const MARGIN = 0.25;
 const MAX_BRIDGES = 600;
 /** a group that stands on more tiles than this is not built (a bridge across a bay: its tiles are not asked for) */
 const MAX_GROUP_TILES = 12;
@@ -23,7 +17,6 @@ const RAIL_WIDTH_M = 4.6;
 /** a tunnel shorter than this has no portal worth building (an underpass under a platform) */
 const MIN_TUNNEL_M = 25;
 
-const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
 type Kind = BridgeSample['kind'];
 interface LineGroup { kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][] }
@@ -139,64 +132,89 @@ function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string,
 /** the frames the headroom and the ramps are worked out in are those of a latitude rounded to 1/FRAME_STEP degrees (the index of the lines under is built once for each) */
 const FRAME_STEP = 100;
 
+/** a group of bridges as `groupBridges` makes it: `tiles` it stands on, `filled` when what lies under it and the ramps are worked out */
+interface Whole { id: string; members: BridgeSample[]; tiles?: [number, number][]; filled?: boolean }
+/** the bridges of a set of tiles, grouped, with what is needed to work out what is under each group: the part of a scan that does not depend on the view */
+export interface Grouped {
+  groups: Whole[];
+  ground: ReadonlyMap<string, readonly LngLat[][]>;
+  under: Under;
+  /** the keys of the ends of all bridges: a ramp stops at one */
+  stops: ReadonlySet<string>;
+  water: ReturnType<typeof waterIndex> | null;
+  /** the index of the lines under, for each frame (see FRAME_STEP) */
+  frames: Map<number, { kx: number; ky: number; lines: LineIndex | null }>;
+}
+
 /**
- * Bridges and tunnels of tile features, grouped by what hangs together (`bridgeGroups`), with what lies under them. `ground` are the lines at ground
- * level by their ends (portals, the ground ends of bridges, the ramps). A group is kept when one of its pieces is near the box: a long bridge whose
- * middle is in view is built from end to end, with its other carriageway and its sidewalks. `loaded` are the tiles there are (their `tileKey`s):
- * a group whose tiles (`tilesOfGroup`) are not all there is left out and its missing tiles are asked for in `more` (not asked for, when it would take
- * too many). Without `loaded` every group counts as whole.
+ * Bridges and tunnels of tile features, grouped by what hangs together (`bridgeGroups`): all of them, whatever the view. `ground` are the lines at
+ * ground level by their ends (portals, the ground ends of bridges, the ramps). What lies under a group is worked out when it is first selected.
  */
-export function collectBridges(features: readonly Feature[], box: Box, ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}, loaded?: ReadonlySet<string>): { shown: BridgeSample[]; more: [number, number][] } {
+export function groupBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}): Grouped {
   const all = linkedBridges(features, ground);
   const groups = bridgeGroups(all);
   for (const g of groups) for (const b of g.members) b.group = g.id;
+  return {
+    groups, ground, under, frames: new Map(), water: under.water?.length ? waterIndex(under.water) : null,
+    stops: new Set(all.filter((b) => !b.tunnel).flatMap((b) => [endKey(b.line[0]!), endKey(b.line[b.line.length - 1]!)])),
+  };
+}
+
+/**
+ * The groups of which a piece is near the box, as far as they are whole: a long bridge whose middle is in view is built from end to end, with its
+ * other carriageway and its sidewalks. `loaded` are the tiles there are (their `tileKey`s): a group whose tiles (`tilesOfGroup`) are not all there is
+ * left out and its missing tiles are asked for in `more` (not asked for, when it would take too many). Without `loaded` every group counts as whole.
+ */
+export function selectBridges(g: Grouped, box: Box, loaded?: ReadonlySet<string>): { shown: BridgeSample[]; more: [number, number][] } {
   const near = (b: BridgeSample) => b.line.some((c) => c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3]);
   const more = new Map<string, [number, number]>();
-  const whole: { id: string; members: BridgeSample[]; d: number }[] = [];
+  const whole: { w: Whole; d: number }[] = [];
   const [cx, cy] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
-  for (const g of groups) {
-    if (!g.members.some(near)) continue;
-    const tiles = tilesOfGroup(g.members);
+  const k = Math.cos((cy * Math.PI) / 180);
+  for (const w of g.groups) {
+    if (!w.members.some(near)) continue;
+    const tiles = (w.tiles ??= tilesOfGroup(w.members));
     const missing = loaded ? tiles.filter(([x, y]) => !loaded.has(tileKey(x, y))) : [];
     if (missing.length) {
       if (tiles.length <= MAX_GROUP_TILES) for (const t of missing) more.set(tileKey(t[0], t[1]), t);
       continue;
     }
     // how near the middle of the box (for the cap below; degrees of longitude are scaled to latitude's)
-    const k = Math.cos((cy * Math.PI) / 180);
-    const d = Math.min(...g.members.flatMap((b) => b.line.map((c) => Math.hypot((c[0] - cx) * k, c[1] - cy))));
-    whole.push({ ...g, d });
+    whole.push({ w, d: Math.min(...w.members.flatMap((b) => b.line.map((c) => Math.hypot((c[0] - cx) * k, c[1] - cy)))) });
   }
   // the groups nearest to the middle of the view first, up to the cap; a group is kept whole or left out
-  whole.sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
-  const kept: typeof whole = [];
+  whole.sort((a, b) => a.d - b.d || (a.w.id < b.w.id ? -1 : 1));
+  const kept: Whole[] = [];
   let count = 0;
-  for (const g of whole) if (count + g.members.length <= MAX_BRIDGES) { kept.push(g); count += g.members.length; }
+  for (const { w } of whole) if (count + w.members.length <= MAX_BRIDGES) { kept.push(w); count += w.members.length; }
   kept.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const w of kept) if (!w.filled) { fillUnder(g, w.members); w.filled = true; }
+  return { shown: kept.flatMap((w) => w.members), more: [...more.values()] };
+}
 
-  // what is under the bridges, and the ends: per group, in a frame of its own (anchored at its first piece), so that it is the same whichever groups are with it
-  const water = under.water?.length ? waterIndex(under.water) : null;
-  const frames = new Map<number, { kx: number; ky: number; lines: LineIndex | null }>();
-  // the ends of the bridges: a ramp that reaches one stops there (the stretch between two bridges is a link)
-  const stops = new Set(all.filter((b) => !b.tunnel).flatMap((b) => [endKey(b.line[0]!), endKey(b.line[b.line.length - 1]!)]));
-  for (const g of kept) {
-    const bridges = g.members.filter((b) => !b.tunnel);
-    if (!bridges.length) continue;
-    const band = Math.round(bridges[0]!.line[0]![1] * FRAME_STEP);
-    let frame = frames.get(band);
-    if (!frame) {
-      const { kx, ky } = frameAt(band / FRAME_STEP);
-      frame = { kx, ky, lines: under.lines?.length ? new LineIndex(under.lines, kx, ky) : null };
-      frames.set(band, frame);
-    }
-    const needs = bridgeNeeds(bridges, frame.lines, water, frame.kx, frame.ky);
-    for (const b of bridges) {
-      b.area = areaOf(b.line, under.areas ?? []);
-      b.needs = (needs.get(b.id) ?? []).sort((x, y) => x.from - y.from || x.to - y.to || x.clr - y.clr || (x.on < y.on ? -1 : x.on > y.on ? 1 : 0));
-      b.approach = [b.grounded[0] ? approachAt(b.line, 0, ground, frame.kx, frame.ky, stops) : null, b.grounded[1] ? approachAt(b.line, 1, ground, frame.kx, frame.ky, stops) : null];
-    }
+/** what is under the bridges of a group, and the roads that go on from their ends: in a frame of its own (anchored at its first piece), so that it is the same whichever groups are with it */
+function fillUnder(g: Grouped, members: BridgeSample[]) {
+  const bridges = members.filter((b) => !b.tunnel);
+  if (!bridges.length) return;
+  const { under, ground } = g;
+  const band = Math.round(bridges[0]!.line[0]![1] * FRAME_STEP);
+  let frame = g.frames.get(band);
+  if (!frame) {
+    const { kx, ky } = frameAt(band / FRAME_STEP);
+    frame = { kx, ky, lines: under.lines?.length ? new LineIndex(under.lines, kx, ky) : null };
+    g.frames.set(band, frame);
   }
-  return { shown: kept.flatMap((g) => g.members), more: [...more.values()] };
+  const needs = bridgeNeeds(bridges, frame.lines, g.water, frame.kx, frame.ky);
+  for (const b of bridges) {
+    b.area = areaOf(b.line, under.areas ?? []);
+    b.needs = (needs.get(b.id) ?? []).sort((x, y) => x.from - y.from || x.to - y.to || x.clr - y.clr || (x.on < y.on ? -1 : x.on > y.on ? 1 : 0));
+    b.approach = [b.grounded[0] ? approachAt(b.line, 0, ground, frame.kx, frame.ky, g.stops) : null, b.grounded[1] ? approachAt(b.line, 1, ground, frame.kx, frame.ky, g.stops) : null];
+  }
+}
+
+/** The groups near the box and whole (see `groupBridges`, `selectBridges`). */
+export function collectBridges(features: readonly Feature[], box: Box, ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}, loaded?: ReadonlySet<string>): { shown: BridgeSample[]; more: [number, number][] } {
+  return selectBridges(groupBridges(features, ground, under), box, loaded);
 }
 
 /** Samples from tile features: see `collectBridges` (every group counts as whole). */
@@ -247,83 +265,34 @@ export function areaOf(line: readonly LngLat[], areas: readonly LngLat[][]): [nu
   return null;
 }
 
-/** how often the tiles are read again for open bridge ends (a bridge of 7 km crosses four tiles) */
-const COMPLETE_ROUNDS = 5;
-/** most tiles read for the ends of bridges, besides those of the view */
-const MAX_EXTRA_TILES = 14;
-
 /** a tile that is loaded: its place in the zoom-14 grid and what of it the bridges need */
 export interface LoadedTile { x: number; y: number; data: TileData }
 
-/**
- * The bridges of a set of tiles: the groups (`collectBridges`) of which one piece is near the box, as far as all the tiles each stands on are among
- * them. For the groups for which they are not, the tiles that are lacking are asked for (`more`): the caller loads them and asks again.
- */
-export function bridgesOfTiles(tiles: readonly LoadedTile[], box: Box): { shown: BridgeSample[]; more: [number, number][] } {
+/** the bridges of a set of tiles, grouped (the part of a scan that does not depend on the view, so it is kept while the tiles stay the same) */
+export interface TileGroups { grouped: Grouped; loaded: ReadonlySet<string> }
+export function groupTiles(tiles: readonly LoadedTile[]): TileGroups {
   const bridges = tiles.flatMap((t) => t.data.bridges);
-  if (!bridges.length) return { shown: [], more: [] };
   const atGround = tiles.flatMap((t) => t.data.ground);
-  const under = { lines: [...groundLines(atGround), ...waterwayLines(tiles.flatMap((t) => t.data.waterway))], water: waterAreas(tiles.flatMap((t) => t.data.water)), areas: tiles.flatMap((t) => t.data.areas ?? []) };
-  const r = collectBridges(bridges, box, groundEnds(atGround), under, new Set(tiles.map((t) => tileKey(t.x, t.y))));
-  return { shown: r.shown.filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M), more: r.more };
+  const under = bridges.length ? { lines: [...groundLines(atGround), ...waterwayLines(tiles.flatMap((t) => t.data.waterway))], water: waterAreas(tiles.flatMap((t) => t.data.water)), areas: tiles.flatMap((t) => t.data.areas ?? []) } : {};
+  return { grouped: groupBridges(bridges, groundEnds(atGround), under), loaded: new Set(tiles.map((t) => tileKey(t.x, t.y))) };
 }
 
-/** Publishes the bridges and tunnels of the view on the channel while it runs (the layer `bruecken` starts it); returns the function that stops it. */
-export function startBridgeSource(ml: MlMap): () => void {
-  let dead = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let published = false;
-  let lastSig = '';
-  let covered: Box | undefined;
-  const clear = () => {
-    if (published) { published = false; lastSig = ''; covered = undefined; bridgesChannel.reset(); }
-  };
-  const scan = () => {
-    timer = undefined;
-    if (dead) return;
-    if (ml.getZoom() < BRIDGE_MIN_ZOOM || !ml.getSource(SOURCE)) { clear(); return; }
-    const view = reachBox(ml);
-    const padW = (view[2] - view[0]) * MARGIN, padH = (view[3] - view[1]) * MARGIN;
-    const box: Box = [view[0] - padW, view[1] - padH, view[2] + padW, view[3] + padH];
-    const wanted = new Map(tilesCovering(box).map((t) => [tileKey(t[0], t[1]), t] as const));
-    const inView = [...wanted.values()];
-    /** the tiles beyond the view that bridges are cut off at (found again at every scan: the tiles are cached) */
-    const extra = new Map<string, [number, number]>();
-    // the tiles of the view first: nothing is published until they are there
-    const missingView = inView.filter(([x, y]) => !cachedTile(x, y));
-    if (missingView.length) { void Promise.all(missingView.map(([x, y]) => loadTile(x, y))).then(() => { if (!dead) schedule(); }); return; }
-    let shown: BridgeSample[] = [];
-    for (let round = 0; round < COMPLETE_ROUNDS; round++) {
-      const have = [...wanted.values()].flatMap(([x, y]) => { const data = cachedTile(x, y); return data ? [{ x, y, data }] : []; });
-      const r = bridgesOfTiles(have, box);
-      shown = r.shown;
-      const fresh = r.more.filter(([x, y]) => !wanted.has(tileKey(x, y)) && extra.size < MAX_EXTRA_TILES);
-      if (!fresh.length) break;
-      for (const t of fresh) { wanted.set(tileKey(t[0], t[1]), t); extra.set(tileKey(t[0], t[1]), t); }
-      // the new ones are not here yet: they are loaded, and the scan runs again when they are
-      if (fresh.some(([x, y]) => !cachedTile(x, y))) break;
-    }
-    const lacking = [...wanted.values()].filter(([x, y]) => !cachedTile(x, y));
-    if (lacking.length) void Promise.all(lacking.map(([x, y]) => loadTile(x, y))).then(() => { if (!dead) schedule(); });
-    let sum = 0;
-    for (const b of shown) sum = (sum + hash(`${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}|${b.area?.length ?? 0}`)) >>> 0;
-    const sig = `${shown.length}:${sum}`;
-    if (published && sig === lastSig) return;
-    lastSig = sig;
-    covered = box;
-    published = true;
-    bridgesChannel.publish(() => shown);
-  };
-  const schedule = () => { if (timer === undefined) timer = setTimeout(scan, SCAN_DELAY_MS); };
-  const onMoveEnd = () => { if (!covered || !boxInside(covered, reachBox(ml))) schedule(); };
-  ml.on('moveend', onMoveEnd);
-  schedule();
-  return () => {
-    dead = true;
-    clearTimeout(timer);
-    ml.off('moveend', onMoveEnd);
-    bridgesChannel.reset();
-  };
+/** What a scan publishes: the bridges, the tiles still wanted for groups that are not whole, and the places of the decks (`footprint.ts`). */
+export interface BridgeScan { shown: BridgeSample[]; more: [number, number][]; footprint: MultiPolygon | null }
+
+/**
+ * The bridges of a set of tiles: the groups (`selectBridges`) of which one piece is near the box, as far as all the tiles each stands on are among
+ * them. For the groups for which they are not, the tiles that are lacking are asked for (`more`): the caller loads them and asks again.
+ */
+export function scanGroups({ grouped, loaded }: TileGroups, box: Box): BridgeScan {
+  const r = selectBridges(grouped, box, loaded);
+  const shown = r.shown.filter((b) => !b.tunnel || tunnelLength(b) >= MIN_TUNNEL_M);
+  return { shown, more: r.more, footprint: footprintOf(shown, [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]) };
+}
+
+/** `scanGroups` of tiles at once */
+export function bridgesOfTiles(tiles: readonly LoadedTile[], box: Box): BridgeScan {
+  return scanGroups(groupTiles(tiles), box);
 }
 
 /** length of a line in metres */

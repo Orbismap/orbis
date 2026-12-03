@@ -33,9 +33,6 @@ export interface TileData {
   areas?: LngLat[][];
 }
 
-const cache = new Map<string, TileData>();
-const inflight = new Map<string, Promise<void>>();
-const failed = new Map<string, number>();
 let template: Promise<string | undefined> | undefined;
 
 export const tileKey = (x: number, y: number) => `${TILE_ZOOM}/${x}/${y}`;
@@ -82,9 +79,6 @@ export function tilesOfGroup(members: readonly BridgeSample[]): [number, number]
   return [...out.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
-/** The data of a tile, once it is loaded. */
-export const cachedTile = (x: number, y: number): TileData | undefined => cache.get(tileKey(x, y));
-
 /** Reads the layers of a tile that bridges are built from. */
 export function decodeTile(data: Uint8Array, x: number, y: number, z = TILE_ZOOM): TileData {
   const tile = new VectorTile(new PbfReader(data));
@@ -121,27 +115,41 @@ function tileCorner(x: number, y: number, z: number): [number, number] {
   return [(x / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI];
 }
 
-/** Loads a tile (once; a failed one is tried again after a while). Resolves when it is in the cache, or has failed. */
-export function loadTile(x: number, y: number): Promise<void> {
-  const key = tileKey(x, y);
-  if (cache.has(key)) return Promise.resolve();
-  const running = inflight.get(key);
-  if (running) return running;
-  if (Date.now() - (failed.get(key) ?? -Infinity) < RETRY_MS) return Promise.resolve();
-  const p = (async () => {
-    const pattern = await addressPattern();
-    if (!pattern) throw new Error('no tile address');
-    const res = await fetch(pattern.replace('{z}', String(TILE_ZOOM)).replace('{x}', String(x)).replace('{y}', String(y)));
-    // no tile is an empty tile (open sea)
-    const data = res.ok ? decodeTile(new Uint8Array(await res.arrayBuffer()), x, y) : res.status === 404 ? { bridges: [], ground: [], water: [], waterway: [] } : undefined;
-    if (!data) throw new Error(`tile ${res.status}`);
-    cache.set(key, data);
-    if (cache.size > KEEP_TILES) cache.delete(cache.keys().next().value!);
-  })().catch(() => { failed.set(key, Date.now()); }).finally(() => { inflight.delete(key); });
-  inflight.set(key, p);
-  return p;
-}
+/** where the bytes of the tiles go (the bridge index, in a worker or inline): `bytes` null is no tile (open sea) */
+export interface TileSink { add(x: number, y: number, bytes: Uint8Array | null): void; drop(keys: string[]): void }
 
-/** for tests */
-export function forgetTiles() { cache.clear(); inflight.clear(); failed.clear(); }
-export function putTile(x: number, y: number, data: TileData) { cache.set(tileKey(x, y), data); }
+/** Fetches the tiles for a sink and remembers which it has (the oldest are dropped past KEEP_TILES). */
+export class TileFeed {
+  private known = new Set<string>();
+  private inflight = new Map<string, Promise<void>>();
+  private failed = new Map<string, number>();
+  constructor(private sink: TileSink) {}
+
+  /** whether the sink has the tile */
+  has(x: number, y: number): boolean { return this.known.has(tileKey(x, y)); }
+
+  /** Loads a tile (once; a failed one is tried again after a while). Resolves when the sink has it, or it has failed. */
+  load(x: number, y: number): Promise<void> {
+    const key = tileKey(x, y);
+    if (this.known.has(key)) return Promise.resolve();
+    const running = this.inflight.get(key);
+    if (running) return running;
+    if (Date.now() - (this.failed.get(key) ?? -Infinity) < RETRY_MS) return Promise.resolve();
+    const p = (async () => {
+      const pattern = await addressPattern();
+      if (!pattern) throw new Error('no tile address');
+      const res = await fetch(pattern.replace('{z}', String(TILE_ZOOM)).replace('{x}', String(x)).replace('{y}', String(y)));
+      // no tile is an empty tile (open sea)
+      if (!res.ok && res.status !== 404) throw new Error(`tile ${res.status}`);
+      this.sink.add(x, y, res.ok ? new Uint8Array(await res.arrayBuffer()) : null);
+      this.known.add(key);
+      if (this.known.size > KEEP_TILES) {
+        const old = [...this.known].slice(0, this.known.size - KEEP_TILES);
+        for (const k of old) this.known.delete(k);
+        this.sink.drop(old);
+      }
+    })().catch(() => { this.failed.set(key, Date.now()); }).finally(() => { this.inflight.delete(key); });
+    this.inflight.set(key, p);
+    return p;
+  }
+}
