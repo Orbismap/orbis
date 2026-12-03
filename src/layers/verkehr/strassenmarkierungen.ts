@@ -21,8 +21,8 @@ import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
 import { outsideDecks, TUNNEL_TWIN_ZOOM } from '../../map/flat-bridges';
-import { afterDrawn } from './deck-draw';
-import { coverOf, coverOfTunnels, deckFeatures, deckTwin, labelFeatures, labelTwin } from './deck-twin';
+import { afterDrawn } from '../../features/bruecken3d/deck-draw';
+import { coverOf, coverOfTunnels, deckFeatures, deckTwin, labelFeatures, labelTwin } from '../../features/bruecken3d/deck-twin';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { addArrowIcons, arrowId } from '../../render/roadicons';
 import { KERB_BRIDGE, KERB_GROUND, roadClass, type MarkFC, type RawRoad, type RoadFC } from '../../render/roadnet';
@@ -43,6 +43,8 @@ const STEPS = '#5d6a88';
 const ZEBRA = '#8d95a6';
 const TUNNEL_KERB = '#2a3142';
 const RAD = Math.PI / 180;
+/** the share of the flat tunnel's opacity its twin under the terrain has */
+const TUNNEL_XRAY = 0.4;
 
 /** Screen pixels per metre at zoom 16 for a latitude (Web Mercator, 512 px tiles). */
 export const pxPerMetre16 = (lat: number) => 0.8373 / Math.cos(Math.min(85, Math.abs(lat)) * RAD);
@@ -181,7 +183,9 @@ export default defineLayer({
       const twin = (o.bridge || o.tunnel || o.twin) && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }, o.tunnel ? { 'line-depth-occlusion-factor': 1 } : undefined) : null;
       if (twin) {
         twins.push(twin);
-        fades.set(twin.id, fades.get(full)!);
+        // a tunnel's road under the hill is a subtle x-ray (the fork has no half occlusion: it is hidden by what stands on the ground or not at all, so it is the opacity that keeps it from reading as a flyover)
+        const f = fades.get(full)!;
+        fades.set(twin.id, o.tunnel ? { ...f, max: f.max * TUNNEL_XRAY } : f);
         for (const d of dyn.filter((x) => x.id === full)) dyn.push({ ...d, id: twin.id });
       }
     };

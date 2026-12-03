@@ -82,7 +82,7 @@ describe('the layer with 3D bridges on and deck lines there', () => {
       expect(twin(id).paint).toEqual(flat(id).paint);
       expect(twin(id).filter).toEqual(flat(id).filter);
       expect(twin(id).minzoom).toBe(flat(id).minzoom);
-      expect(twin(id).layout).toEqual({ ...flat(id).layout, 'line-elevation-profile': ['get', 'elevation'] });
+      expect(twin(id).layout).toEqual({ ...flat(id).layout, 'line-cap': 'butt', 'line-elevation-profile': ['get', 'elevation'] });
     }
     expect(twin('net.b.surf').source).toBe('strassenmarkierungen.deck-roads');
     expect(twin('net.b.mid-a').source).toBe('strassenmarkierungen.deck-marks');
@@ -140,6 +140,7 @@ describe('tunnels and steps with the lines there', () => {
       expect(twin(id).source).toBe('strassenmarkierungen.deck-roads');
       expect(twin(id).paint!['line-depth-occlusion-factor']).toBe(1);
       expect(twin(id).layout!['line-elevation-profile']).toEqual(['get', 'elevation']);
+      expect(twin(id).layout!['line-cap']).toBe('butt');
       expect(twin(id).filter).toEqual(r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!.filter);
     }
     expect(twin('net.steps')).toBeDefined();

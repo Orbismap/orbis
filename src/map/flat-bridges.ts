@@ -97,7 +97,7 @@ let clipped = false;
 
 /**
  * The road name labels of the basemap leave out what lies wholly within the covered corridors (`setSymbolClip`: nothing is reparsed), and the labels of the decks
- * are drawn by their own twin layers (`layers/verkehr/deck-twin.ts`) at the height of the deck. Null puts them back.
+ * are drawn by their own twin layers (`features/bruecken3d/deck-twin.ts`) at the height of the deck. Null puts them back.
  */
 export function setFlatLabelsClipped(ml: MlMap, cover: FlatCover | null): void {
   // nothing was clipped and nothing is: the map is not touched (Pro or the 3D option off)
