@@ -7,10 +7,10 @@ import { osmPmtilesUrl } from '../../data/osmfiles';
 import { readTilePoints, tileOf } from '../../data/tilePoints';
 import { proxied } from '../../data/endpoints';
 import { fetchRaw } from '../../data/http';
-import type { FixedCameraProps } from '../../layers/verkehr/blitzer-cards';
+import type { FixedCameraProps } from '../../render/camera-cards';
 import { blitzerdeMarkers, blitzerdeUrl } from '../../data/parsers/blitzerde';
 import type { InspectCard } from '../../layers/types';
-import { fixedCameraCard, fixedCameraTitle, mobileCameraCard } from '../../layers/verkehr/blitzer-cards';
+import { fixedCameraCard, fixedCameraTitle, mobileCameraCard } from '../../render/camera-cards';
 import { routeChoice, routeState, routeVisible } from '../../state/routes';
 
 export interface RouteCamera { id: string; lng: number; lat: number; kind: 'fixed' | 'mobile'; title: string; speed?: number; card: InspectCard }
