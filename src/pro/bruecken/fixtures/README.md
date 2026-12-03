@@ -11,3 +11,5 @@ vector tiles for the base's own test of the source are in `src/features/bruecken
 - `liebknecht-samples.json`: the pieces of the Liebknechtbrücke as `startBridgeSource` publishes them from the nine vector tiles (both
   carriageways, the sidewalks: one group, with what is under them and the roads that go on from their ends). Written by
   `WRITE_SAMPLES=1 pnpm exec vitest run src/features/bruecken3d/determinism.test.ts`; written again when the source's output changes.
+- `liebknecht-samples-hinted.json`: the same pieces with what the OSM hint tiles say of them (`hints`: the outline of the structure, its structure;
+  the tiles are `src/features/bruecken3d/fixtures/hints/`). Written by the same command. The solver's hint tests read it.

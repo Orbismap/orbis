@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
-import { bridgeGroups } from './groups';
+import { bridgeGroups, SOLVER_VERSION } from './groups';
 
 const bridge = (id: string, group: string, x: number, o: Partial<BridgeSample> = {}): BridgeSample => ({
   id, group, line: [[13 + x * 1e-4, 52.5], [13 + x * 1e-4 + 0.002, 52.5]], kind: 'road', widthM: 8, layer: 1, mid: '', tunnel: false,
@@ -29,5 +29,20 @@ describe('bridgeGroups (solver)', () => {
     expect(key(bridge('a', 'g', 0, { needs: [{ from: 10, to: 30, clr: 4.7, on: 'line' }] }))).not.toBe(key(base));
     // the ramps' roads and the centre line pattern do not go into the heights
     expect(key(bridge('a', 'g', 0, { mid: 'b', approach: [[[13, 52.5], [13.001, 52.5]], null] }))).toBe(key(base));
+  });
+  it('has the hints in the key, and a version of the solver that is not the one before them', () => {
+    const key = (b: BridgeSample) => bridgeGroups([b])[0]!.key;
+    const base = bridge('a', 'g', 0);
+    const hinted = (h: NonNullable<BridgeSample['hints']>) => bridge('a', 'g', 0, { hints: h });
+    expect(key(hinted({ clearance: 12 }))).not.toBe(key(base));
+    expect(key(hinted({ clearance: 13 }))).not.toBe(key(hinted({ clearance: 12 })));
+    expect(key(hinted({ height: 12 }))).not.toBe(key(hinted({ clearance: 12 })));
+    expect(key(hinted({ structure: 'arch' }))).not.toBe(key(hinted({ structure: 'beam' })));
+    expect(key(hinted({ support: 'pier' }))).not.toBe(key(base));
+    const ring = (w: number): [number, number][] => [[13, 52.5], [13.001, 52.5], [13.001, 52.5 + w], [13, 52.5 + w], [13, 52.5]];
+    expect(key(hinted({ outline: { id: 'w1', rings: [ring(0.0001)], tiles: [] } }))).not.toBe(key(hinted({ outline: { id: 'w1', rings: [ring(0.0002)], tiles: [] } })));
+    // the tiles an outline stands on are for the base: they do not go into the heights
+    expect(key(hinted({ outline: { id: 'w1', rings: [ring(0.0001)], tiles: [[1, 2]] } }))).toBe(key(hinted({ outline: { id: 'w1', rings: [ring(0.0001)], tiles: [[3, 4]] } })));
+    expect(SOLVER_VERSION).toBeGreaterThanOrEqual(2);
   });
 });

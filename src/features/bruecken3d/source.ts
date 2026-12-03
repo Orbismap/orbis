@@ -6,6 +6,8 @@ import type { Box } from '../../map/view-reach';
 import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
 import { footprintOf, type MultiPolygon } from './footprint';
+import { attachHints } from './hint-attach';
+import type { HintTile } from './hints';
 import { bridgeGroups, lineKey } from './groups';
 import { tileKey, tilesOfGroup, type Feature, type TileData } from './tiles';
 import { approachAt, bridgeNeeds, CLEARANCE, frameAt, LineIndex, waterIndex, type UnderLine, type WaterArea } from './under';
@@ -150,8 +152,9 @@ export interface Grouped {
  * Bridges and tunnels of tile features, grouped by what hangs together (`bridgeGroups`): all of them, whatever the view. `ground` are the lines at
  * ground level by their ends (portals, the ground ends of bridges, the ramps). What lies under a group is worked out when it is first selected.
  */
-export function groupBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}): Grouped {
+export function groupBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}, hints: readonly HintTile[] = []): Grouped {
   const all = linkedBridges(features, ground);
+  attachHints(all, hints);
   const groups = bridgeGroups(all);
   for (const g of groups) for (const b of g.members) b.group = g.id;
   return {
@@ -265,8 +268,12 @@ export function areaOf(line: readonly LngLat[], areas: readonly LngLat[][]): [nu
   return null;
 }
 
-/** a tile that is loaded: its place in the zoom-14 grid and what of it the bridges need */
-export interface LoadedTile { x: number; y: number; data: TileData }
+/**
+ * a tile that is loaded: its place in the zoom-14 grid and what of it the bridges need. `hints` are the hint tiles' (`hints.ts`) of the same place:
+ * undefined where there are no hint tiles at all (nothing is waited for), null while the tile's are not there yet (the tile does not count as loaded),
+ * else what they hold (`NO_HINTS` for a place without).
+ */
+export interface LoadedTile { x: number; y: number; data: TileData; hints?: HintTile | null }
 
 /** the bridges of a set of tiles, grouped (the part of a scan that does not depend on the view, so it is kept while the tiles stay the same) */
 export interface TileGroups { grouped: Grouped; loaded: ReadonlySet<string> }
@@ -274,7 +281,8 @@ export function groupTiles(tiles: readonly LoadedTile[]): TileGroups {
   const bridges = tiles.flatMap((t) => t.data.bridges);
   const atGround = tiles.flatMap((t) => t.data.ground);
   const under = bridges.length ? { lines: [...groundLines(atGround), ...waterwayLines(tiles.flatMap((t) => t.data.waterway))], water: waterAreas(tiles.flatMap((t) => t.data.water)), areas: tiles.flatMap((t) => t.data.areas ?? []) } : {};
-  return { grouped: groupBridges(bridges, groundEnds(atGround), under), loaded: new Set(tiles.map((t) => tileKey(t.x, t.y))) };
+  const hints = tiles.flatMap((t) => (t.hints ? [t.hints] : []));
+  return { grouped: groupBridges(bridges, groundEnds(atGround), under, hints), loaded: new Set(tiles.filter((t) => t.hints !== null).map((t) => tileKey(t.x, t.y))) };
 }
 
 /** What a scan publishes: the bridges, the tiles still wanted for groups that are not whole, and the places of the decks (`footprint.ts`). */

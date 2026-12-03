@@ -142,16 +142,28 @@ Bis dahin gilt:
   4. Steigungsgrenze;
   5. Glättung.
 
-### Phase 2: Globale Hinweis-Kacheln (`orbis-data`, Workflow `osm-tiles`)
-- Aus jedem Kontinent-PBF nur Wege und Knoten mit Angaben, die OFM nicht hat:
-  - `ele` auf Brückenknoten;
-  - `seamark:bridge:clearance_height` (auch `_closed`);
-  - `height` und `bridge:support` an `man_made=bridge`, dazu der Umriss;
-  - `bridge:structure`;
-  - Treppen: `step_count`, `incline`, `handrail`;
-  - Tunnel: `layer`, `level`, Portalknoten (wo `tunnel=*` endet und der Weg weiterläuft).
-- Ausgabe: `brunnel-hints.pmtiles` in `orbis-osm`, Z14, je Objekt Geometrie (zum Zuordnen, denn OFM hat keine Way-IDs) und die Werte.
-  Erwartet: einige 10 MB weltweit. Bleibt es über 200 MB, Treppen ohne `step_count` weglassen.
+### Phase 2: Globale Hinweis-Kacheln ✓ (erledigt 2026-12-03: Daten in `orbis-data`, Pull Request „brunnel“, Orbismap/data#49; Auswertung in der App)
+- Aus jedem Kontinent-PBF nur Wege mit Angaben, die OFM nicht hat. Die Datei heißt `brunnel.pmtiles` (Bucket `orbis-osm`, datiert wie die
+  anderen, Name in `meta.json`), nur Z14, drei Ebenen:
+  - `bridge_lines`: `structure`, `clearance`, `clearance_closed` (Durchfahrtshöhe für Schiffe), `layer`, `kind`;
+  - `bridge_areas`: der Umriss (`man_made=bridge`) mit `height`, `structure`, `support`, `layer`, `osm`/`id`;
+  - `steps`: `step_count`, `incline` (zur Richtung der Linie), `handrail`, `ramp`, `layer`.
+- In der App (`features/bruecken3d/hints.ts`, `hint-match.ts`, `hint-attach.ts`, `step-hints.ts`):
+  - **Laden**: dieselben Z14-Kacheln wie der Brückenscan. Eine Kachel zählt erst als da, wenn auch ihre Hinweiskachel geladen oder als
+    fehlend bekannt ist; so hängt nichts von der Ankunftsreihenfolge ab. Gibt es die Datei nicht (kein Eintrag in `meta.json`, 404, kein Netz),
+    wird das einmal festgestellt und alles läuft wie vorher, ohne neue Anfragen. Zum Testen: `?brunnel=<url>`, nur im Entwicklungsbuild.
+  - **Zuordnen** (OFM hat keine Way-IDs, also nach Geometrie in Metern): ein Stück gehört zum Umriss, wenn mindestens 60 % seiner Länge im um
+    2 m erweiterten Umriss liegen (gleiche `layer` bevorzugt); zum Brückenweg bei höchstens 3 m mittlerem Abstand und 60 % Überlappung des
+    kürzeren (gleiche `layer`); eine Treppe ebenso, mit Richtung (läuft die OFM-Linie gegen den Hinweis, wird `incline` gedreht). Ein Umriss, der
+    am Kachelrand weitergeht, wird über die Nachbarkacheln zusammengesetzt, bis er zu Ende ist; die Kacheln, auf denen er steht, gehören zur
+    Gruppe. Stücke unter einem Umriss sind eine Gruppe.
+  - **Löser** (`pro/bruecken/`): Hinweise sind Regel 1 und schlagen die Schätzungen. Umriss: Breite aus dem Umriss quer zum Stück (je Seite 1 bis
+    30 m). `height`: weiche Zielhöhe über dem Boden unter der Mitte (Widerlager und Steigung gelten weiter). `clearance`: Unterkante mindestens
+    Boden/Wasser plus Durchfahrtshöhe in der Mitte, auch wo ein Widerlager nicht so hoch stünde. Treppen: `incline` bestimmt das obere Ende (das
+    Gelände gewinnt ab 2 m Widerspruch), `step_count` die Stufenzahl, `handrail` Geländer, `ramp` einen Rampenstreifen. `structure` und `support`
+    werden nur durchgereicht (Phase 5). Die Schlüssel der Gruppen enthalten die Hinweise; `SOLVER_VERSION` ist 2.
+- Nicht gemacht: `ele` auf Brückenknoten (Höhen über NN brauchen die GEOID-Umrechnung, später); Tunnelportale und `layer`/`level` von Tunneln
+  (kommen mit Phase 3/4, dort entsteht der Tunnelmund); Treppen ohne Tags (siehe Entscheidung 3).
 - `ele`-Datum: vorerst wie Barrelman ohne Umrechnung außerhalb der USA (Fehler unter 1 m); später die GEOID-Korrektur.
 - Speichergrenzen beachten: ein Prozess, feste Blöcke, Wächter.
 
@@ -210,7 +222,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
 | Treppen-Striche 2D | klein | sofort sichtbar, weltweit, unabhängig von allem |
 | Phase 0 und 0b | klein | Fortschritt messbar; Fork-Entscheidung möglich |
 | Phase 1 (deterministisch lösen) | mittel | stabile Brücken weltweit, weniger Sonderregeln |
-| Phase 2 (Hinweis-Kacheln) | mittel | echte Höhen, wo OSM sie kennt |
+| Phase 2 (Hinweis-Kacheln) ✓ | mittel | echte Höhen, wo OSM sie kennt |
 | Phase 3 (Gelände formen) | mittel | Rampen, Einschnitte und Straßen am Boden passen |
 | Phase 4 (Renderer mit Fork, Tunnel-Mund) | mittel | Linien auf Decks und in Tunneln, deutlich weniger Dreiecke |
 | Phase 5 | offen | Optik |
@@ -218,4 +230,4 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
 ## 7. Offene Entscheidungen
 1. ~~`5a0240` jetzt mergen?~~ Ja: gemergt hinter der Option „3D-Brücken, Treppen und Tunnel (Beta)“ der Ebene Straßen & Brücken, standardmäßig aus.
 2. ~~Fork?~~ Ja, Grundlage (#114). Die Bühne zeichnet nur noch Volumen, Linien kommen von MapLibre.
-3. Hinweis-Kacheln: mit allen Treppen, oder nur mit getaggten (`step_count`/`handrail`)?
+3. ~~Hinweis-Kacheln: mit allen Treppen, oder nur mit getaggten (`step_count`/`handrail`)?~~ Nur Treppen mit Tags: Die Basiskarte kennt alle Treppen schon (OFM, 2D und 3D); die Hinweise ergänzen nur, was dort fehlt.

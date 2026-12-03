@@ -13,6 +13,9 @@ import { bridgeFootprints, bridgesChannel, roadsChannel } from '../../ext/channe
 import { proEnabled } from '../../ext/licence';
 import { proAvailable } from '../../ext/loader';
 import type { RoadNetSample } from '../../ext/types';
+import { stepHintsOf } from '../../features/bruecken3d/hint-attach';
+import type { HintTile } from '../../features/bruecken3d/hints';
+import { StepHintSource } from '../../features/bruecken3d/step-hints';
 import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
@@ -83,16 +86,20 @@ type NetOut = { roads: RoadFC; marks: MarkFC; arrows: { features: { geometry: { 
 
 /**
  * The street network as the 3D stage takes it: what of it lies in `box` (a line that touches it is taken whole), below ground left out (a tunnel
- * shows nothing but its portals).
+ * shows nothing but its portals). `hints` are the hint tiles around it (`features/bruecken3d/hints.ts`): the steps they list get their tread count,
+ * incline and handrail.
  */
-export function roadNetSample(net: NetOut, box: Box, id: string): RoadNetSample {
+export function roadNetSample(net: NetOut, box: Box, id: string, hints: readonly HintTile[] = []): RoadNetSample {
   const inBox = (c: readonly number[]) => c[0]! >= box[0] && c[0]! <= box[2] && c[1]! >= box[1] && c[1]! <= box[3];
   const pt = (c: readonly number[]): Pt => [c[0]!, c[1]!];
   return {
     id,
-    roads: net.roads.features.filter((f) => f.properties.lv >= 0 && f.geometry.coordinates.some(inBox)).map((f) => ({
-      line: f.geometry.coordinates.map(pt), cls: f.properties.cls, width: f.properties.w, mid: f.properties.mid, level: f.properties.lv, path: f.properties.pth === 1, bridge: f.properties.br === 1,
-    })),
+    roads: net.roads.features.filter((f) => f.properties.lv >= 0 && f.geometry.coordinates.some(inBox)).map((f) => {
+      const line = f.geometry.coordinates.map(pt);
+      const road: RoadNetSample['roads'][number] = { line, cls: f.properties.cls, width: f.properties.w, mid: f.properties.mid, level: f.properties.lv, path: f.properties.pth === 1, bridge: f.properties.br === 1 };
+      const step = f.properties.cls === 'steps' && !road.bridge && hints.length ? stepHintsOf(line, road.level, hints) : undefined;
+      return step ? { ...road, hints: step } : road;
+    }),
     marks: net.marks.features.filter((f) => f.properties.lv >= 0 && f.properties.mid && f.geometry.coordinates.some(inBox)).map((f) => ({
       line: f.geometry.coordinates.map(pt), mid: f.properties.mid as 'a' | 'b' | 'c' | 'd', level: f.properties.lv, bridge: f.properties.br === 1,
     })),
@@ -290,17 +297,24 @@ export default defineLayer({
     let sent: Box | undefined;
     let sentSeq = 0;
     const SEND_MARGIN = 0.3;
+    // the hint tiles for the steps (nothing is asked of the network where the hint file does not exist)
+    const stepHints = new StepHintSource();
     const send = () => {
       if (!roadsChannel.listening) return;
-      if (!lastNet || !want3d.peek()) { if (sent) { sent = undefined; roadsChannel.publish(() => []); } return; }
+      if (!lastNet || !want3d.peek()) { if (sent) { sent = undefined; sentSeq++; roadsChannel.publish(() => []); } return; }
       const view = reachBox(ml);
       if (sent && boxInside(sent, view)) return;
       const mx = (view[2] - view[0]) * SEND_MARGIN, my = (view[3] - view[1]) * SEND_MARGIN;
       const box: Box = [view[0] - mx, view[1] - my, view[2] + mx, view[3] + my];
       const net = lastNet;
-      const id = `net${++sentSeq}`;
+      const mine = ++sentSeq;
+      const id = `net${mine}`;
       sent = box;
-      roadsChannel.publish(() => [roadNetSample(net, box, id)]);
+      // the network goes out when the hint tiles of its steps are there: not before, so that the steps do not change when they come
+      void stepHints.around(box).catch(() => [] as HintTile[]).then((hints) => {
+        if (dead || mine !== sentSeq) return;
+        roadsChannel.publish(() => [roadNetSample(net, box, id, hints)]);
+      });
     };
     const resend = () => { sent = undefined; send(); };
     const rebuild = async () => {

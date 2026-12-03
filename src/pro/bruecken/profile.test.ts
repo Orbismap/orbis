@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { densify, type XY } from './deck';
-import { easeCurves, END_RISE, GRADE, LIFT_M, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
+import { easeCurves, END_RISE, GRADE, LIFT_M, middleOf, roundLine, solveProfiles, steadyGround, type ProfilePiece } from './profile';
 
 /** a straight piece from x0 to x1 over the ground `g(x)` */
 const piece = (id: string, x0: number, x1: number, o: Partial<ProfilePiece> & { g?: (x: number) => number } = {}): ProfilePiece => {
@@ -137,5 +137,60 @@ describe('short and flat bridges', () => {
     const jumps = grades.slice(1).map((v, i) => Math.abs(v - grades[i]!)).slice(2, -2);
     expect(Math.max(...jumps)).toBeLessThan(0.02);
     expect(Math.max(...z)).toBeGreaterThan(6.1 - 1e-6);
+  });
+});
+
+describe('the hints of OpenStreetMap (the first rule)', () => {
+  /** the lowest of the points at the middle */
+  const midOf = (pc: ProfilePiece, z: number[]) => Math.min(...middleOf(pc.s).map((i) => z[i]!));
+  it('holds the headroom for ships under the middle where an abutment would not stand that high', () => {
+    const plain = piece('a', 0, 100);
+    const hinted = piece('a', 0, 100, { hint: { clearance: 30 } });
+    expect(midOf(plain, solveProfiles([plain]).get('a')!)).toBeLessThan(12);
+    const z = solveProfiles([hinted]).get('a')!;
+    expect(midOf(hinted, z)).toBeGreaterThanOrEqual(30 + 1.4 - 1e-6);
+    // from there it comes down no steeper than the deck may: the ramps are what is long
+    expect(steepest(z, hinted.s)).toBeLessThan(GRADE.road * 1.2);
+  });
+  it('measures the headroom from the ground (or the water) under the middle', () => {
+    const pc = piece('a', 0, 100, { g: (x) => (x > 30 && x < 70 ? -4 : 0), hint: { clearance: 12 } });
+    expect(midOf(pc, solveProfiles([pc]).get('a')!)).toBeGreaterThanOrEqual(-4 + 12 + 1.4 - 1e-6);
+  });
+  it('takes the larger need: a hint below what the road under it asks for changes nothing', () => {
+    const needs = [{ from: 40, to: 60, clr: 20 }];
+    const a = piece('a', 0, 100, { needs }), b = piece('a', 0, 100, { needs, hint: { clearance: 3 } });
+    expect(solveProfiles([b]).get('a')).toEqual(solveProfiles([a]).get('a'));
+  });
+  it('stands the deck at the mapped height over the ground under the middle, as a target', () => {
+    const plain = piece('a', 0, 100);
+    const pc = piece('a', 0, 100, { hint: { height: 6 } });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(midOf(pc, z)).toBeGreaterThanOrEqual(6 - 1e-6);
+    expect(midOf(pc, z)).toBeGreaterThan(midOf(plain, solveProfiles([plain]).get('a')!) + 3);
+    // the ends rest on the ground as before
+    expect(z[0]!).toBeLessThanOrEqual(END_RISE.road + 1e-6);
+  });
+  it('does not stand higher than the abutments and the grade allow, however high the hint says', () => {
+    const pc = piece('a', 0, 100, { hint: { height: 80 } });
+    const z = solveProfiles([pc]).get('a')!;
+    expect(Math.max(...z)).toBeLessThanOrEqual(END_RISE.road + GRADE.road * 50 + 1e-6);
+    expect(steepest(z, pc.s)).toBeLessThan(GRADE.road * 1.15);
+  });
+  it('does not go below what the road under it asks for', () => {
+    const pc = piece('a', 0, 100, { needs: [{ from: 40, to: 60, clr: 4.7 }], hint: { height: 2 } });
+    expect(midOf(pc, solveProfiles([pc]).get('a')!)).toBeGreaterThanOrEqual(4.7 + 1.4 - 1e-6);
+  });
+  it('holds a piece that no abutment reaches to what an abutment at its ends could give it', () => {
+    const pc = piece('a', 0, 20, { grounded: [false, false], hint: { height: 20 } });
+    expect(Math.max(...solveProfiles([pc]).get('a')!)).toBeLessThanOrEqual(END_RISE.road + GRADE.road * 10 + 1e-6);
+  });
+  it('the middle is the point nearest to it, or the two it lies between', () => {
+    expect(middleOf([0, 10, 20, 30, 40])).toEqual([2]);
+    expect(middleOf([0, 10, 20, 30])).toEqual([1, 2]);
+    expect(middleOf([0, 100])).toEqual([0, 1]);
+  });
+  it('is what it was without a hint', () => {
+    const needs = [{ from: 24, to: 36, clr: 4.7 }];
+    expect(solveProfiles([piece('a', 0, 60, { needs, hint: {} })])).toEqual(solveProfiles([piece('a', 0, 60, { needs })]));
   });
 });

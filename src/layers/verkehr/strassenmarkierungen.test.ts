@@ -51,4 +51,14 @@ describe('Straßen & Brücken: the network for the 3D stage', () => {
     expect(s.arrows[0]!.rot).toBe(90);
     expect(s.zebras[0]!.stripes[0]).toHaveLength(4);
   });
+  it('gives the steps the hint tiles list their tread count, incline and handrail, and no other road any', () => {
+    const steps = { type: 'Feature' as const, geometry: { type: 'LineString' as const, coordinates: [[2, 48], [2.0001, 48]] }, properties: { cls: 'steps', rank: 9, w: 1.8, ow: 0, mid: '' as never, lv: 0, pth: 1, br: 0 } };
+    const withSteps = { ...net, roads: { type: 'FeatureCollection' as const, features: [line(2), steps] } };
+    const hints = [{ areas: [], lines: [], steps: [{ line: [[2, 48.000001], [2.0001, 48.000001]] as [number, number][], stepCount: 12, incline: 'up' as const, handrail: 'both' as const }] }];
+    const s = roadNetSample(withSteps, [1.9, 47.9, 2.1, 48.1], 'n1', hints);
+    expect(s.roads.find((r) => r.cls === 'steps')?.hints).toEqual({ stepCount: 12, incline: 'up', handrail: 'both' });
+    expect(s.roads.find((r) => r.cls === 'minor')?.hints).toBeUndefined();
+    // without hint tiles the sample is what it was
+    expect(roadNetSample(withSteps, [1.9, 47.9, 2.1, 48.1], 'n1').roads.every((r) => !('hints' in r))).toBe(true);
+  });
 });

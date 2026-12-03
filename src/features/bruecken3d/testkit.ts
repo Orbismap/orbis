@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import type { BridgeSample } from '../../ext/types';
 import type { Box } from '../../map/view-reach';
 import { bridgesOfTiles, type LoadedTile } from './source';
+import { decodeHints, NO_HINTS } from './hints';
 import { decodeTile } from './tiles';
 
 /** the zoom-14 tiles of the fixtures: the one the Liebknechtbrücke lies in (the middle one) and its eight neighbours */
@@ -18,9 +19,17 @@ export const FIXTURE_BOX: Box = (() => {
   return [w, s, e, n];
 })();
 
-/** the vector tiles of the fixtures as the app decodes them, the middle one fifth */
-export function fixtureTiles(): LoadedTile[] {
-  return FIXTURE_TILES.map(([x, y]) => ({ x, y, data: decodeTile(gunzipSync(readFileSync(new URL(`./fixtures/${x}-${y}.pbf.gz`, import.meta.url))), x, y) }));
+/**
+ * the vector tiles of the fixtures as the app decodes them (the middle one fifth). `hints`: 'off' without hint tiles (as before there were any), 'absent'
+ * with hint tiles that hold nothing (the hint file is there, this place has none), 'on' each with its hint tile (`fixtures/hints/`)
+ */
+export function fixtureTiles(hints: 'off' | 'absent' | 'on' = 'off'): LoadedTile[] {
+  return FIXTURE_TILES.map(([x, y]) => {
+    const tile: LoadedTile = { x, y, data: decodeTile(gunzipSync(readFileSync(new URL(`./fixtures/${x}-${y}.pbf.gz`, import.meta.url))), x, y) };
+    if (hints === 'absent') tile.hints = NO_HINTS;
+    if (hints === 'on') tile.hints = decodeHints(new Uint8Array(gunzipSync(readFileSync(new URL(`./fixtures/hints/${x}-${y}.pbf.gz`, import.meta.url)))), x, y);
+    return tile;
+  });
 }
 
 /** the distance (m) from a place to the nearest point of a bridge's line */

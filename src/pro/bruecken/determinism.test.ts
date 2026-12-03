@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
 import { bridgeGroups } from './groups';
 import { forgetSolved, solveBridges, type GroundAt } from './scene';
-import { fixtureGround, liebknechtSamples, LIEBKNECHT, solveAll, type Solved } from './testkit';
+import { fixtureGround, liebknechtSamples, liebknechtScene, LIEBKNECHT, meshHash, solveAll, type Solved } from './testkit';
 
 const CM = 0.01;
 let groundAt: GroundAt;
@@ -23,6 +23,8 @@ function expectSame(a: Map<string, Solved>, b: Map<string, Solved>) {
     x.z.forEach((z, i) => expect(Math.abs(y.z[i]! - z), `${k.slice(0, 40)} point ${i}`).toBeLessThan(CM));
     expect(y.piers).toHaveLength(x.piers.length);
     x.piers.forEach((d, i) => expect(Math.abs(y.piers[i]! - d), `${k.slice(0, 40)} pier ${i}`).toBeLessThan(CM));
+    x.left.forEach((w, i) => expect(Math.abs(y.left[i]! - w), `${k.slice(0, 40)} left ${i}`).toBeLessThan(CM));
+    x.right.forEach((w, i) => expect(Math.abs(y.right[i]! - w), `${k.slice(0, 40)} right ${i}`).toBeLessThan(CM));
   }
 }
 
@@ -73,5 +75,65 @@ describe('the Liebknechtbrücke solved', () => {
       expect(() => solveBridges(wider, origin, () => () => { throw new Error('solved again'); })).toThrow('solved again');
       forgetSolved();
     });
+  });
+});
+
+/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay */
+const MESH_BEFORE_HINTS = 'd4221af643ec3551';
+
+describe('the Liebknechtbrücke solved with the hint tiles', () => {
+  const hinted = () => liebknechtSamples(true);
+  const origin = LIEBKNECHT;
+
+  it('has the hints (the outline of the structure, its structure) on the pieces', () => {
+    expect(hinted().filter((b) => b.hints?.outline?.id === 'w339201206').length).toBeGreaterThanOrEqual(4);
+    expect(hinted().every((b) => !b.hints || b.hints.structure === 'beam')).toBe(true);
+    expect(bridgeGroups(hinted())).toHaveLength(1);
+  });
+  it('is the mesh it was before without hints: nothing of the base map\'s decks changes where the hint tiles say nothing', () => {
+    expect(meshHash(liebknechtScene(samples, groundAt))).toBe(MESH_BEFORE_HINTS);
+    // pieces with a `hints` field that holds nothing the solver uses (only structure) build the same deck
+    const onlyLooks = samples.map((b) => ({ ...b, hints: { structure: 'beam' } }));
+    expect(meshHash(liebknechtScene(onlyLooks, groundAt))).toBe(MESH_BEFORE_HINTS);
+  });
+  it('carries the structure and the outline through to the solved data', () => {
+    const { pieces } = solveBridges(hinted(), origin, groundAt, false);
+    expect(pieces.filter((pc) => pc.structure === 'beam').length).toBeGreaterThanOrEqual(4);
+    expect(pieces.filter((pc) => pc.outline?.length).length).toBeGreaterThanOrEqual(4);
+  });
+  describe('whatever order the pieces come in', () => {
+    const reference = () => solveAll(hinted(), groundAt, origin);
+    for (const seed of [1, 2, 3]) it(`shuffled ${seed}`, () => expectSame(reference(), solveAll(shuffled(hinted(), seed), groundAt, origin)));
+    it('the same mesh to the last bit', () => {
+      forgetSolved();
+      const ref = meshHash(liebknechtScene(hinted(), groundAt));
+      for (const seed of [1, 2, 3, 4]) { forgetSolved(); expect(meshHash(liebknechtScene(shuffled(hinted(), seed), groundAt))).toBe(ref); }
+      expect(meshHash(liebknechtScene(hinted().reverse(), groundAt))).toBe(ref);
+    });
+  });
+  describe('wherever the origin is', () => {
+    const reference = () => solveAll(hinted(), groundAt, origin);
+    it('1 km north', () => expectSame(reference(), solveAll(hinted(), groundAt, [origin[0], origin[1] + 0.009])));
+    it('4 km away', () => expectSame(reference(), solveAll(hinted(), groundAt, [origin[0] + 0.03, origin[1] + 0.02])));
+  });
+  describe('solved once', () => {
+    it('is solved again for the same bridge with other hints (the hints are in the key)', () => {
+      forgetSolved();
+      solveBridges(hinted(), origin, groundAt);
+      expect(() => solveBridges(samples, origin, () => () => { throw new Error('solved again'); })).toThrow('solved again');
+      expect(() => solveBridges(hinted().map((b, i) => (i === 0 ? { ...b, hints: { ...b.hints, clearance: 40 } } : b)), origin, () => () => { throw new Error('solved again'); })).toThrow('solved again');
+      // the very same hints: from the cache
+      expect(solveBridges(shuffled(hinted(), 5), origin, () => () => { throw new Error('solved again'); }).pieces).toHaveLength(hinted().length);
+      forgetSolved();
+    });
+  });
+  it('a clearance hint raises the deck where it is told: the middle of the bridge stands that high over the Spree', () => {
+    forgetSolved();
+    const plain = solveBridges(samples, origin, groundAt, false).pieces;
+    const asked = solveBridges(samples.map((b) => (b.kind === 'road' ? { ...b, hints: { clearance: 12 } } : b)), origin, groundAt, false).pieces;
+    const road = (list: typeof plain) => list.filter((pc) => pc.b.kind === 'road').map((pc) => { const m = pc.p.length >> 1; return pc.z[m]! - pc.ground[m]!; });
+    expect(Math.min(...road(plain))).toBeLessThan(12 + 1.4);
+    expect(Math.min(...road(asked))).toBeGreaterThanOrEqual(12 + 1.4 - 0.5);
+    forgetSolved();
   });
 });

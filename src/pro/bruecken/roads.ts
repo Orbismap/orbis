@@ -2,6 +2,7 @@
 // its edge going down into the ground), its markings painted on it, and steps built as real stairs. The ramps up to a bridge are not pieces of
 // their own any more: the road under a ramp IS the ramp (a `Lift` raises it), so the street, the ramp and the deck are one surface.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
+import type { StepHints } from '../../ext/types';
 import { densify, MID_PATTERN, MID_W, sideNormals, Soup, type Mid, type Palette, type Rgb, type XY } from './deck';
 
 /** the top of a road's asphalt over the ground (as a bridge deck rests on it: profile.ts LIFT_M) and of a footway's (lower: a road crossing it lies on top) */
@@ -259,14 +260,43 @@ export function buildZebra(out: Soup, stripes: readonly (readonly XY[])[], topAt
   }
 }
 
+/** The terrain may say the other end of a flight is the top (by more than this) against the hint's `incline`: it wins then (m) */
+export const HINT_DEM_M = 2;
+/** a handrail's height over the treads, its posts' spacing along the flight (m), and the width of a ramp strip beside the steps */
+const RAIL_H = 0.95;
+const POST_M = 2.4;
+const RAMP_W = 0.7;
+
+/**
+ * The heights at the start and the end of a flight as the hint tiles' `incline` has them: the hint says which end is the top. Where the terrain
+ * (`from` and `to`) says the other end is higher by more than HINT_DEM_M, the terrain wins; where it says it by less (or says nothing), the higher of
+ * the two heights goes to the end the hint names.
+ */
+export function inclined(from: number, to: number, incline?: 'up' | 'down'): [number, number] {
+  if (!incline) return [from, to];
+  const endTop = incline === 'up';
+  if (endTop === to > from || Math.abs(to - from) > HINT_DEM_M) return [from, to];
+  const [lo, hi] = [Math.min(from, to), Math.max(from, to)];
+  return endTop ? [lo, hi] : [hi, lo];
+}
+
+/** The sides a handrail stands on (offsets in half widths across the flight: +1 is left of the line's direction, 0 the middle); left and right are as seen going up. */
+export function railSides(handrail: StepHints['handrail'], climbsAlong: boolean): number[] {
+  const left = climbsAlong ? 1 : -1;
+  return handrail === 'both' ? [1, -1] : handrail === 'left' ? [left] : handrail === 'right' ? [-left] : handrail === 'center' ? [0] : [];
+}
+
 /**
  * A flight of steps from one end of its line to the other: the top at the start is `from`, at the end `to` (the ground, or the deck of the
  * footbridge it leads up to), every step one block down into the ground, its nosing light. Nearly level: a footway.
+ * `hint` (the hint tiles, `StepHints`): `incline` says which end is the top (see `inclined`), `stepCount` how many treads there are, `handrail` puts a
+ * rail on the sides it names (left and right as seen going up), `ramp` a narrow ramp strip along the right side.
  */
-export function buildSteps(out: Soup, line: readonly XY[], from: number, to: number, groundAt: (x: number, y: number) => number, width: number, C: Palette): number {
+export function buildSteps(out: Soup, line: readonly XY[], from0: number, to0: number, groundAt: (x: number, y: number) => number, width: number, C: Palette, hint?: StepHints): number {
   const { p, s } = densify(line, 1);
   const n = p.length;
   if (n < 2) return 0;
+  const [from, to] = inclined(from0, to0, hint?.incline);
   const total = s[n - 1]!;
   const rise = to - from;
   const half = width / 2;
@@ -274,7 +304,7 @@ export function buildSteps(out: Soup, line: readonly XY[], from: number, to: num
     buildStreet(out, { p, top: p.map((_, i) => from + (rise * s[i]!) / (total || 1)), ground: p.map(([x, y]) => groundAt(x, y)), half, kerb: false, surface: C.steps }, C);
     return 0;
   }
-  const count = Math.max(2, Math.min(400, Math.round(Math.abs(rise) / RISER)));
+  const count = hint?.stepCount && hint.stepCount >= 2 ? Math.min(400, Math.round(hint.stepCount)) : Math.max(2, Math.min(400, Math.round(Math.abs(rise) / RISER)));
   const point = (d: number) => {
     let i = 0;
     while (i < n - 2 && s[i + 1]! < d) i++;
@@ -303,7 +333,50 @@ export function buildSteps(out: Soup, line: readonly XY[], from: number, to: num
     // the last block's back, where the stairs end high
     if (k === (rise > 0 ? count - 1 : 0)) out.quad(c(hi, half, z), c(hi, -half, z), c(hi, -half, base), c(hi, half, base), riser, [-down[0]!, -down[1]!, 0]);
   }
+  for (const o of railSides(hint?.handrail, rise > 0)) buildRail(out, point, total, o * half, lin, C);
+  if (hint?.ramp) buildRampStrip(out, point, total, -(rise > 0 ? 1 : -1) * (half + RAMP_W / 2), lin, groundAt, C);
   return count;
+}
+
+/** the prism of a bar from `a` to `b` (x, y, z), `w` wide across (the unit `across`) and `h` thick */
+function bar(out: Soup, a: readonly number[], b: readonly number[], across: XY, w: number, h: number, rgb: Rgb) {
+  const [ox, oy] = [across[0] * w / 2, across[1] * w / 2];
+  const p = (q: readonly number[], sx: number, up: number) => [q[0]! + ox * sx, q[1]! + oy * sx, q[2]! + up];
+  out.quad(p(a, 1, h), p(a, -1, h), p(b, -1, h), p(b, 1, h), rgb, UP);
+  for (const sx of [1, -1]) out.quad(p(a, sx, h), p(b, sx, h), p(b, sx, 0), p(a, sx, 0), rgb, [across[0] * sx, across[1] * sx, 0]);
+}
+
+/** a handrail at `offset` metres across the flight: posts at the ends and every POST_M, the rail on top, parallel to the treads */
+function buildRail(out: Soup, point: (d: number) => { x: number; y: number; nx: number; ny: number; tx: number; ty: number }, total: number, offset: number, lin: (d: number) => number, C: Palette) {
+  const at = (d: number, up: number) => { const q = point(d); return [q.x + q.nx * offset, q.y + q.ny * offset, lin(d) + up]; };
+  const across = (d: number): XY => { const q = point(d); return [q.nx, q.ny]; };
+  const posts = Math.max(1, Math.round(total / POST_M));
+  for (let k = 0; k <= posts; k++) {
+    const d = (total * k) / posts, [x, y, z] = at(d, 0) as [number, number, number];
+    // a post: two plates crossed
+    bar(out, [x, y, z], [x + 0.001, y + 0.001, z + RAIL_H], across(d), 0.06, 0.06, C.railing);
+    bar(out, [x, y, z], [x + 0.001, y + 0.001, z + RAIL_H], [point(d).tx, point(d).ty], 0.06, 0.06, C.railing);
+    if (k > 0) bar(out, at((total * (k - 1)) / posts, RAIL_H), at(d, RAIL_H), across(d), 0.07, 0.05, C.railing);
+  }
+}
+
+/** a narrow ramp along the flight, at `offset` metres from its line, rising with it from its foot to its top, standing on the ground */
+function buildRampStrip(out: Soup, point: (d: number) => { x: number; y: number; nx: number; ny: number; tx: number; ty: number }, total: number, offset: number, lin: (d: number) => number, groundAt: (x: number, y: number) => number, C: Palette) {
+  const parts = Math.max(2, Math.ceil(total / 1.5));
+  const edge = (d: number, o: number, up: number) => { const q = point(d); const [x, y] = [q.x + q.nx * (offset + o), q.y + q.ny * (offset + o)]; return [x, y, up]; };
+  const surface = scale(C.concrete, 1);
+  for (let k = 0; k < parts; k++) {
+    const d0 = (total * k) / parts, d1 = (total * (k + 1)) / parts;
+    const z0 = lin(d0), z1 = lin(d1);
+    const [a, b] = [edge(d0, RAMP_W / 2, z0), edge(d1, RAMP_W / 2, z1)], [c, d] = [edge(d1, -RAMP_W / 2, z1), edge(d0, -RAMP_W / 2, z0)];
+    out.quad(a, b, c, d, surface, UP);
+    const base = Math.min(groundAt(a[0]!, a[1]!), groundAt(b[0]!, b[1]!), z0, z1) - SKIRT;
+    const q = point(d0);
+    for (const sg of [1, -1]) {
+      const [e0, e1] = sg > 0 ? [a, b] : [d, c];
+      out.quad(e0, e1, [e1[0]!, e1[1]!, base], [e0[0]!, e0[1]!, base], scale(surface, 0.8), [q.nx * sg, q.ny * sg, 0]);
+    }
+  }
 }
 
 /** The kerb colour at a distance from the nearest bridge end: the bridge's there, the street's from KERB_TAPER on. */

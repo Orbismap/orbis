@@ -4,7 +4,8 @@ import type { Map as MlMap } from 'maplibre-gl';
 import { bridgeFootprints, bridgesChannel } from '../../ext/channels';
 import { boxInside, reachBox, type Box } from '../../map/view-reach';
 import { createBridgeBackend } from './bridge-backend';
-import { hash64 } from './groups';
+import { hash64, hintKey } from './groups';
+import { hintReader } from './hints';
 import { TileFeed, tileKey, tilesCovering } from './tiles';
 
 const SOURCE = 'ofm';
@@ -22,7 +23,7 @@ const RETRY_MS = 16_000;
 /** Publishes the bridges and tunnels of the view on the channel while it runs (the layer `bruecken` starts it); returns the function that stops it. */
 export function startBridgeSource(ml: MlMap): () => void {
   const backend = createBridgeBackend();
-  const feed = new TileFeed(backend);
+  const feed = new TileFeed(backend, hintReader());
   let dead = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false, again = false;
@@ -60,7 +61,7 @@ export function startBridgeSource(ml: MlMap): () => void {
       }
       if (dead) return;
       const { shown } = r;
-      const sig = `${shown.length}:${hash64(shown.map((b) => `${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}|${b.area?.length ?? 0}`).join('\n'))}`;
+      const sig = `${shown.length}:${hash64(shown.map((b) => `${b.id}|${b.grounded}|${b.joins.flat().length}|${b.needs.map((n) => `${Math.round(n.from)}-${Math.round(n.to)}-${Math.round(n.clr)}`).join(',')}|${b.approach.map((a) => a?.length ?? 0)}|${b.area?.length ?? 0}${hintKey(b.hints)}`).join('\n'))}`;
       covered = box;
       if (published && sig === lastSig) return;
       lastSig = sig;
