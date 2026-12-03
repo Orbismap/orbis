@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { BridgeSample } from '../../ext/types';
 import { StableGround, type TileReader } from './ground';
-import { M_PER_DEG, localFrame, solveBridges, type GroundAt } from './scene';
+import { DEFAULT_PALETTE } from './deck';
+import { buildScene, M_PER_DEG, localFrame, solveBridges, type GroundAt, type Scene } from './scene';
 
 const read = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -33,16 +34,33 @@ export async function fixtureGround(): Promise<GroundAt> {
   };
 }
 
-/** the pieces of the Liebknechtbrücke as the base publishes them: both carriageways, the sidewalks, with what is under them */
-export function liebknechtSamples(): BridgeSample[] {
-  return JSON.parse(read('liebknecht-samples.json').toString()) as BridgeSample[];
+/** the pieces of the Liebknechtbrücke as the base publishes them: both carriageways, the sidewalks, with what is under them; `hinted` with what the hint tiles say of them */
+export function liebknechtSamples(hinted = false): BridgeSample[] {
+  return JSON.parse(read(hinted ? 'liebknecht-samples-hinted.json' : 'liebknecht-samples.json').toString()) as BridgeSample[];
 }
 
 /** what the solver made of a bridge: the height of the deck's top at every point, the places of its piers (m along it) */
-export interface Solved { z: number[]; piers: number[] }
+export interface Solved { z: number[]; piers: number[]; left: number[]; right: number[] }
 
 /** the bridges solved as the build does (nothing taken from the cache unless it is there), in the frame of `origin`, by the geometry of each piece */
 export function solveAll(items: readonly BridgeSample[], groundAt: GroundAt, origin: [number, number], cache = false): Map<string, Solved> {
   const { pieces, stations } = solveBridges(items, origin, groundAt, cache);
-  return new Map(pieces.map((pc, k) => [`${pc.b.kind}${pc.b.layer}:${JSON.stringify(pc.b.line)}`, { z: pc.z, piers: stations[k]! }]));
+  return new Map(pieces.map((pc, k) => [`${pc.b.kind}${pc.b.layer}:${JSON.stringify(pc.b.line)}`, { z: pc.z, piers: stations[k]!, left: pc.left, right: pc.right }]));
+}
+
+/** a hash of a scene's meshes (positions, colours, normals, ground): the same hash is the same mesh, to the last bit */
+export function meshHash(scene: Scene): string {
+  let a = 2166136261, b = 0x9747b28c;
+  for (const m of [scene.structures, scene.streets]) {
+    for (const arr of [m.pos, m.col, m.nor, m.gnd]) {
+      const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+      for (let i = 0; i < bytes.length; i++) { a = Math.imul(a ^ bytes[i]!, 16777619); b = Math.imul(b ^ bytes[i]!, 2246822519); b ^= b >>> 13; }
+    }
+  }
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}
+
+/** the Liebknechtbrücke as a whole scene: decks, piers, ramps (no streets), built in the frame of `origin` */
+export function liebknechtScene(items: readonly BridgeSample[], groundAt: GroundAt, origin: [number, number] = LIEBKNECHT): Scene {
+  return buildScene({ items, net: null, origin, pal: DEFAULT_PALETTE }, groundAt, false);
 }

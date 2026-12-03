@@ -7,6 +7,9 @@
 //    the ground), not more, and the deck then climbs from it no steeper than allowed;
 //  - between two high ends (a valley) the deck runs straight from one to the other, not down into the valley;
 //  - and the result is smoothed into the long curves bridges have.
+// What OpenStreetMap says of a bridge beats all that (`ProfilePiece.hint`, the first rule): the headroom its ships need under the middle is held
+// even where an abutment would not stand that high, and the height it is mapped with is the deck's height over the ground under the middle, as far as
+// the abutments and the grade allow.
 // Pure functions in local metres; z is height above sea level as the terrain model gives it.
 import type { XY } from './deck';
 
@@ -45,6 +48,16 @@ export interface ProfilePiece {
   joins: readonly (readonly { id: string; end: 0 | 1 }[])[];
   /** height of a lower deck under a place (from what was solved before), or undefined */
   below?: (i: number) => number | undefined;
+  /** what OpenStreetMap says of the bridge (the hint tiles), taken at the middle of the piece */
+  hint?: { /** the deck's top over the ground under the middle (m), a target */ height?: number; /** the headroom under the deck at the middle (m), kept */ clearance?: number };
+}
+
+/** the points of a piece at the middle of its length: the one nearest to it, or the two between which it lies exactly (so the hints do not lean to a side) */
+export function middleOf(s: readonly number[]): number[] {
+  const half = (s[s.length - 1] ?? 0) / 2;
+  let best = 0;
+  for (let i = 1; i < s.length; i++) if (Math.abs(s[i]! - half) < Math.abs(s[best]! - half) - 1e-9) best = i;
+  return s.map((_, i) => i).filter((i) => Math.abs(s[i]! - half) <= Math.abs(s[best]! - half) + 1e-9);
 }
 
 /** a small binary heap on numbers */
@@ -110,6 +123,10 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
   const g = new Float64Array(count).fill(NaN);
   const need = new Float64Array(count).fill(-Infinity);
   const cap = new Float64Array(count).fill(Infinity);
+  /** the headroom the hints ask for (the deck's top there): held whatever the abutments allow */
+  const hard = new Float64Array(count).fill(-Infinity);
+  /** the heights the hints name: where the deck should stand (a target, within what the abutments allow) */
+  const target: { v: number; z: number; own: number }[] = [];
   const degree = new Int32Array(count);
   /** nodes where the bridge meets the road at ground level: an end that holds, also where two pieces fork from it (a slip road) */
   const onGround = new Set<number>();
@@ -149,23 +166,21 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
         if (a !== v) { edges.push({ a, b: v, len, grade: GRADE[pc.kind] }); degree[a] = degree[a]! + 1; degree[v] = degree[v]! + 1; }
       }
     }
+    if (pc.hint) {
+      for (const m of middleOf(pc.s)) {
+        const v = node(k, m);
+        if (pc.hint.clearance !== undefined) { hard[v] = Math.max(hard[v]!, pc.ground[m]! + pc.hint.clearance + pc.thick); need[v] = Math.max(need[v]!, hard[v]!); }
+        // where nothing holds the piece to an abutment (no ground end reaches it, see `roof`), it is held to the height an abutment at either end could give it
+        const own = Math.min(pc.ground[0]! + END_RISE[pc.kind] + GRADE[pc.kind] * pc.s[m]!, pc.ground[n - 1]! + END_RISE[pc.kind] + GRADE[pc.kind] * (pc.s[n - 1]! - pc.s[m]!));
+        if (pc.hint.height !== undefined) target.push({ v, z: pc.ground[m]! + pc.hint.height, own });
+      }
+    }
     for (const end of [0, 1] as const) if (pc.grounded[end]) { const v = node(k, end === 0 ? 0 : n - 1); cap[v] = Math.min(cap[v]!, pc.ground[end === 0 ? 0 : n - 1]! + END_RISE[pc.kind]); onGround.add(v); }
   });
   const around: { o: number; d: number }[][] = Array.from({ length: count }, () => []);
   for (const e of edges) { around[e.a]!.push({ o: e.b, d: e.len * e.grade }); around[e.b]!.push({ o: e.a, d: e.len * e.grade }); }
   const live = (v: number) => find(v) === v;
 
-  // the tent: the lowest deck that meets every need and climbs no steeper than allowed (a widest-path search from the highest needs down)
-  const tent = Float64Array.from(need);
-  {
-    const h = new Heap(true);
-    for (let v = 0; v < count; v++) if (live(v)) h.push(tent[v]!, v);
-    while (h.size) {
-      const [z, v] = h.pop();
-      if (z < tent[v]!) continue;
-      for (const { o, d } of around[v]!) if (z - d > tent[o]!) { tent[o] = z - d; h.push(tent[o]!, o); }
-    }
-  }
   // the roof: no higher than an abutment allows, climbing from it no steeper than allowed
   const roof = Float64Array.from(cap);
   {
@@ -175,6 +190,31 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
       const [z, v] = h.pop();
       if (z > roof[v]!) continue;
       for (const { o, d } of around[v]!) if (z + d < roof[o]!) { roof[o] = z + d; h.push(roof[o]!, o); }
+    }
+  }
+  // what the hints ask for stands where the abutments would not allow it (headroom for ships), and the deck is raised from there as the grade allows
+  if (hard.some((v) => v > -Infinity)) {
+    const h = new Heap(true);
+    const reach = Float64Array.from(hard);
+    for (let v = 0; v < count; v++) if (live(v) && reach[v]! > -Infinity) h.push(reach[v]!, v);
+    while (h.size) {
+      const [zz, v] = h.pop();
+      if (zz < reach[v]!) continue;
+      for (const { o, d } of around[v]!) if (zz - d > reach[o]!) { reach[o] = zz - d; h.push(reach[o]!, o); }
+    }
+    for (let v = 0; v < count; v++) if (live(v)) roof[v] = Math.max(roof[v]!, reach[v]!);
+  }
+  // the heights the hints name: the deck stands there as far as the abutments allow (and no lower than the needs ask: the tent holds those)
+  for (const t of target) if (live(t.v)) need[t.v] = Math.max(need[t.v]!, Math.min(t.z, roof[t.v]! < Infinity ? roof[t.v]! : t.own));
+  // the tent: the lowest deck that meets every need and climbs no steeper than allowed (a widest-path search from the highest needs down)
+  const tent = Float64Array.from(need);
+  {
+    const h = new Heap(true);
+    for (let v = 0; v < count; v++) if (live(v)) h.push(tent[v]!, v);
+    while (h.size) {
+      const [z, v] = h.pop();
+      if (z < tent[v]!) continue;
+      for (const { o, d } of around[v]!) if (z - d > tent[o]!) { tent[o] = z - d; h.push(tent[o]!, o); }
     }
   }
   const z = new Float64Array(count);

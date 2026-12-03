@@ -6,9 +6,9 @@ import type { BridgeSample } from '../../ext/types';
 
 /**
  * Changes whenever the solver (profile.ts, and the steps of scene.ts that make the heights, the widths, the parapets and the piers) gives another
- * result for the same input: it is part of every group's key, so that nothing solved before is taken for the new solution.
+ * result for the same input (2: the hints of the OSM hint tiles, which are part of every key): it is part of every group's key, so that nothing solved before is taken for the new solution.
  */
-export const SOLVER_VERSION = 1;
+export const SOLVER_VERSION = 2;
 
 /** a group of bridges that are solved together: `members` in a fixed order, `key` for the cache */
 export interface Group { key: string; members: BridgeSample[] }
@@ -18,7 +18,13 @@ const round7 = (line: readonly (readonly [number, number])[]) => line.map((c) =>
 const memberKey = (b: BridgeSample) => [
   b.kind, b.layer, b.widthM, b.grounded[0] ? 1 : 0, b.grounded[1] ? 1 : 0, round7(b.line),
   b.needs.map((n) => `${n.on}${Math.round(n.from * 100)}-${Math.round(n.to * 100)}@${Math.round(n.clr * 100)}`).join(','), b.area ? round7(b.area) : '',
-].join('|');
+].join('|') + hintKey(b);
+
+/** what the hint tiles say of a bridge, as far as the solution depends on it (empty without hints: such a bridge's key is what it was before there were any) */
+const hintKey = (b: BridgeSample) => {
+  const h = b.hints;
+  return h ? `|h:${h.outline?.id ?? ''}:${h.height ?? ''}:${h.clearance ?? ''}:${h.structure ?? ''}:${h.support ?? ''}:${h.outline?.rings.map(round7).join(';') ?? ''}` : '';
+};
 
 /** FNV-1a, twice with different starts: 64 bits as 16 hex digits */
 function hash64(s: string): string {

@@ -174,3 +174,47 @@ describe('a short link over a dip', () => {
     z.forEach((v, i) => expect(v).toBeCloseTo(75.3 + (0.5 * s[i]!) / 48));
   });
 });
+
+describe('bridge outlines of the hint tiles', () => {
+  it('reach further than the outline of the base map does', () => {
+    // the outline lies 12 m to the north of the centre line: too far for the base map's outline (6 m beyond the deck's edge), not for the hint tiles'
+    const a = piece('a', 0, { width: 9 }), b = piece('b', 0, { width: 9 });
+    a.area = [[-5, -4.5], [305, -4.5], [305, 12], [-5, 12]];
+    b.outline = [[[-5, -4.5], [305, -4.5], [305, 12], [-5, 12]]];
+    fitToAreas([a]);
+    fitToAreas([b]);
+    expect(a.left[20]).toBeCloseTo(4.5);
+    expect(b.left[20]).toBeCloseTo(12);
+    expect(b.right[20]).toBeCloseTo(4.5);
+  });
+  it('come first: the hint outline decides where the base map has another', () => {
+    const pc = piece('a', 0, { width: 9 });
+    pc.area = [[-5, -4.5], [305, -4.5], [305, 5], [-5, 5]];
+    pc.outline = [[[-5, -4.5], [305, -4.5], [305, 9], [-5, 9]]];
+    fitToAreas([pc]);
+    expect(pc.left[20]).toBeCloseTo(9);
+  });
+  it('are in several rings where a tile edge cut them: the crossing nearest wins', () => {
+    const pc = piece('a', 0, { width: 9 });
+    pc.outline = [[[-5, -4.5], [150, -4.5], [150, 8], [-5, 8]], [[145, -4.5], [305, -4.5], [305, 8], [145, 8]]];
+    fitToAreas([pc]);
+    expect(pc.left[20]).toBeCloseTo(8);
+    expect(pc.left[40]).toBeCloseTo(8);
+  });
+  it('narrow a deck to the outline, never below a metre a side or above 30', () => {
+    // a footway of 2 m on a hair of an outline; a deck of 40 m in an outline of 33 m a side
+    const narrow = piece('n', 0, { width: 2 }), wide = piece('w', 0, { width: 40 });
+    narrow.outline = [[[-5, -0.2], [305, -0.2], [305, 0.3], [-5, 0.3]]];
+    wide.outline = [[[-5, -33], [305, -33], [305, 33], [-5, 33]]];
+    fitToAreas([narrow, wide]);
+    expect(narrow.left[20]).toBeCloseTo(1);
+    // 20 m a side, the outline 13 m beyond that: reached, but no deck is more than 30 m a side
+    expect(wide.left[20]).toBeCloseTo(30);
+    // a wide outline reaches the 14 m of the hint reach, not further
+    const far = piece('f', 0, { width: 9 });
+    far.outline = [[[-5, -12], [305, -12], [305, 20], [-5, 20]]];
+    fitToAreas([far]);
+    expect(far.left[20]).toBeCloseTo(4.5);
+    expect(far.right[20]).toBeCloseTo(12);
+  });
+});

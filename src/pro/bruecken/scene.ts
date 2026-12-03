@@ -93,6 +93,11 @@ export interface Piece {
   wallR: boolean[];
   /** the outline of the bridge area it lies in (local metres), or null */
   area?: XY[] | null;
+  /** the outline the hint tiles name (`man_made=bridge`, the rings near the piece, local metres): the first rule for the width, before `area` */
+  outline?: XY[][] | null;
+  /** how it is built, from the hints (`bridge:structure`, `bridge:support`): carried through for the looks, nothing is built from them yet */
+  structure?: string;
+  support?: string;
 }
 
 /** points of the decks in a grid of cells, to find the deck beside, over or under a place */
@@ -145,7 +150,7 @@ function inFrame(sg: SolvedGroup, members: readonly BridgeSample[], origin: read
   const [from, to] = [localFrame(sg.anchor), localFrame(origin)];
   const scale = to.kx / from.kx, dx = (sg.anchor[0] - origin[0]) * to.kx, dy = (sg.anchor[1] - origin[1]) * M_PER_DEG;
   const move = (p: XY): XY => [p[0] * scale + dx, p[1] + dy];
-  return { pieces: sg.pieces.map((pc, k) => ({ ...pc, b: members[k]!, p: pc.p.map(move), area: pc.area ? pc.area.map(move) : pc.area })), stations: sg.stations };
+  return { pieces: sg.pieces.map((pc, k) => ({ ...pc, b: members[k]!, p: pc.p.map(move), area: pc.area ? pc.area.map(move) : pc.area, outline: pc.outline ? pc.outline.map((r) => r.map(move)) : pc.outline })), stations: sg.stations };
 }
 
 /**
@@ -308,7 +313,7 @@ function buildStreets(net: RoadNetSample, pieces: readonly Piece[], lifts: LiftI
       return topAt(e[0], e[1], (next[0] - e[0]) / l, (next[1] - e[1]) / l, PATH_TOP);
     };
     const n = line.length;
-    stats.stairs += buildSteps(out, line, endTop(line[0]!, line[1]!), endTop(line[n - 1]!, line[n - 2]!), ground, r.width, pal) > 0 ? 1 : 0;
+    stats.stairs += buildSteps(out, line, endTop(line[0]!, line[1]!), endTop(line[n - 1]!, line[n - 2]!), ground, r.width, pal, r.hints) > 0 ? 1 : 0;
   }
   // paint: on the highest street surface at its place (a little beyond the edge for the ends of a stripe), else on the ground
   const paintAt = (x: number, y: number) => surfaces.at(x, y, 0.5)?.z ?? ground(x, y) + ROAD_TOP;
@@ -332,6 +337,7 @@ export function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, numb
     // the half widths along the miter normals of deck.ts: a corner is as wide as a straight
     left: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)), right: nm.map(([x, y]) => half / (Math.hypot(x, y) || 1)),
     wallL: p.map(() => true), wallR: p.map(() => true), area: b.area ? b.area.map(toLocal) : null,
+    ...(b.hints ? { outline: b.hints.outline ? b.hints.outline.rings.map((r) => r.map(toLocal)) : null, structure: b.hints.structure, support: b.hints.support } : {}),
   };
 }
 
@@ -350,6 +356,7 @@ export function solvePieces(pieces: Piece[]) {
       const pc = pieces[k]!;
       return {
         id: pc.b.id, kind: pc.b.kind, thick: pc.thick, p: pc.p, s: pc.s, ground: pc.ground, needs: pc.b.needs, grounded: pc.b.grounded, joins: pc.b.joins,
+        hint: pc.b.hints && (pc.b.hints.height !== undefined || pc.b.hints.clearance !== undefined) ? { height: pc.b.hints.height, clearance: pc.b.hints.clearance } : undefined,
         below: (i) => {
           const [x, y] = pc.p[i]!;
           let top: number | undefined;
@@ -485,6 +492,11 @@ export function joinSideBySide(pieces: Piece[]) {
 /** a deck reaches out to its area's outline up to this far beyond its own edge, and is narrowed to it down to this share of its width (m, share) */
 const AREA_REACH_M = 6;
 const AREA_LEAST = 0.6;
+/** the same for the outline the hint tiles name: it is the width of the structure as OpenStreetMap maps it, so it may reach further (a deck mapped as one line on a bridge of six lanes); a deck is never wider than HINT_MAX_HALF_M a side, nor narrower than HINT_MIN_HALF_M */
+const HINT_REACH_M = 14;
+const HINT_LEAST = 0.4;
+const HINT_MAX_HALF_M = 30;
+const HINT_MIN_HALF_M = 1;
 
 /** how far from (x, y) along (dx, dy) the outline is crossed first, or Infinity */
 function toOutline(ring: readonly XY[], x: number, y: number, dx: number, dy: number): number {
@@ -503,22 +515,25 @@ function toOutline(ring: readonly XY[], x: number, y: number, dx: number, dy: nu
 
 /**
  * A bridge mapped as an area too: on every side where a deck has its own edge (no deck beside it), the deck reaches out to the outline (the
- * sidewalks and the structure the map draws), its parapet standing there; where the outline is narrower, the deck is narrowed to it.
+ * sidewalks and the structure the map draws), its parapet standing there; where the outline is narrower, the deck is narrowed to it. The outline of
+ * the hint tiles (`outline`, several rings where it is cut at tile edges) comes first, with a wider reach; else the one of the base map (`area`).
  */
 export function fitToAreas(pieces: Piece[]) {
   const others = new Grid<{ x: number; y: number; piece: number; half: number }>(30);
   pieces.forEach((pc, k) => pc.p.forEach(([x, y]) => others.add({ x, y, piece: k, half: pc.half })));
   pieces.forEach((pc, k) => {
-    const ring = pc.area;
-    if (!ring || ring.length < 4) return;
+    const hinted = !!pc.outline?.length;
+    const rings = (hinted ? pc.outline! : pc.area ? [pc.area] : []).filter((r) => r.length >= 4);
+    if (!rings.length) return;
+    const [reachM, least] = hinted ? [HINT_REACH_M, HINT_LEAST] : [AREA_REACH_M, AREA_LEAST];
     for (const side of [1, -1]) {
       // the distance out to the outline at every point, where nothing else lies between (another deck of the bridge, a sidewalk)
       const d = pc.p.map(([x, y], i) => {
         const own = side > 0 ? pc.wallL[i] : pc.wallR[i];
         if (!own) return NaN;
         const [nx, ny] = pc.n[i]!;
-        const out = toOutline(ring, x, y, nx * side, ny * side);
-        if (!Number.isFinite(out) || out > pc.half + AREA_REACH_M) return NaN;
+        const out = Math.min(...rings.map((ring) => toOutline(ring, x, y, nx * side, ny * side)));
+        if (!Number.isFinite(out) || out > pc.half + reachM) return NaN;
         for (const o of others.near(x, y, out + 10)) {
           if (o.piece === k) continue;
           const along = (o.x - x) * nx * side + (o.y - y) * ny * side;
@@ -533,7 +548,9 @@ export function fitToAreas(pieces: Piece[]) {
         if (Number.isNaN(d[i]!) || near.length < 3) return;
         // the half widths are along the corner's miter: the share of a straight one (this side's, not yet changed)
         const miter = (side > 0 ? pc.left[i]! : pc.right[i]!) / pc.half;
-        const reach = Math.max(pc.half * AREA_LEAST, Math.min(d[i]!, near[near.length >> 1]!)) * miter;
+        let width = Math.max(pc.half * least, Math.min(d[i]!, near[near.length >> 1]!));
+        if (hinted) width = Math.min(HINT_MAX_HALF_M, Math.max(HINT_MIN_HALF_M, width));
+        const reach = width * miter;
         if (side > 0) pc.left[i] = reach; else pc.right[i] = reach;
       });
     }
