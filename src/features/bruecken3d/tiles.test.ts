@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tileOf } from '../../data/tilePoints';
 import type { BridgeSample } from '../../ext/types';
 import { bridgesOfTiles } from './source';
-import { tilesCovering, tilesOfGroup, TILE_ZOOM, type Feature, type TileData } from './tiles';
+import type { HintReader } from './hints';
+import { tilesCovering, tilesOfGroup, TileFeed, TILE_ZOOM, type Feature, type TileData, type TileSink } from './tiles';
 
 const N = 2 ** TILE_ZOOM;
 /** the longitude of the west edge of tile column x */
@@ -84,5 +85,66 @@ describe('bridgesOfTiles', () => {
     b.bridges.push(feature({ class: 'motorway', brunnel: 'bridge', layer: 1 }, [[mid - 0.005, LAT], [mid - 0.0002, LAT]]));
     const tiles = around({ '0,0': a, '-1,0': b });
     expect(bridgesOfTiles(tiles.slice().reverse(), box).shown).toEqual(bridgesOfTiles(tiles, box).shown);
+  });
+});
+
+describe('TileFeed with hint tiles', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const setup = (read: HintReader['read']) => {
+    vi.useFakeTimers();
+    // the first fetch is the address of the tiles, later ones the tiles
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('{') || !url.startsWith('https://t/')
+      ? { ok: true, status: 200, json: async () => ({ tiles: ['https://t/{z}/{x}/{y}'] }) }
+      : { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) })));
+    const calls: string[] = [];
+    const sink: TileSink = {
+      add: (x, y) => calls.push(`add ${x}/${y}`),
+      addHints: (x, y, bytes) => calls.push(`hints ${x}/${y} ${bytes ? bytes.length : 'none'}`),
+      useHints: () => {},
+      drop: () => {},
+    };
+    const reader: HintReader = { ready: async () => true, read: vi.fn(read) };
+    const late = vi.fn();
+    return { feed: new TileFeed(sink, reader, late), calls, reader, late };
+  };
+
+  it('does not hold the bridges back for a hint tile that cannot be read, and hands it over when a later try succeeds', async () => {
+    let tries = 0;
+    const { feed, calls, reader, late } = setup(async () => { if (tries++ === 0) throw new Error('offline'); return new Uint8Array([1, 2, 3]); });
+    await feed.load(5, 6);
+    // had at once, with a placeholder without hints
+    expect(feed.has(5, 6)).toBe(true);
+    expect([...calls].sort()).toEqual(['add 5/6', 'hints 5/6 none']);
+    expect(late).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(reader.read).toHaveBeenCalledTimes(2);
+    expect(calls[calls.length - 1]).toBe('hints 5/6 3');
+    expect(calls).toHaveLength(3);
+    expect(late).toHaveBeenCalledTimes(1);
+    // and no more tries once it has come
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reader.read).toHaveBeenCalledTimes(2);
+  });
+  it('tries again after a second failure, and a tile that is none (null) is final', async () => {
+    let tries = 0;
+    const a = setup(async () => { if (tries++ < 2) throw new Error('offline'); return null; });
+    await a.feed.load(5, 6);
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(a.late).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(a.calls[a.calls.length - 1]).toBe('hints 5/6 none');
+    expect(a.late).toHaveBeenCalledTimes(1);
+    const b = setup(async () => null);
+    await b.feed.load(7, 8);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(b.reader.read).toHaveBeenCalledTimes(1);
+    expect(b.late).not.toHaveBeenCalled();
+  });
+  it('stops retrying once disposed', async () => {
+    const { feed, reader } = setup(async () => { throw new Error('offline'); });
+    await feed.load(5, 6);
+    feed.dispose();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reader.read).toHaveBeenCalledTimes(1);
   });
 });

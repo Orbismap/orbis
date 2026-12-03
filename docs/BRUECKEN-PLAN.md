@@ -32,7 +32,7 @@ Gelesen in `../parchment/web/src/lib/{map-decks,map-tunnels,map-terrain,map-elev
 2. **Das Gelände wird bearbeitet, nicht bekämpft** (`map-terrain/carve.ts`, `carver.ts`): DEM-Kacheln werden beim Laden umgeformt.
    Tunneleinschnitte werden abgesenkt, Straßenbetten auf Mittellinienhöhe aufgefüllt, Landmark-Plätze eingeebnet. Die Karte legt dann
    ihre eigenen Linien, Farben und ihren Boden richtig darüber.
-3. **Tunnel = Einschnitt + Stützmauern + Stirnwand + Röhre durch den Stencil-Mund** (`tunnel-layer.ts`). Ab z15 werden die flachen Tunnel
+3. **Tunnel = Einschnitt + Stirnwand + Röhre durch den Stencil-Mund** (`tunnel-layer.ts`). Ab z15 werden die flachen Tunnel
    stummgeschaltet, aber nur bei `layer < 0`.
 4. **Sauberer Übergang flach → 3D**: Flache Brücken werden stummgeschaltet, nicht ausgeblendet. So laden ihre Kacheln weiter. Die Decks
    ersetzen sie erst, wenn alle Netze des Views da sind (`cover.ts`). Labels unter Decks werden geclippt.
@@ -246,8 +246,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
   ab 15 (15,0) gilt die Deckung. Eine Ebene, die nur Tunnel zeigt (`brunnel=tunnel`; bei `strassenmarkierungen` `net.t.*`), wird mit `setLayerMuted` stumm geschaltet, **sobald jeder Tunnel im Bild gedeckt ist**; sonst, und für gemischte
   Ebenen immer, bleibt ein `within`-Filter über den Korridoren der gedeckten Tunnel (`footprintsOfTunnels`). `complete` heißt: kein Tunnel im Bild wurde ausgelassen (Kacheln fehlen, kürzer als 25 m, kein Portal, nicht modelliert wie Fußwegtunnel;
   `BridgeScan.tunnelsWhole`); sonst bleibt der Filter. Brücken- und Tunnelfilter werden in **einem** Durchgang um den Eigenfilter gelegt (`setFlatBridgesHidden(ml, brücken, tunnel)`), nie doppelt.
-- **Tunnelmund** (Bühne, `deck.ts` `buildPortal`, `tunnels.ts` `cuttingWalls`): Stirnwand (Betonfläche quer über den Mund, bis zum Hang dahinter, höchstens 5 m über dem Sturz), Öffnung mit dunkler Röhre (zwei Töne: Laibung und tiefes Dunkel), **Stützmauern** an beiden
-  Seiten des Einschnitts (so hoch, wie das Gelände neben der Straße steht, höchstens 6 m, dazu eine Lippe; sie enden, wo das Gelände auf Straßenhöhe fällt), dazu die kurze Hülle in den Berg wie bisher.
+- **Tunnelmund** (Bühne, `deck.ts` `buildPortal`): Stirnwand (Betonfläche quer über den Mund, bis zum Hang dahinter, höchstens 5 m über dem Sturz), Öffnung mit dunkler Röhre (zwei Töne: Laibung und tiefes Dunkel), keine Stützmauern am Einschnitt (fallen gelassen: auf dem Gelände, das die Karte nach dem Einschnitt zeichnet, der Böschung 1 : 1,5, halten sie nichts zurück und stünden frei darüber), dazu die kurze Hülle in den Berg wie bisher.
   **Kein echter Stencil.** Von einer Custom-Layer aus ist ein Stencil durch MapLibres Gelände nicht möglich: Der Stencil-Puffer der Karte hält die Kachel-Clipping-Masken (Kennungen bis 255, über alle Ebenen derselben Quelle
   behalten), die eine eigene Ebene weder löschen noch wiederherstellen kann; das Gelände steht schon im Tiefenpuffer. Ersatz: Die Öffnung ist ein dunkles Rechteck **auf der Stirnfläche**, dort, wo der Einschnitt endet und der Hang beginnt. Jeder Pixel der Öffnung zeigt
   deshalb ein Stück, das **vor** dem Hang dahinter liegt (normaler Tiefentest, `polygonOffset` wie die anderen Körper): Das Gelände hinter der Fläche wird übermalt, das davor (der Einschnittsboden) verdeckt richtig. Die Röhre ist also ein Blendwerk
@@ -257,7 +256,7 @@ Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet d
   Die Linien der Treppen und Tunnel zählen nicht für die Namen auf Brücken (`deckRuns` nimmt nur Ebene ≥ 1).
 - **Tiefen-Zug weg**: der letzte Nutzer (die Treppen) ist umgestellt; `heightPatch` hat keine Zugvariante mehr, es gibt kein zweites Material und keine Kamera-Uniform mehr (`bruecken.ts`).
 - **Aus ist aus**: Ohne Pro oder ohne die Option gibt es keine Zwillinge, Quellen, Stumm-Aufrufe, Filter oder Signale (`tunnelsCovered` bleibt null; getestet in `strassenmarkierungen.deck.test.ts`). `SOLVER_VERSION` bleibt 2.
-- **Nicht im Browser gesehen**: das Aussehen des Munds (Höhe der Stirnwand zum Hang, Stützmauern am echten Einschnitt, ob der Hang kurz vor der Fläche die Öffnung anschneidet), der Unterirdisch-Pass über Stirnwand und Hülle, die Dimmung der Röhre, Stummschalten der
+- **Nicht im Browser gesehen**: das Aussehen des Munds (Höhe der Stirnwand zum Hang, ob der Hang kurz vor der Fläche die Öffnung anschneidet), der Unterirdisch-Pass über Stirnwand und Hülle, die Dimmung der Röhre, Stummschalten der
   Tunnelebenen ohne Flackern bei Zoom 15, Strichel auf den Stufen (Tiefenvorsatz des Forks gegen die Stufenkörper), Schatten der Mauern.
 - **Später** (gleiches Werkzeug): Navi-Route und ÖPNV-Linien auf Brücken und in Tunneln, Schatten der Decks über `setShading` (mit dem Branch `3d-renderer-lighting-shadows` abstimmen); Fußwegtunnel und Bahntunnel (kein Stück der Bühne, die flachen bleiben).
 

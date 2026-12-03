@@ -18,6 +18,8 @@ export const TILE_ZOOM = 14;
 const KEEP_TILES = 64;
 /** a failed tile is tried again after this long (ms) */
 const RETRY_MS = 15_000;
+/** how often a hint tile that could not be read is tried again */
+const HINT_TRIES = 8;
 
 export type Feature = { properties?: Record<string, unknown> | null; geometry: { type: string; coordinates: unknown } };
 
@@ -131,7 +133,9 @@ export interface TileSink {
 
 /**
  * Fetches the tiles for a sink and remembers which it has (the oldest are dropped past KEEP_TILES). With a hint reader every tile comes with its
- * hint tile: it counts as had when both are there (one that cannot be read counts as none); where the hint file does not exist (`ready()` false, found out once) nothing is asked for.
+ * hint tile: it counts as had when both are there (one that cannot be read counts as none, so the bridges are never held back by hints); where the hint file does not exist (`ready()` false, found out once) nothing is asked for.
+ * A hint tile that could not be read (the network, a corrupt range: not a missing tile, which reads as null and is final) is read again after RETRY_MS, up to HINT_TRIES times;
+ * when it comes, the sink takes it (`addHints` replaces the placeholder) and `onHints` tells the owner to look at the bridges again, which are then solved with the hints.
  */
 export class TileFeed {
   private known = new Set<string>();
@@ -140,7 +144,31 @@ export class TileFeed {
   private failed = new Map<string, number>();
   private hinted: Promise<boolean> | undefined;
   private hintsOn = false;
-  constructor(private sink: TileSink, private hints?: HintReader) {}
+  private retrying = new Map<string, ReturnType<typeof setTimeout>>();
+  private disposed = false;
+  constructor(private sink: TileSink, private hints?: HintReader, private onHints?: () => void) {}
+
+  /** stops the retries of hint tiles */
+  dispose(): void {
+    this.disposed = true;
+    for (const t of this.retrying.values()) clearTimeout(t);
+    this.retrying.clear();
+  }
+
+  /** reads a hint tile again after a while (the tile is already in the sink without hints); `left` tries more */
+  private retryHints(key: string, x: number, y: number, left = HINT_TRIES) {
+    if (left <= 0 || this.disposed || this.retrying.has(key)) return;
+    this.retrying.set(key, setTimeout(async () => {
+      this.retrying.delete(key);
+      // the tile went out of the cache meanwhile: its hints are asked for again with it
+      if (this.disposed || !this.known.has(key)) return;
+      let bytes: Uint8Array | null;
+      try { bytes = await this.hints!.read(x, y); } catch { this.retryHints(key, x, y, left - 1); return; }
+      if (this.disposed || !this.known.has(key)) return;
+      this.sink.addHints(x, y, bytes);
+      this.onHints?.();
+    }, RETRY_MS));
+  }
 
   /** whether the sink has the tile (and its hint tile, where there are any) */
   has(x: number, y: number): boolean {
@@ -172,16 +200,19 @@ export class TileFeed {
     };
     const hints = async () => {
       if (this.knownHints.has(key)) return;
-      // a hint tile that cannot be read is taken as one without hints: the bridges are not held back by hints that are only a refinement
-      this.sink.addHints(x, y, await this.hints!.read(x, y).catch(() => null));
+      // a hint tile that cannot be read is taken as one without hints for now (the bridges are not held back by hints that are only a refinement) and read again later
+      let bytes: Uint8Array | null = null, failed = false;
+      try { bytes = await this.hints!.read(x, y); } catch { failed = true; }
+      this.sink.addHints(x, y, bytes);
       this.knownHints.add(key);
+      if (failed) this.retryHints(key, x, y);
     };
     const p = (async () => {
       const on = await this.useHints();
       await Promise.all(on ? [bridges(), hints()] : [bridges()]);
       if (this.known.size > KEEP_TILES) {
         const old = [...this.known].slice(0, this.known.size - KEEP_TILES);
-        for (const k of old) { this.known.delete(k); this.knownHints.delete(k); }
+        for (const k of old) { this.known.delete(k); this.knownHints.delete(k); clearTimeout(this.retrying.get(k)); this.retrying.delete(k); }
         this.sink.drop(old);
       }
     })().catch(() => { this.failed.set(key, Date.now()); }).finally(() => { this.inflight.delete(key); });

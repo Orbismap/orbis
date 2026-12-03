@@ -37,11 +37,35 @@ describe('the ground without the bridge', () => {
     expect(groundWithoutBridge(p, n, [0, 10, 20], centre, 4, () => 9, [false, false])).toEqual(centre);
     expect(groundWithoutBridge(p, n, [0, 10, 20], centre, 4, () => NaN, [false, false])).toEqual(centre);
   });
-  it('is the lowest of both sides (a neighbouring deck on one side does not count)', () => {
+  it('ignores a ramp that shows on one side at some of the margins (it only lifts the mean of those margins)', () => {
     const p: [number, number][] = [[0, 0], [10, 0]];
     const n: [number, number][] = [[0, 1], [0, 1]];
-    const g = (_x: number, y: number) => (y > 0 ? 9 : 2);
+    // both banks 2 m, but the right side has a ramp (9 m) at the 6 m and 10 m margins (4 m half width: y = -10 and -14)
+    const g = (_x: number, y: number) => (y < 0 && (Math.abs(y + 10) < 0.01 || Math.abs(y + 14) < 0.01) ? 9 : 2);
     expect(groundWithoutBridge(p, n, [0, 10], [9, 9], 4, g, [false, false])).toEqual([2, 2]);
+  });
+  it('follows a slope across the bridge: a ridge on the line of a cross-sloped plane comes out as the plane\'s height, whatever the slope', () => {
+    const p: [number, number][] = [[0, 0], [10, 0], [20, 0]];
+    const n: [number, number][] = p.map(() => [0, 1]);
+    // the sides are averaged at the same distance, so the plane's height at the line comes out exactly (the minimum of both sides would be 2.4 m too low on 10 %)
+    for (const slope of [0.02, 0.1, 0.3]) {
+      const ridged = (_x: number, y: number) => (Math.abs(y) <= 4 ? 40 : 20 + slope * y);
+      const out = groundWithoutBridge(p, n, [0, 10, 20], [40, 40, 40], 4, ridged, [false, false]);
+      out.forEach((v) => expect(Math.abs(v - 20), `slope ${slope}`).toBeLessThan(0.1));
+    }
+  });
+  it('still gives the low ground over a river with banks on both sides (a valley)', () => {
+    const p: [number, number][] = [[0, 0], [10, 0]];
+    const n: [number, number][] = [[0, 1], [0, 1]];
+    // the banks are 2 m low on both sides, at the line the deck's ridge stands 10 m
+    const valley = (_x: number, y: number) => (Math.abs(y) <= 4 ? 10 : 2 + 0.01 * Math.abs(y));
+    const out = groundWithoutBridge(p, n, [0, 10], [10, 10], 4, valley, [false, false]);
+    out.forEach((v) => expect(v).toBeLessThan(2.3));
+  });
+  it('uses the one bank that has ground, and the centre where there is none', () => {
+    const p: [number, number][] = [[0, 0]];
+    const n: [number, number][] = [[0, 1]];
+    expect(groundWithoutBridge(p, n, [0], [9], 4, (_x, y) => (y > 0 ? 3 : NaN), [false, false])).toEqual([3]);
   });
   it('reads past the sidewalks of a wide bridge: a road with a footway 8 m off on each side still gets the valley', () => {
     // the ridge of the whole structure is 26 m wide (road and two footways); the road's own sides, 6 and 10 m beyond its edge, are still on it

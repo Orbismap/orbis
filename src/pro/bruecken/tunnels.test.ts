@@ -3,7 +3,7 @@ import type { BridgeSample, RoadNetSample } from '../../ext/types';
 import { buildPortal, DEFAULT_PALETTE as C, densify, type XY } from './deck';
 import { stairProfile } from './roads';
 import { buildScene, localFrame, type GroundAt } from './scene';
-import { cuttingWalls, TUNNEL_COVER_M, TUNNEL_GRADE, tunnelProfile, WALL_MAX_M, WALL_MIN_M } from './tunnels';
+import { TUNNEL_COVER_M, TUNNEL_GRADE, tunnelProfile } from './tunnels';
 
 /** a hill over the line: flat ground of 100 m outside [0, len], rising to `top` m over its middle */
 const hill = (len: number, top: number) => (x: number) => (x <= 0 || x >= len ? 100 : 100 + top * Math.sin((Math.PI * x) / len) ** 2);
@@ -52,33 +52,12 @@ describe('tunnelProfile', () => {
   });
 });
 
-describe('cuttingWalls', () => {
-  // a cutting out of a portal towards -x, the road at 100; the terrain beside it (y beyond 4 m) stands 8 m over the road up to 20 m from the portal, then falls to the road
-  const line: XY[] = [0, 6, 12, 18, 24, 30, 36].map((d) => [-d, 0] as XY);
-  const z = line.map(() => 100);
-  const ground = (x: number, y: number) => (Math.abs(y) > 3 && x > -20 ? 108 : 100);
-  it('holds the terrain back along the cutting (the left of the way out is the south here, the way out being west): as high as the terrain stands over the road (at most the cap), a lip more, ending where it comes down', () => {
-    for (const side of [1, -1] as const) {
-      const runs = cuttingWalls(line, z, 3.5, side, ground);
-      expect(runs.length).toBeGreaterThan(2);
-      expect(runs.length).toBeLessThan(line.length - 1);
-      for (const r of runs) { expect(r.ha).toBeGreaterThan(0); expect(r.ha).toBeLessThanOrEqual(WALL_MAX_M + 0.5); expect(Math.sign(r.a[1])).toBe(-side); }
-      expect(runs[0]!.a[0]).toBeCloseTo(0, 6);
-    }
-  });
-  it('has none where the terrain beside the road is no higher than WALL_MIN_M over it', () => {
-    expect(cuttingWalls(line, z, 3.5, 1, () => 100 + WALL_MIN_M - 0.1)).toEqual([]);
-  });
-});
-
 describe('buildPortal: the mouth', () => {
   const f = Math.fround;
   const highest = (p: Float32Array) => { let h = -Infinity; for (let i = 2; i < p.length; i += 3) h = Math.max(h, p[i]!); return h; };
   const base = { at: [0, 0] as XY, into: [1, 0] as XY, width: 7, kind: 'road' as const, ground: 120 };
   const plain = buildPortal(base);
-  // the way out is west (-x): its left is the south
-  const wall = { a: [0, -4.2] as XY, b: [-6, -4.2] as XY, za: 120, zb: 120, ha: 5, hb: 3 };
-  const walled = buildPortal({ ...base, behind: 129, walls: { left: [wall], right: [{ ...wall, a: [0, 4.2], b: [-6, 4.2] }] } });
+  const walled = buildPortal({ ...base, behind: 129 });
 
   it('has the dark bore on the face of the opening: two shades, the deep dark inside the lining, on the road\'s level and not above the opening', () => {
     const bore: number[] = [];
@@ -92,16 +71,6 @@ describe('buildPortal: the mouth', () => {
     expect(highest(plain.pos)).toBeCloseTo(lintel + 0.4, 4);
     expect(highest(walled.pos)).toBeCloseTo(129.4, 4);
     expect(highest(buildPortal({ ...base, behind: 200 }).pos)).toBeCloseTo(lintel + 5, 4);
-  });
-  it('adds the retaining walls along the cutting, on both sides, in front of the face, whole triangles', () => {
-    expect(walled.pos.length).toBeGreaterThan(plain.pos.length);
-    expect(walled.pos.length % 9).toBe(0);
-    let out = 0;
-    for (let i = 0; i < walled.pos.length; i += 3) if (walled.pos[i]! < -5.9 && Math.abs(walled.pos[i + 1]!) > 4) out++;
-    expect(out).toBeGreaterThan(0);
-    let lowest = Infinity;
-    for (let i = 2; i < walled.pos.length; i += 3) lowest = Math.min(lowest, walled.pos[i]!);
-    expect(lowest).toBeGreaterThan(119);
   });
 });
 
@@ -137,13 +106,11 @@ describe('a tunnel in a scene', () => {
       if (i) expect(Math.abs(line.z[i]! - line.z[i - 1]!)).toBeLessThanOrEqual(TUNNEL_GRADE.road * Math.hypot(...toLocal(c).map((v, k) => v - toLocal(line.line[i - 1]!)[k]!)) + 0.01);
     });
   });
-  it('builds the mouths (walls, headwall, bore) at the portals and shapes the terrain with the cuttings', () => {
+  it('builds the mouths (headwall, bore) at the portals and shapes the terrain with the cuttings', () => {
     expect(sc.structures.pos.length).toBeGreaterThan(0);
     expect(sc.shapes.filter((g) => g.id.startsWith('t:'))).toHaveLength(2);
-    // the walls reach out of the portal: some vertices of the structures lie beyond it
-    let beyond = 0;
-    for (let i = 0; i < sc.structures.pos.length; i += 3) if (sc.structures.pos[i]! < -2) beyond++;
-    expect(beyond).toBeGreaterThan(0);
+    // the mouth stands at the portal: the headwall and lining are on the hill's side of it, nothing reaches out along the cutting (the walls were dropped)
+    for (let i = 0; i < sc.structures.pos.length; i += 3) if (sc.structures.pos[i]! < -2) throw new Error('mouth geometry beyond the portal');
   });
   it('has a line from the one portal there is, and none for a railway or a tunnel without portals', () => {
     expect(sceneOf([tunnel({ portals: [true, false] })]).lines.lines.filter((l) => l.level === -1)).toHaveLength(1);

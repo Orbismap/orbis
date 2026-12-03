@@ -23,7 +23,7 @@ const RETRY_MS = 16_000;
 /** Publishes the bridges and tunnels of the view on the channel while it runs (the layer `bruecken` starts it); returns the function that stops it. */
 export function startBridgeSource(ml: MlMap): () => void {
   const backend = createBridgeBackend();
-  const feed = new TileFeed(backend, hintReader());
+  const feed = new TileFeed(backend, hintReader(), () => { if (!dead) schedule(); });
   let dead = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false, again = false;
@@ -81,6 +81,7 @@ export function startBridgeSource(ml: MlMap): () => void {
   schedule();
   return () => {
     dead = true;
+    feed.dispose();
     clearTimeout(timer);
     ml.off('moveend', onMoveEnd);
     backend.dispose();
