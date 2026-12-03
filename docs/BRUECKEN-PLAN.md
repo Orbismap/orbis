@@ -290,6 +290,6 @@ Nur Volumen der Bühne (`pro/bruecken/forms.ts`, gebaut in `scene.ts` hinter dem
 | Phase 5 (Formen, Materialien, Radwege) ✓ | mittel | Bogen, Fachwerk, Pylone und Kabel; Beton/Stahl; Radweg-Farbe |
 
 ## 7. Offene Entscheidungen
-1. ~~`5a0240` jetzt mergen?~~ Ja: gemergt hinter der Option „3D-Brücken, Treppen und Tunnel (Beta)“ der Ebene Straßen & Brücken, standardmäßig aus.
+1. ~~`5a0240` jetzt mergen?~~ Ja: gemergt. Der Schalter „3D-Brücken, Treppen und Tunnel (Beta)“ der Ebene Straßen & Brücken ist entfernt: Mit Orbis Pro ist 3D immer an.
 2. ~~Fork?~~ Ja, Grundlage (#114). Die Bühne zeichnet nur noch Volumen, Linien kommen von MapLibre.
 3. ~~Hinweis-Kacheln: mit allen Treppen, oder nur mit getaggten (`step_count`/`handrail`)?~~ Nur Treppen mit Tags: Die Basiskarte kennt alle Treppen schon (OFM, 2D und 3D); die Hinweise ergänzen nur, was dort fehlt.
