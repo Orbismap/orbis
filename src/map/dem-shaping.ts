@@ -125,6 +125,14 @@ export class DemShaping {
     for (const id of this.sources) if (ml.getSource(id)) ml.refreshTiles(id, ids);
   }
 
+  /** Takes the shapes of one owner out again while others keep their claim; the tiles that had them are asked for again. */
+  remove(ids: readonly string[]) {
+    const gone = ids.filter((id) => this.groups.delete(id));
+    if (!gone.length) return;
+    for (const [key, t] of this.delivered) if (gone.some((id) => t.used.has(id))) this.queue.set(key, { z: t.z, x: t.x, y: t.y });
+    if (this.queue.size && this.timer === undefined) this.timer = setTimeout(() => this.refresh(), REFRESH_MS);
+  }
+
   /** Resolves when no shapes are being solved for the tile any more, at the latest after WAIT_MS. */
   ready(z: number, x: number, y: number): Promise<void> {
     if (!this.active || z < SHAPE_MIN_ZOOM) return Promise.resolve();

@@ -54,7 +54,7 @@ function parseTile(url: string, scheme: string): [number, number, number] {
 }
 
 /** die Rohkachel: Mapterhorn, sonst der passende Quadrant der nächstgröberen Kachel hochskaliert (bytegleich zu früher) */
-async function loadRaw(z: number, x: number, y: number, signal: AbortSignal): Promise<ArrayBuffer> {
+export async function loadRaw(z: number, x: number, y: number, signal: AbortSignal): Promise<ArrayBuffer> {
   try {
     // 1) echte Mapterhorn-Kachel (detaillierteste Lösung)
     const mh = await fetch(`${MAPTERHORN}/${z}/${x}/${y}.webp`, { signal });

@@ -438,6 +438,8 @@ export interface CutShape { kind: 'cut'; line: number[]; z: number[]; half: numb
  * down) to `z` (the ground without the bridge, one height per point) along the line, across `half` to each side and a short blend beyond.
  */
 export interface DigShape { kind: 'dig'; line: number[]; z: number[]; half: number }
+/** Level ground under a whole place (`ShapeGroup.areas`, shaped after the pads): the terrain becomes `z` inside the rings (even-odd: a ring inside another is a hole) and meets its surroundings within `blend` metres. `rings` are flat x0,y0,x1,y1,… lists. */
+export interface AreaShape { rings: number[][]; z: number; blend: number }
 export type TerrainShape = BedShape | PadShape | CutShape | DigShape;
 
 /** The shapes of one thing (a group of bridges, a tunnel, a flight of steps): replaced as a whole when it is solved again. */
@@ -449,6 +451,8 @@ export interface ShapeGroup {
   /** [lng, lat] the shapes' metres are measured from */
   anchor: [number, number];
   shapes: TerrainShape[];
+  /** levelled places */
+  areas?: AreaShape[];
   /** [west, south, east, north] of everything the shapes can change */
   box: [number, number, number, number];
 }

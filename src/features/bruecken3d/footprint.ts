@@ -3,6 +3,7 @@
 // not there (its tiles are still loading, it is too big, a tile failed) keeps its flat line. The place is a corridor around the line of each published
 // bridge; MapLibre's `within` leaves out the features that lie in one.
 import type { BridgeSample } from '../../ext/types';
+import { simplifyLine } from '../../core/geo';
 import type { LngLat } from './chains';
 
 /** the corridor reaches this far beyond the deck's edge (m): the simplified line is up to SIMPLIFY_M off the lines the tiles hold, and a deck widens over its area */
@@ -21,33 +22,11 @@ export type MultiPolygon = number[][][][];
 
 type XY = [number, number];
 
-/** Douglas-Peucker: the points of a line that stay within `tol` of the line they are the simplification of */
-function simplify(pts: readonly XY[], tol: number): XY[] {
-  if (pts.length <= 2) return pts.slice();
-  const keep = new Array<boolean>(pts.length).fill(false);
-  keep[0] = keep[pts.length - 1] = true;
-  const stack: [number, number][] = [[0, pts.length - 1]];
-  while (stack.length) {
-    const [a, b] = stack.pop()!;
-    const [ax, ay] = pts[a]!, [bx, by] = pts[b]!;
-    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-    let far = -1, worst = tol;
-    for (let i = a + 1; i < b; i++) {
-      const [px, py] = pts[i]!;
-      const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
-      const d = Math.hypot(px - ax - dx * t, py - ay - dy * t);
-      if (d > worst) { worst = d; far = i; }
-    }
-    if (far >= 0) { keep[far] = true; stack.push([a, far], [far, b]); }
-  }
-  return pts.filter((_, i) => keep[i]);
-}
-
 /** The corridor around one bridge's line as a polygon (one ring, closed), or null for a line without length. */
 export function corridor(line: readonly LngLat[], widthM: number): number[][][] | null {
   const kx = 111_320 * Math.cos((line[0]![1] * Math.PI) / 180), ky = 111_320;
   const [lng0, lat0] = line[0]!;
-  const pts = simplify(line.map((c) => [(c[0] - lng0) * kx, (c[1] - lat0) * ky] as XY), SIMPLIFY_M).filter((p, i, a) => !i || Math.hypot(p[0] - a[i - 1]![0], p[1] - a[i - 1]![1]) > 1e-6);
+  const pts = simplifyLine(line.map((c) => [(c[0] - lng0) * kx, (c[1] - lat0) * ky] as XY), SIMPLIFY_M).filter((p, i, a) => !i || Math.hypot(p[0] - a[i - 1]![0], p[1] - a[i - 1]![1]) > 1e-6);
   if (pts.length < 2) return null;
   const half = widthM / 2 + MARGIN_M;
   // the line goes a little on at both ends

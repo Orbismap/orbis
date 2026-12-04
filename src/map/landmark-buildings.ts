@@ -5,7 +5,7 @@
 // shows as the buildings going away and coming back. When landmarks arrive, the cut is renewed and the old tiles stay on screen until the new ones are in.
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MlMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY_MASK, landmarkMask, type LandmarkMask } from '../data/landmarks';
+import { landmarkMask, type LandmarkMask } from '../data/landmarks';
 import type { Footprint } from './landmark-geometry';
 import { signal } from '@preact/signals';
 import { MASKED_BUILDINGS_SOURCE_ID, OFM_BUILDINGS_SOURCE_ID, useDetailedBuildingTiles } from './buildings-tilt';
@@ -74,11 +74,29 @@ function moveLayers(ml: MlMap, from: string, to: string) {
   });
 }
 
+const watches = new WeakMap<MlMap, { users: number; stop: () => void }>();
+
 /**
  * Puts the building layers on the cut source and follows `landmarkMask`: the cut is renewed whenever the set changes (the tiles are loaded
- * anew, the old ones stay on screen until then). Returns the stop function.
+ * anew, the old ones stay on screen until then). Returns the stop function. One watch per map, shared by everyone who asks (each takes out
+ * its own contribution with `setBuildingCut`): it ends with the last of them.
  */
 export function watchLandmarkBuildings(ml: MlMap): () => void {
+  let watch = watches.get(ml);
+  if (!watch) watches.set(ml, (watch = { users: 0, stop: startWatch(ml) }));
+  const mine = watch;
+  mine.users++;
+  let left = false;
+  return () => {
+    if (left) return;
+    left = true;
+    if (--mine.users) return;
+    watches.delete(ml);
+    mine.stop();
+  };
+}
+
+function startWatch(ml: MlMap): () => void {
   let active = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dead = false;
@@ -127,7 +145,6 @@ export function watchLandmarkBuildings(ml: MlMap): () => void {
     clearTimeout(timer);
     stop();
     ml.off('styledata', onStyle);
-    landmarkMask.value = EMPTY_MASK;
     try {
       if (active) {
         active = false;
