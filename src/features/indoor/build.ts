@@ -9,7 +9,7 @@ import { FIXTURE_ICONS, FIXTURE_NAMES, fixtureIcon, fixtureOf, placeOf, roomName
 import { levelNames, type LevelNames } from './levelnames';
 import { featureLevels, levelName, onShownLevel, parseLevels } from './levels';
 import {
-  BADGE_MERGE_M, HINT_MERGE_M, BED_TOP_M, CAR_GAP_M, CAR_M, COLUMN_M, CORRIDOR_M, DOOR_M, DOOR_MAX_M, DOOR_MIN_M, EDGE_TOP_M, EDGE_WIDTH_M, ELEVATOR_M, ELEVATOR_SIDE_M, FLOOR_M,
+  BADGE_MERGE_M, HINT_MERGE_M, BED_TOP_M, CAR_GAP_M, CAR_M, COLUMN_M, CORRIDOR_M, DOOR_M, DOOR_MAX_M, DOOR_MIN_M, EDGE_TOP_M, EDGE_WIDTH_M, ELEVATOR_M, ELEVATOR_SIDE_M, FLOOR_M, FOCUS_REACH_M, VENUE_MIN_AREAS,
   GAUGE_M, LEVEL_M, PLATFORM_M, RAIL_WIDTH_M, ROOM_M, SHAFT_M, TRACK_BED_M, TRACK_FLOOR_M, TRACK_TOP_M, WALL_INNER_M, WALL_M, WALL_OUTER_M,
 } from './measures';
 import { areaUse, isColumn, isDoor, isElevator, outlines, readObjects, type OsmObject, type Use } from './osm';
@@ -17,7 +17,7 @@ import { flightShape, flightView, parseFlight, path, stairWidth, type Flight, ty
 import { edgeRect, offsetRing, type Poly } from './geometry';
 import { buildStorey, type Storey } from './storeys';
 import { edgeLevel, isPlatformEdge, readTracks, type PlatformEdge, type Track } from './tracks';
-import { venueOf, type Venue } from './venue';
+import { venueOf, venuesOf, type Venue } from './venue';
 import { buildWalls, type Door, type WallSource } from './walls';
 
 export type Tint = Use | 'floor' | 'wall' | 'column' | 'shaft' | 'elevator' | 'bed' | 'track' | 'edge' | StairTint;
@@ -47,7 +47,7 @@ export interface IndoorScene {
 }
 
 type Rings = MultiPolygon['coordinates'];
-interface Area { area: Rings; levels: number[]; use: Use }
+interface Area { key: string; area: Rings; levels: number[]; use: Use }
 interface Elevator { area: Rings; levels: number[]; at?: LngLat }
 interface Building { area: Rings; id: number | undefined; floors: number[]; rooms: number }
 interface Stair {
@@ -163,8 +163,11 @@ function cutMask(objects: readonly OsmObject[]): LandmarkMask {
   return { ids: new Set(footprints.flatMap((f) => f.ids)), footprints, boxes: objects.map((o) => bboxOf(o.area!.flat(2))!) };
 }
 
-export function buildIndoor(collection: FeatureCollection): IndoorModel {
-  const objects = readObjects(collection);
+const keyOf = (o: OsmObject) => `${o.type}/${o.id}`;
+const mostRooms = <T extends { building: Building }>(list: readonly T[]) => list.reduce<T | undefined>((best, c) => (best && best.building.rooms >= c.building.rooms ? best : c), undefined);
+
+/** the indoor areas, elevators and buildings among the objects */
+function survey(objects: readonly OsmObject[]) {
   const all: Area[] = [], lifts: Elevator[] = [];
   for (const o of objects) {
     const levels = featureLevels(o.tags);
@@ -175,16 +178,57 @@ export function buildIndoor(collection: FeatureCollection): IndoorModel {
       continue;
     }
     const use = o.area && areaUse(o.tags);
-    if (use) all.push({ area: o.area!, levels, use });
+    if (use) all.push({ key: keyOf(o), area: o.area!, levels, use });
   }
+  return { all, lifts, candidates: buildingsOf(objects, all) };
+}
+
+/** what holds a venue together: the buildings with rooms, then the areas, in local metres */
+function shapesOf({ all, candidates }: ReturnType<typeof survey>, frame: ReturnType<typeof localFrame>) {
+  const local = (rings: Position[][]) => rings.map((r) => r.map(frame.to));
+  return [...candidates.map((c) => local(c.building.area.flat())), ...all.map((a) => local(a.area.flat()))];
+}
+
+export interface FocusedVenue {
+  /** the object that names it (its building with the most rooms): `buildIndoor` builds the venue from it */
+  seed: string;
+  /** shapes that belong to it: a change means there is more (or less) of it than before */
+  size: number;
+  bounds: BBox;
+}
+
+/** The venue at a place: the nearest group of at least `VENUE_MIN_AREAS` areas within reach of it. */
+export function focusVenue(collection: FeatureCollection, at: LngLat, reach = FOCUS_REACH_M): FocusedVenue | null {
+  const found = survey(readObjects(collection));
+  const frame = localFrame(at[0], at[1]);
+  const first = found.candidates.length;
+  let best: { venue: Venue; d: number } | undefined;
+  for (const venue of venuesOf(shapesOf(found, frame))) {
+    if ([...venue.members].filter((i) => i >= first).length < VENUE_MIN_AREAS) continue;
+    const d = venue.distance(frame.to(at));
+    if (d <= reach && (!best || d < best.d || (d === best.d && venue.members.size > best.venue.members.size))) best = { venue, d };
+  }
+  if (!best) return null;
+  const members = [...best.venue.members];
+  const main = mostRooms(members.filter((i) => i < first).map((i) => found.candidates[i]!));
+  const seed = main ? keyOf(main.object) : members.map((i) => found.all[i - first]!.key).sort()[0]!;
+  const [x0, y0, x1, y1] = best.venue.box;
+  const [w, s] = frame.from([x0, y0]), [e, n] = frame.from([x1, y1]);
+  return { seed, size: members.length, bounds: [w!, s!, e!, n!] };
+}
+
+/** The plan of the venue `seed` names (see `focusVenue`); without one, of the venue round the building with the most rooms. */
+export function buildIndoor(collection: FeatureCollection, seed?: string): IndoorModel {
+  const objects = readObjects(collection);
+  const found = survey(objects);
+  const { all, lifts, candidates } = found;
   // the building with the most rooms is the place itself; only what hangs together with it is the venue
-  const candidates = buildingsOf(objects, all);
-  const main = candidates.reduce<(typeof candidates)[number] | undefined>((best, c) => (best && best.building.rooms >= c.building.rooms ? best : c), undefined);
-  const origin = bboxCenter(bboxOf((main ? main.building.area : all.flatMap((a) => a.area)).flat(2)) ?? [0, 0, 0, 0]);
+  const main = seed ? candidates.find((c) => keyOf(c.object) === seed) : mostRooms(candidates);
+  const seedArea = seed && !main ? all.findIndex((a) => a.key === seed) : -1;
+  const origin = bboxCenter(bboxOf((main ? main.building.area : seedArea >= 0 ? all[seedArea]!.area : all.flatMap((a) => a.area)).flat(2)) ?? [0, 0, 0, 0]);
   const frame = localFrame(origin[0], origin[1]);
   const local = (rings: Position[][]) => rings.map((r) => r.map(frame.to));
-  const shapes = [...candidates.map((c) => local(c.building.area.flat())), ...all.map((a) => local(a.area.flat()))];
-  const venue = venueOf(shapes, main ? candidates.indexOf(main) : candidates.length);
+  const venue = venueOf(shapesOf(found, frame), main ? candidates.indexOf(main) : candidates.length + Math.max(0, seedArea));
   const areas = all.filter((_, i) => venue.members.has(candidates.length + i));
   const own = candidates.filter((_, i) => venue.members.has(i));
   const buildings = own.map((c) => c.building);

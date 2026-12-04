@@ -54,6 +54,8 @@ export interface Venue {
   members: Set<number>;
   /** whether anything of these lines or points lies on the venue or within reach of it */
   reaches(shape: Shape): boolean;
+  /** metres from a point to the nearest member, 0 on one */
+  distance(p: XY): number;
   /** x0, y0, x1, y1 of all members */
   box: [number, number, number, number];
 }
@@ -76,5 +78,30 @@ export function venueOf(shapes: readonly Shape[], seed: number, reach = VENUE_RE
       const s = boxed(shape);
       return inside.some((m) => near(s, m, reach));
     },
+    distance(p) {
+      let best = Infinity;
+      for (const { shape } of inside) {
+        if (contains(shape, p)) return 0;
+        for (const line of shape) {
+          for (let i = 0; i < line.length; i++) {
+            const a = line[i]!, b = line[i + 1] ?? a;
+            best = Math.min(best, toSegment(p, a, b));
+          }
+        }
+      }
+      return best;
+    },
   };
+}
+
+/** Every group of shapes that hang together, each shape in exactly one. */
+export function venuesOf(shapes: readonly Shape[], reach = VENUE_REACH_M): Venue[] {
+  const seen = new Set<number>(), out: Venue[] = [];
+  shapes.forEach((_, i) => {
+    if (seen.has(i)) return;
+    const venue = venueOf(shapes, i, reach);
+    for (const m of venue.members) seen.add(m);
+    out.push(venue);
+  });
+  return out;
 }

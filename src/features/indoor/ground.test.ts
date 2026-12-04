@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { shapedAt, SHAPE_M_PER_DEG } from '../../map/shape-dem';
 import { demPixel } from '../../map/dem-sample';
 import { buildIndoor } from './build';
-import { groundOutline, median, outlineSamples, venuePad } from './ground';
+import { median, venuePad } from './ground';
 import { PAD_BLEND_M } from './measures';
+import { groundOutline, outlineSamples } from './outline';
 
 const model = buildIndoor(JSON.parse(readFileSync(new URL('./fixtures/berlin-hbf.json', import.meta.url), 'utf8')) as FeatureCollection);
 
