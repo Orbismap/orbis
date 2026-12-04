@@ -98,6 +98,17 @@ Jede Phase ist ein PR gegen `main`.
 
 Danach nach Bedarf: Etagen auseinandergezogen (mit Extrusionen nur ein anderer `base`-Wert), Navigation innen.
 
+### Stand Phase 2 (2026-12-04)
+
+- Daten: `collectors/indoor.mjs` in `orbis-data`, eigener Job, vorerst Europa, optional. Berlin: 3,4 MB, 69.429 Objekte;
+  das App-Modell aus den Kacheln entspricht am Hbf dem aus dem Testauszug. Europa und der Workflow sind noch nicht gelaufen.
+- App: Ebene `innenplaene` (ab Zoom 16). Gezeigt wird **ein** Komplex, der unter der Bildmitte (höchstens 80 m daneben);
+  er wird in Nachbarkacheln verfolgt (höchstens 36). Lesen und Bauen im Worker (`features/indoor/indoor.worker.ts`).
+- Die Entwicklervorschau `?innen` ist entfallen.
+- Lokal testen: `indoor.pmtiles` nach `devdata/indoor.pmtiles` (nicht eingecheckt), dann
+  `VITE_INDOOR_URL=/devdata/indoor.pmtiles pnpm dev`.
+- Offen: Ansehen im Browser und am Handy, Veröffentlichen der Datei in R2.
+
 ## 8. Fehler im heutigen Stand
 
 Werden mit Phase 3 durch Ersetzen erledigt: `level=0;1` zählt nur die erste Ebene; `-0.5` wird zu `-0`

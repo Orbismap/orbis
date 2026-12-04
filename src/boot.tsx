@@ -48,8 +48,6 @@ export function bootOrbis(root: HTMLElement, opts: { adopt?: { map: MlMap; eleme
   startBuildingTiles();
   startBuildingRoofs();
   startLandmarks();
-  // indoor plans, Phase 1: a developer preview (dev server with `?innen`); a production build carries neither the code nor its test data
-  if (import.meta.env.DEV && new URLSearchParams(location.search).has('innen')) void import('./features/indoor/preview').then((m) => m.startIndoorPreview());
 
   render(<App />, root);
 

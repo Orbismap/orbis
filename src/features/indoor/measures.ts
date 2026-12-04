@@ -12,6 +12,16 @@ export const WALL_INNER_M = 0.6;
 export const WALL_OUTER_M = 1.0;
 /** shapes this close to each other belong to one venue */
 export const VENUE_REACH_M = 25;
+/** a group of fewer areas is no venue */
+export const VENUE_MIN_AREAS = 3;
+/** the venue shown is the one under the middle of the view, or this close to it */
+export const FOCUS_REACH_M = 80;
+/** the tiles read round the middle of the view reach this far */
+export const READ_REACH_M = 350;
+/** a venue is followed into its neighbouring tiles up to this many */
+export const MAX_TILES = 36;
+/** plans show from this zoom */
+export const MIN_SHOW_ZOOM = 16;
 /** the floor under a track, and what of it is drawn */
 export const TRACK_FLOOR_M = 4.6;
 export const TRACK_BED_M = 3;

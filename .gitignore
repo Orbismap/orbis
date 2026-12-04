@@ -22,3 +22,6 @@ models-staging/
 tools/vector-basemap/out/
 public/data/karte/
 
+
+# local test data (e.g. VITE_INDOOR_URL=/devdata/indoor.pmtiles)
+devdata/
