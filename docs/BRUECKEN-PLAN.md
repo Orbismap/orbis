@@ -289,6 +289,15 @@ Nur Volumen der Bühne (`pro/bruecken/forms.ts`, gebaut in `scene.ts` hinter dem
 - **Nicht im Browser gesehen**: ob die Bögen im Berliner Gelände (Fluss: DGM ist die Oberfläche) tief genug sitzen und nicht an den Widerlagern in der Böschung verschwinden, Pylone auf Brücken, die als mehrere Wege kartiert sind (jedes Stück baut seine eigenen Beine; Querbalken nur, wo beide Seiten eine eigene Kante haben), Fachwerk gegen die Brüstung, Farben der Pfeiler auf der dunklen Karte, Hänger und Seile bei Zoom 15,5 (unter einem Pixel dick).
 - **Später** (nicht in dieser Phase): Schatten (`setShading` des Forks, mit dem Branch `3d-renderer-lighting-shadows` abstimmen), Flussufer unter kurzen Brücken, Pfeile und Zebrastreifen auf Decks, Navi-Route und ÖPNV-Linien auf Decks und in Tunneln; für die Formen: Fachwerk mit Querverband oben, Bögen über dem Deck (Stabbogen, `tied-arch` ist vorerst ein Bogen darunter), geneigte Pylone, Seile der Hängebrücke über die Seitenfelder mit Hängern.
 
+### Kreuzungsflächen (2026-12-05)
+- **Idee** (nach OSM2Worlds `NetworkCalculator`, dazu runde Bordsteinecken): Wo Straßen sich treffen, werden sie bis dorthin gekürzt, wo sich ihre Ränder treffen (plus Eckradius, höchstens 4 m); die Mitte ist **eine** Fläche mit eigenem Kerb (`pro/bruecken/junctions.ts`, eingehängt in `buildStreets3d`).
+- **Was eine Kreuzung ist**: drei und mehr Arme an einem Punkt (gleiche Ebene, gleiche Höhe), oder zwei Straßenenden mit anderer Breite (Übergang über 3 m je Meter halber Breite) oder scharfem Knick (ab 20°). Fuß- und Radwege bleiben, wie sie waren. Liegen zwei Wege aufeinander (doppelt kartiert oder doppelt in den Kacheln), zählt nur der breitere.
+- **Zusammenfassen**: Würden sich die Schnitte zweier Knoten auf dem Stück dazwischen treffen (zwei Fahrbahnpaare kreuzen sich), ist es eine Kreuzung (Stück höchstens 30 m, Kreuzung höchstens 45 m).
+- **Höhe**: Jede Mündung hat die Höhe ihrer Straße, quer waagerecht; dazwischen wird interpoliert. Nur wo das Gelände durchstoßen würde, wird die Fläche unterteilt.
+- **Rückfall**: Käme ein Umriss heraus, der sich selbst schneidet, bleiben die Straßen dort wie vorher.
+- **Gemessen** (neun z14-Kacheln um die Liebknechtbrücke, 5 800 Straßen): rund 4 100 Knoten gelöst, 33 verworfen; Straßenbau etwa 0,4 s länger (13 %).
+- **Offen**: im Browser ansehen; Haltelinien; Gehweg um die Ecke; Gelände unter den Kreuzungen formen; die Befahrungsflächen (`?flaechen`) beim Zusammenführen vor die Kreuzungsflächen setzen.
+
 ## 6. Reihenfolge und Aufwand
 
 | Schritt | Aufwand | Effekt |

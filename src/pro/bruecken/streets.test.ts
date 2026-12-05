@@ -128,22 +128,30 @@ describe('a street is one surface where it meets another', () => {
     expect(Math.max(...xOf(both.streets))).toBeGreaterThan(118 + 2.9);
     expect(xOf(both.streets).filter((x) => x > 59.01 && x < 59.5).length).toBeGreaterThan(0);
   });
-  it('has the same height where several streets meet at one node (the same top function), a footway a step lower than a road', () => {
+  it('is one junction surface where several roads meet at one node, a footway there runs on as it was', () => {
     const slope: GroundAt = () => (x, y) => 100 + 0.02 * x + 0.01 * y;
     const sc = sceneOf(net({ roads: [road([[-40, 0], [0, 0]]), road([[0, 0], [40, 10]]), road([[0, 0], [0, -40]]), road([[0, 0], [-10, 30]], { cls: 'footway', path: true, width: 2 })] }), [], slope);
-    const roadZ: number[] = [], footZ: number[] = [];
+    expect(sc.stats.junctions).toBe(1);
+    const footZ: number[] = [];
     for (let i = 0; i < sc.streets.pos.length; i += 3) {
       const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
-      const d = Math.hypot(x, y);
-      // the asphalt's corners at the node: 3 m (a road) and 1 m (the footway) from it, level across
-      if (z > 100 && Math.abs(d - 3) < 0.05) roadZ.push(z);
-      if (z > 100 && Math.abs(d - 1) < 0.05) footZ.push(z);
+      if (z > 100 && Math.abs(Math.hypot(x, y) - 1) < 0.05) footZ.push(z);
     }
-    expect(roadZ.length).toBeGreaterThan(6);
-    roadZ.forEach((z) => expect(z).toBeGreaterThan(100 + ROAD_TOP - 0.06 - 1e-3));
-    roadZ.forEach((z) => expect(z).toBeLessThan(100 + ROAD_TOP + 1e-3));
-    expect(footZ.length).toBeGreaterThan(0);
-    footZ.forEach((z) => expect(z).toBeCloseTo(100 + PATH_TOP, 4));
+    expect(footZ.some((z) => Math.abs(z - (100 + PATH_TOP)) < 1e-4)).toBe(true);
+  });
+  it('lays no centre line across a junction', () => {
+    const roads = [road([[-60, 0], [0, 0]]), road([[0, 0], [60, 0]]), road([[0, 0], [0, 60]])];
+    const marks = [{ line: [ll(-60, 0), ll(60, 0)], mid: 'a' as const, level: 0, bridge: false }];
+    const sc = sceneOf(net({ roads, marks }));
+    const near: number[] = [], far: number[] = [];
+    for (let i = 0; i < sc.streets.pos.length; i += 3) {
+      const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
+      // paint lies 3 cm over the asphalt, on the axis
+      if (Math.abs(Math.abs(y) - 0.09) > 0.01 || Math.abs(z - (100 + ROAD_TOP + 0.03)) > 1e-3) continue;
+      (Math.abs(x) < 2.5 ? near : far).push(x);
+    }
+    expect(near).toHaveLength(0);
+    expect(far.length).toBeGreaterThan(0);
   });
 });
 

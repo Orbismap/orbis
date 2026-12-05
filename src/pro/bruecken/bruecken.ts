@@ -252,7 +252,7 @@ export class BrueckenPart implements StagePart {
     const l = this.last;
     return {
       bridges: this.items.filter((b) => !b.tunnel).length, tunnels: this.items.filter((b) => b.tunnel).length, bridgeTriangles: this.triangles,
-      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.streets ?? 0, lines: l.lines ?? 0, stairs: l.stairs ?? 0,
+      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.streets ?? 0, junctions: l.junctions ?? 0, lines: l.lines ?? 0, stairs: l.stairs ?? 0,
       builds: this.builds, msBridges: l.msBridges ?? 0, msStreets: l.msStreets ?? 0, msAssemble: l.msAssemble ?? 0, msTotal: l.msTotal ?? 0,
     };
   }
