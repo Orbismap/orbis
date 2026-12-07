@@ -91,7 +91,7 @@ export function roadSignature(roads: readonly RawRoad[]): string {
 }
 
 type Pt = [number, number];
-type NetOut = { roads: RoadFC; marks: MarkFC; arrows: { features: { geometry: { coordinates: number[] }; properties: { rot: number; lv: number; br: number } }[] }; zebras: { features: { geometry: { coordinates: number[][][][] }; properties: { lv: number; br: number } }[] } };
+type NetOut = { roads: RoadFC; marks: MarkFC; arrows: { features: { geometry: { coordinates: number[] }; properties: { rot: number; lv: number; br: number; k?: string } }[] }; zebras: { features: { geometry: { coordinates: number[][][][] }; properties: { lv: number; br: number } }[] } };
 
 /**
  * The street network as the 3D stage takes it: what of it lies in `box` (a line that touches it is taken whole), below ground left out (a tunnel
@@ -113,7 +113,7 @@ export function roadNetSample(net: NetOut, box: Box, id: string, hints: readonly
     marks: net.marks.features.filter((f) => f.properties.lv >= 0 && f.properties.mid && f.geometry.coordinates.some(inBox)).map((f) => ({
       line: f.geometry.coordinates.map(pt), mid: f.properties.mid as 'a' | 'b' | 'c' | 'd' | 's', level: f.properties.lv, bridge: f.properties.br === 1,
     })),
-    arrows: net.arrows.features.filter((f) => f.properties.lv >= 0 && inBox(f.geometry.coordinates)).map((f) => ({ at: pt(f.geometry.coordinates), rot: f.properties.rot, level: f.properties.lv, bridge: f.properties.br === 1 })),
+    arrows: net.arrows.features.filter((f) => f.properties.lv >= 0 && inBox(f.geometry.coordinates)).map((f) => ({ at: pt(f.geometry.coordinates), rot: f.properties.rot, level: f.properties.lv, bridge: f.properties.br === 1, ...(f.properties.k ? { kind: f.properties.k } : {}) })),
     zebras: net.zebras.features.filter((f) => f.properties.lv >= 0 && f.geometry.coordinates.some((poly) => poly[0]!.some(inBox))).map((f) => ({
       stripes: f.geometry.coordinates.map((poly) => poly[0]!.slice(0, 4).map(pt)), level: f.properties.lv, bridge: f.properties.br === 1,
     })),
@@ -260,7 +260,7 @@ export default defineLayer({
     add('oneway', {
       source: arrowPts, type: 'symbol', minzoom: ARROW_FROM,
       layout: {
-        'icon-image': arrowId('s'), 'icon-rotate': ['get', 'rot'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'icon-image': ['concat', arrowId(''), ['coalesce', ['get', 'k'], 's']] as unknown as string, 'icon-rotate': ['get', 'rot'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
         'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map',
         'icon-size': arrowSize(k),
       },

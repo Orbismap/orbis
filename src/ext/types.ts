@@ -245,8 +245,8 @@ export interface RoadNetSample {
   roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd' | 's'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
   /** centre lines, already cut at junctions, crossings and arrows */
   marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd' | 's'; level: number; bridge: boolean }[];
-  /** oneway arrows: `rot` in degrees clockwise from north */
-  arrows: { at: [number, number]; rot: number; level: number; bridge: boolean }[];
+  /** lane arrows: `rot` in degrees clockwise from north; `kind` the directions ('s' straight on, 'l', 'r', 'ls', 'sr', 'lr', 'lsr'; none: 's') */
+  arrows: { at: [number, number]; rot: number; level: number; bridge: boolean; kind?: string }[];
   /** zebra crossings: the stripes, each a ring of four corners */
   zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
 }

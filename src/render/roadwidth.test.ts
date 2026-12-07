@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { localFrame, offsetLine } from './roadgeom';
 import { buildRoadNet } from './roadnet';
-import { hintMatcher, laneLines, measure, type RoadHint } from './roadwidth';
+import { arrowKind, hintMatcher, laneLines, measure, type RoadHint } from './roadwidth';
 
 const hint = (o: Partial<RoadHint> = {}): RoadHint => ({ highway: 'secondary', line: [[13.4, 52.5], [13.402, 52.5]], ...o });
 
@@ -92,5 +92,48 @@ describe('lane lines', () => {
     const way = (o: Partial<RoadHint>) => hint({ lanes: 3, lanesF: 2, lanesB: 1, width: 10, parkL: 'lane', parkR: 'no', ...o });
     expect(hintMatcher([way({})], fr.to)(line, 'secondary', 10.5)).toMatchObject({ split: [2, 1], shift: -1.1 });
     expect(hintMatcher([way({ line: [[13.402, 52.5], [13.4, 52.5]] })], fr.to)(line, 'secondary', 10.5)).toMatchObject({ split: [1, 2], shift: 1.1 });
+  });
+});
+
+describe('turn arrows', () => {
+  it('names the arrow of a lane as the icons are named', () => {
+    expect(['left', 'through', 'through;right', 'slight_left;through', 'left;right', 'none', '', 'merge_to_left', 'left;through;right'].map(arrowKind))
+      .toEqual(['l', 's', 'sr', 'ls', 'lr', '', '', '', 'lsr']);
+  });
+  // an eastward oneway street of three lanes ending at a crossing street, the way mapped with what its lanes do
+  const street = { cls: 'secondary', oneway: 1, level: 0, coords: [[13.4, 52.50001], [13.402, 52.50001]] };
+  const cross = { cls: 'secondary', oneway: 0, level: 0, coords: [[13.402, 52.4995], [13.402, 52.5005]] };
+  const way = (o: Partial<RoadHint> = {}) => hint({ lanes: 3, width: 10, oneway: 1, turn: 'left|through|through;right', ...o });
+  const turns = (net: ReturnType<typeof buildRoadNet>) => net.arrows.features.filter((f) => f.properties.k).map((f) => ({ k: f.properties.k, x: f.geometry.coordinates[0]!, y: f.geometry.coordinates[1]! }));
+  it('puts one in each lane before the junction, left to right as the driver sees them', () => {
+    const t = turns(buildRoadNet([street, cross], 13.401, 52.5, [way()]));
+    expect(t.map((a) => a.k)).toEqual(['l', 'sr']); // the middle lane's straight arrow has no key
+    const fr = localFrame(13.401, 52.5);
+    const [l, sr] = t.map((a) => fr.to([a.x, a.y]));
+    expect(l![1]).toBeGreaterThan(sr![1]); // going east, left is north
+    expect(fr.to([13.402, 52.5])[0] - l![0]).toBeGreaterThan(6); // before the crossing street, not on it
+    expect(fr.to([13.402, 52.5])[0] - l![0]).toBeLessThan(20);
+  });
+  it('reads them from a way drawn the other way round; the lanes are those turn:lanes names, not too narrow', () => {
+    const back = way({ oneway: -1, line: [[13.402, 52.5], [13.4, 52.5]] });
+    expect(turns(buildRoadNet([street, cross], 13.401, 52.5, [back])).map((a) => a.k)).toEqual(['l', 'sr']);
+    // a turning lane opens up before the junction: two lanes there on a street of three, the arrows across the two
+    expect(turns(buildRoadNet([street, cross], 13.401, 52.5, [way({ turn: 'left|through' })])).map((a) => a.k)).toEqual(['l']);
+    // only the last stretch before the junction is mapped with its lanes: enough for the arrows
+    expect(turns(buildRoadNet([street, cross], 13.401, 52.5, [way({ line: [[13.4016, 52.5], [13.402, 52.5]] })])).map((a) => a.k)).toEqual(['l', 'sr']);
+    // a zebra crossing just before the junction: the arrows stand behind it
+    const ahead = turns(buildRoadNet([street, cross], 13.401, 52.5, [way()]))[0]!;
+    const zebraX = ahead.x; // right where the arrows would stand
+    const foot = { cls: 'foot', oneway: 0, level: 0, coords: [[zebraX, 52.4997], [zebraX, 52.5003]] };
+    const withZebra = buildRoadNet([street, cross, foot], 13.401, 52.5, [way()]);
+    expect(withZebra.zebras.features.length).toBe(1);
+    const behind = turns(withZebra);
+    expect(behind.map((a) => a.k)).toEqual(['l', 'sr']);
+    const fr = localFrame(13.401, 52.5);
+    expect(fr.to([zebraX, 52.5])[0] - fr.to([behind[0]!.x, behind[0]!.y])[0]).toBeGreaterThan(3);
+    // three lanes on 5 m: no room for them
+    expect(turns(buildRoadNet([street, cross], 13.401, 52.5, [way({ width: 5, turn: 'left|through|right' })]))).toEqual([]);
+    // no junction at the end: no turn arrows
+    expect(turns(buildRoadNet([street], 13.401, 52.5, [way()]))).toEqual([]);
   });
 });

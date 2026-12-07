@@ -4,6 +4,7 @@
 // (a ramp up to a bridge end, or the deck itself) where it runs along one (`LiftIndex`): a street is built whole, along its way, and meets the next at the same height.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
 import type { StepHints } from '../../ext/types';
+import { arrowStrokes, HEAD_AHEAD, HEAD_BACK, HEAD_HALF, ICON_PX_PER_M, STROKE_W } from './arrows';
 import { densify, MID_PATTERN, MID_W, sideNormals, Soup, type Mid, type Palette, type Rgb, type XY } from './deck';
 
 /** the top of a road's asphalt over the ground (as a bridge deck rests on it: profile.ts LIFT_M) and of a footway's (lower: a road crossing it lies on top; the foot of a flight of steps stands this high) */
@@ -259,14 +260,38 @@ const ARROW: [number, number][][] = [
   [[-0.55, 0.4], [0.55, 0.4], [0, 1.6]],
 ];
 
-/** A oneway arrow painted on the surface at `at`, heading `rot` degrees clockwise from north. */
-export function buildArrow(out: Soup, at: XY, rot: number, topAt: (x: number, y: number) => number, C: Palette): void {
+/**
+ * A lane arrow painted on the surface at `at`, heading `rot` degrees clockwise from north. `kind`: the directions of the lane as the icons of the
+ * map have them (`render/roadicons.ts`: 's' straight on, 'l', 'r', 'ls', 'sr', 'lr', 'lsr'), drawn from the same strokes.
+ */
+export function buildArrow(out: Soup, at: XY, rot: number, topAt: (x: number, y: number) => number, C: Palette, kind = 's'): void {
   const a = (rot * Math.PI) / 180;
   const fx = Math.sin(a), fy = Math.cos(a);
-  const P = ([u, v]: [number, number]) => { const x = at[0] + fy * u + fx * v, y = at[1] - fx * u + fy * v; return [x, y, topAt(x, y) + PAINT]; };
-  const [shaft, head] = ARROW as [[number, number][], [number, number][]];
-  out.quad(P(shaft[0]!), P(shaft[1]!), P(shaft[2]!), P(shaft[3]!), C.mark, UP);
-  out.tri(P(head[0]!), P(head[1]!), P(head[2]!), C.mark, UP);
+  const P = ([u, v]: readonly number[]) => { const x = at[0] + fy * u! + fx * v!, y = at[1] - fx * u! + fy * v!; return [x, y, topAt(x, y) + PAINT]; };
+  if (kind === 's') {
+    const [shaft, head] = ARROW as [[number, number][], [number, number][]];
+    out.quad(P(shaft[0]!), P(shaft[1]!), P(shaft[2]!), P(shaft[3]!), C.mark, UP);
+    out.tri(P(head[0]!), P(head[1]!), P(head[2]!), C.mark, UP);
+    return;
+  }
+  // the icon's pixels (y down, 64 px) in metres (u right, v ahead)
+  const m = ([x, y]: readonly number[]): XY => [(x! - 32) / ICON_PX_PER_M, (32 - y!) / ICON_PX_PER_M];
+  const half = STROKE_W / 2 / ICON_PX_PER_M;
+  for (const { from, to, ctrl } of arrowStrokes(kind)) {
+    const pts: XY[] = ctrl
+      ? Array.from({ length: 9 }, (_, k) => { const t = k / 8, s0 = (1 - t) * (1 - t), s1 = 2 * t * (1 - t), s2 = t * t; return m([s0 * from[0] + s1 * ctrl[0] + s2 * to[0], s0 * from[1] + s1 * ctrl[1] + s2 * to[1]]); })
+      : [m(from), m(to)];
+    for (let k = 1; k < pts.length; k++) {
+      const p = pts[k - 1]!, q = pts[k]!, l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      const n: XY = [-(q[1] - p[1]) / l * half, (q[0] - p[0]) / l * half];
+      out.quad(P([p[0] - n[0], p[1] - n[1]]), P([p[0] + n[0], p[1] + n[1]]), P([q[0] + n[0], q[1] + n[1]]), P([q[0] - n[0], q[1] - n[1]]), C.mark, UP);
+    }
+    const end = pts[pts.length - 1]!, before = m(ctrl ?? from);
+    const l = Math.hypot(end[0] - before[0], end[1] - before[1]) || 1, d: XY = [(end[0] - before[0]) / l, (end[1] - before[1]) / l];
+    const ahead = HEAD_AHEAD / ICON_PX_PER_M, back = HEAD_BACK / ICON_PX_PER_M, side = HEAD_HALF / ICON_PX_PER_M;
+    const b: XY = [end[0] - d[0] * back, end[1] - d[1] * back];
+    out.tri(P([b[0] + d[1] * side, b[1] - d[0] * side]), P([b[0] - d[1] * side, b[1] + d[0] * side]), P([end[0] + d[0] * ahead, end[1] + d[1] * ahead]), C.mark, UP);
+  }
 }
 
 /** The stripes of a zebra crossing (each four corners) painted on the surface (`topAt`: its height at a place). */

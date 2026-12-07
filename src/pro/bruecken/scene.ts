@@ -734,7 +734,7 @@ function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], rampPieces
   for (const a of net.arrows) {
     const lv = levelOf(a);
     const at = toLocal(a.at);
-    if (lv >= 0 && (lv === 0 || built(lv)(at[0], at[1]))) buildArrow(out, at, a.rot, paintAt(lv), pal);
+    if (lv >= 0 && (lv === 0 || built(lv)(at[0], at[1]))) buildArrow(out, at, a.rot, paintAt(lv), pal, a.kind);
   }
   for (const zb of net.zebras) {
     const lv = levelOf(zb);

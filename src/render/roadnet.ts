@@ -2,7 +2,7 @@
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
 import { widthsBeside } from './roadbeside';
-import { hintMatcher, laneLines, type Measured, type RoadHint } from './roadwidth';
+import { hintMatcher, laneLines, turnsBefore, type Measured, type RoadHint } from './roadwidth';
 import { ROAD_COLOURS } from './roadcolours';
 import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
 import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
@@ -67,6 +67,12 @@ export const KERB_GROUND = ROAD_COLOURS.dark.kerb, KERB_BRIDGE = ROAD_COLOURS.da
 const TAPER = 14;
 /** a street's end lies this close to a bridge's (m) when it runs onto it; its width may differ from the deck's by BRIDGE_STEP_M at most */
 const BRIDGE_END_M = 3, BRIDGE_STEP_M = 1.5;
+/** a turn arrow's middle lies this far before the junction its lane leads to (m): the arrow is 3.2 m long */
+const TURN_GAP_M = 6;
+/** junction zones along a line this close together (m) are one junction (a dual carriageway crossed: its two halves) */
+const ONE_JUNCTION_M = 15;
+/** turn arrows are left out where their lanes would come out narrower than this (m) */
+const TURN_LANE_MIN_M = 2;
 const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 export const lerpColour = (a: string, b: string, t: number) => `#${hex(a).map((v, i) => Math.round(v + (hex(b)[i]! - v) * t).toString(16).padStart(2, '0')).join('')}`;
 const Q = 0.3;
@@ -116,7 +122,7 @@ export function mergeChains(runs: Run[]): Run[] {
   return lines.filter((l): l is Run => !!l);
 }
 
-export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: readonly RoadHint[] = []): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
+export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: readonly RoadHint[] = []): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number; k?: string }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
   const fr = localFrame(lon0, lat0);
   // tiles overlap in their buffers: each keeps what lies in its own square (`roadtiles.ts`), the halves meet again at the border
   const squares = ownSquares(raw.flatMap((r) => (r.tile ? [r.tile] : [])));
@@ -242,25 +248,73 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: 
     addZone(roadList[c.road]!.i, c.roadS - along, c.roadS + along);
     zebras.push({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: stripes.map((p) => [[...p, p[0]!].map(fr.from)]) }, properties: { lv: road.r.level, mid: fr.from(c.p), br: road.r.bridge ? 1 : 0 } });
   }
-  // Oneway arrows, placed here (not by the renderer) so that they only appear where there is space: not at junctions,
-  // not on a crossing; and the dashes of a centre line stop around them.
-  const arrows: Feature<Point, { rot: number; lv: number; br: number }>[] = [];
+  // Lane arrows, placed here (not by the renderer) so that they only appear where there is space: not at junctions, not on a crossing; and
+  // the dashes of a centre line stop around a oneway arrow in the middle of the street.
+  const arrows: Feature<Point, { rot: number; lv: number; br: number; k?: string }>[] = [];
   const ARROW_CLASSES = new Set(['primary', 'secondary', 'tertiary', 'minor']);
   const clear = (i: number, s: number, r: number) => !(zonesAll.get(i) ?? []).some(([a, b]) => a < s + r && b > s - r);
+  /** an arrow at arc length `s` of line `i`, `o` metres left of its middle, pointing along the line (or back against it) */
+  const arrowAt = (i: number, s: number, o: number, back: boolean, k?: string) => {
+    const { r, pts } = lines[i]!;
+    const at = pointAlong(pts, s);
+    if (!at) return;
+    const b = (at.bearing * Math.PI) / 180, left: XY = [-Math.cos(b), Math.sin(b)];
+    const props = { rot: Math.round((at.bearing + (back ? 180 : 0)) % 360), lv: r.level, br: r.bridge ? 1 : 0, ...(k && k !== 's' ? { k } : {}) };
+    arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from([at.p[0] + left[0] * o, at.p[1] + left[1] * o]) }, properties: props });
+  };
+  // Turn arrows from `turn:lanes`, one in each lane a little before the junction the lanes lead to. The lanes there are often more than along
+  // the rest of the street (a turning lane opens up): the lanes are those `turn:lanes` names, across the carriageway (a oneway street) or across
+  // its half on the right; the lane lines are used where they are as many.
+  const turnsAt = new Map<number, number[]>();
+  const junctionsOf = new Map<number, [number, number][]>();
+  // the zones of one junction overlap (one for each street that meets it), and a dual carriageway is crossed twice a few metres apart: one stretch each
+  for (const [k, z] of roadZones) {
+    const merged: [number, number][] = [];
+    for (const [a, b] of [...z].sort((x, y) => x[0] - y[0])) {
+      const last = merged[merged.length - 1];
+      if (last && a <= last[1] + ONE_JUNCTION_M) last[1] = Math.max(last[1], b); else merged.push([a, b]);
+    }
+    junctionsOf.set(roadIdx[k]!, merged);
+  }
+  lines.forEach(({ r, pts, spec, m }, i) => {
+    if (!m?.turns || r.level < 0 || PATH_CLASSES.includes(r.cls)) return;
+    const lay = lanes[i];
+    const total = lineLength(pts);
+    // the lanes along the line are the rightmost of its middles, left to right as they are; the others, seen by the driver going back along
+    // the line, run from its right to its left
+    const along = lay ? lay.centres.slice(lay.centres.length - lay.along) : [], against = lay ? lay.centres.slice(0, lay.centres.length - lay.along).reverse() : [];
+    for (const [a, b] of junctionsOf.get(i) ?? []) {
+      for (const back of [false, true]) {
+        if (back ? r.oneway > 0 : r.oneway < 0) continue;
+        const list = turnsBefore(m.turns, [a, b], !back);
+        if (!list?.some((k) => k)) continue;
+        // where nothing is in the way: a zebra crossing just before the junction has the arrows behind it
+        let s = NaN;
+        for (let d = TURN_GAP_M; d <= TURN_GAP_M + 20 && Number.isNaN(s); d += 2) {
+          const at = back ? b + d : a - d;
+          if (at >= 3 && at <= total - 3 && clear(i, at, 2)) s = at;
+        }
+        if (Number.isNaN(s)) continue;
+        const mine = back ? against : along;
+        const n = list.length, side = r.oneway !== 0 ? spec.w : spec.w / 2, lane = side / n;
+        if (mine.length !== n && lane < TURN_LANE_MIN_M) continue;
+        // left of the line's middle: the lanes from the driver's left; going back along the line, its left is the driver's right
+        const across = (j: number) => (r.oneway !== 0 ? side / 2 - (j + 0.5) * lane : -(j + 0.5) * lane) * (back ? -1 : 1);
+        list.forEach((k, j) => { if (k) arrowAt(i, s, mine.length === n ? mine[j]! : across(j), back, k); });
+        turnsAt.set(i, [...(turnsAt.get(i) ?? []), s]);
+      }
+    }
+  });
+  // Oneway arrows along the street, out of the way of the turn arrows; one in each lane where they are known
   lines.forEach(({ r, pts }, i) => {
     if (r.oneway === 0 || r.level < 0 || !ARROW_CLASSES.has(r.cls)) return;
     const total = lineLength(pts);
     for (let s = Math.min(18, total / 2); s < total - 6; s += 36) {
-      if (!clear(i, s, 2.6)) continue;
-      const at = pointAlong(pts, s);
-      if (!at) continue;
-      const rot = Math.round((at.bearing + (r.oneway < 0 ? 180 : 0)) % 360);
-      const props = { rot, lv: r.level, br: r.bridge ? 1 : 0 };
-      // one in the middle of each lane where they are known: the lines between them run on beside the arrows
+      if (!clear(i, s, 2.6) || (turnsAt.get(i) ?? []).some((t) => Math.abs(t - s) < 12)) continue;
       const lay = lanes[i];
+      // the lines between the lanes run on beside the arrows; a centre line stops around one in the middle
       if (!lay) addZone(i, s - 2.4, s + 2.4);
-      const b = (at.bearing * Math.PI) / 180, left: XY = [-Math.cos(b), Math.sin(b)];
-      for (const o of lay?.centres ?? [0]) arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from([at.p[0] + left[0] * o, at.p[1] + left[1] * o]) }, properties: props });
+      for (const o of lay?.centres ?? [0]) arrowAt(i, s, o, r.oneway < 0);
     }
   });
   const marks: Feature<LineString, { mid: Mid; lv: number; br: number }>[] = [];

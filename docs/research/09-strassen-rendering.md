@@ -64,6 +64,9 @@ gefüllt ist, wurde nicht geprüft. Ein Spurfeld wurde nicht gefunden.
    Spurlinien erledigt am 07.12.2026 (`laneLines` in `render/roadwidth.ts`): Linien zwischen allen Spuren, Mittellinie zwischen
    `lanes:forward`/`backward` (Rechtsverkehr), Spurbereich neben Park- und Radstreifen; Einbahnpfeile je Spur. Ohne Aufteilung bei ungerader
    Spurzahl, oder bei Spuren unter 2,3 m, bleibt es bei der Mittellinie. Ab drei Spuren ist die Mittellinie durchgezogen (`mid: 's'`).
+   Abbiegepfeile aus `turn:lanes` (`turnsBefore` in `render/roadwidth.ts`, gesetzt in `roadnet.ts`): vor jeder Kreuzung entlang einer Linie, je
+   Spur, die Spurzahl aus `turn:lanes` (Abbiegestreifen öffnen sich oft erst vor der Kreuzung); hinter einem Zebrastreifen, wenn er im Weg ist.
+   Pfeilform einmal für Karte und 3D (`render/roadicons.ts`, Kopie in `pro/bruecken/arrows.ts`, gleich gehalten von `ext/arrows.both.test.ts`).
 
 Nicht empfohlen: osm2streets als Ganzes im Browser. Es braucht rohe OSM-Daten je Ausschnitt (Overpass) und würde unseren Netz- und
 Höhenbau doppeln.
