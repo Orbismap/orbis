@@ -528,8 +528,9 @@ export default defineLayer({
         const cls = roadClass(p);
         if (!cls) continue;
         const g = f.geometry;
+        const { _z, _x, _y } = f as unknown as { _z: number; _x: number; _y: number };
         const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-        for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords, bridge: p.brunnel === 'bridge' });
+        for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords, bridge: p.brunnel === 'bridge', tile: [_z, _x, _y] });
       }
       const signature = roadSignature(raw);
       if (signature === madeOf) { seq++; built = area; send(); return; } // an answer still on its way is for other roads: dropped

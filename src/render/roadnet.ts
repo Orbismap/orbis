@@ -2,11 +2,12 @@
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
 import { ROAD_COLOURS } from './roadcolours';
+import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
 import { cutLine, junctionZones, localFrame, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
 /** bridge: a `brunnel=bridge` way (not just a raised `layer`): Orbis Pro stands a 3D deck on it, which carries the surface and the markings, so the flat ones leave out `br` features */
-export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][]; bridge?: boolean }
+export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][]; bridge?: boolean; /** the tile it came from: only what lies in its square counts */ tile?: TileId }
 /** mid: dash pattern of the centre line ('' none): a/b/c/d are rising dash lengths */
 export type Mid = '' | 'a' | 'b' | 'c' | 'd';
 /** pth: 1 for footways and cycle ways (no kerb) */
@@ -109,15 +110,28 @@ export function mergeChains(runs: Run[]): Run[] {
 
 export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
   const fr = localFrame(lon0, lat0);
-  // tiles overlap in their buffers: the same segment can arrive twice, so lines are cut where a segment was already seen
-  const seen = new Set<string>();
-  const runs: { r: RawRoad; pts: XY[]; spec: ReturnType<typeof roadSpec> }[] = [];
+  // tiles overlap in their buffers: each keeps what lies in its own square (`roadtiles.ts`), the halves meet again at the border
+  const squares = ownSquares(raw.flatMap((r) => (r.tile ? [r.tile] : [])));
+  const pieces: { r: RawRoad; pts: XY[] }[] = [];
+  const seams: Parameters<typeof closeSeams>[0][number][] = [];
   for (const r of raw) {
     if (!SPEC[r.cls] || r.coords.length < 2) continue;
-    const pts = r.coords.map((c) => fr.to(c));
+    for (const part of r.tile ? clipToSquares(r.coords, squares(r.tile)) : [{ line: r.coords as XY[], cut: [] as XY[] }]) {
+      const pts = part.line.map((c) => fr.to(c));
+      const kind = `${r.cls}|${r.level}|${r.bridge ? 1 : 0}|${r.oneway}`;
+      if (part.cut.includes(part.line[0]!)) seams.push({ line: pts, at: 'first', kind });
+      if (part.cut.includes(part.line[part.line.length - 1]!)) seams.push({ line: pts, at: 'last', kind });
+      pieces.push({ r, pts });
+    }
+  }
+  closeSeams(seams);
+  // a tile can still arrive twice (the same data at another overzoom): lines are cut where a segment was already seen
+  const seen = new Set<string>();
+  const runs: { r: RawRoad; pts: XY[]; spec: ReturnType<typeof roadSpec> }[] = [];
+  for (const { r, pts } of pieces) {
     const spec = roadSpec(r.cls, r.oneway);
     let run: XY[] = [pts[0]!];
-    const flush = () => { if (run.length >= 2) runs.push({ r, pts: run, spec }); };
+    const flush = () => { if (run.length >= 2 && lineLength(run) > 0.01) runs.push({ r, pts: run, spec }); };
     for (let i = 1; i < pts.length; i++) {
       const k = key(pts[i - 1]!, pts[i]!, r.cls);
       if (seen.has(k)) { flush(); run = [pts[i]!]; continue; }

@@ -12,6 +12,29 @@ export const localFrame = (lon0: number, lat0: number) => {
   };
 };
 
+/** The parts of a line inside a box; `open` names the ends where a part was cut off (the line goes on there). */
+export function clipLine(line: readonly XY[], box: readonly [number, number, number, number]): { line: XY[]; open: XY[] }[] {
+  const out: { line: XY[]; open: XY[] }[] = [];
+  let part: { line: XY[]; open: XY[] } | null = null;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]!, b = line[i]!, d: XY = [b[0] - a[0], b[1] - a[1]];
+    // Liang-Barsky
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-d[0], a[0] - box[0]], [d[0], box[2] - a[0]], [-d[1], a[1] - box[1]], [d[1], box[3] - a[1]]] as const) {
+      if (p === 0) { if (q < 0) t1 = -1; }
+      else if (p < 0) t0 = Math.max(t0, q / p);
+      else t1 = Math.min(t1, q / p);
+    }
+    if (t0 >= t1) { part = null; continue; }
+    const from: XY = t0 > 0 ? [a[0] + d[0] * t0, a[1] + d[1] * t0] : a;
+    const to: XY = t1 < 1 ? [a[0] + d[0] * t1, a[1] + d[1] * t1] : b;
+    if (!part || t0 > 0) out.push((part = { line: [from], open: t0 > 0 ? [from] : [] }));
+    part.line.push(to);
+    if (t1 < 1) { part.open.push(to); part = null; }
+  }
+  return out;
+}
+
 const len = (a: XY, b: XY) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const lerp = (a: XY, b: XY, t: number): XY => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
