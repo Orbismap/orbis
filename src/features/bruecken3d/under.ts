@@ -17,6 +17,8 @@ export type WaterArea = readonly (readonly LngLat[])[];
 export const CLEARANCE = { road: 4.7, rail: 6.2, path: 2.6, river: 5, stream: 1.8 } as const;
 /** half the length of the stretch over a crossed line that needs the headroom (m): the width of a road and a margin */
 const CROSS_HALF_M = 6;
+/** nothing passes under a bridge this close to an end that rests on the ground (m): what crosses there is the road going on, a hair out of place in the tiles */
+const END_CROSS_M = 2.5;
 
 /**
  * Headroom over open water by the length of the water under the bridge (m → m). Ships pass under the long ones: a canal bridge is a few
@@ -169,7 +171,8 @@ export function bridgeNeeds(pieces: readonly NeedPiece[], under: LineIndex | nul
     const len = s[s.length - 1]!;
     lengths.set(p.id, len);
     const needs: Need[] = [];
-    if (under) for (const c of under.crossings(p.line)) needs.push({ from: Math.max(0, c.s - CROSS_HALF_M), to: Math.min(len, c.s + CROSS_HALF_M), clr: c.clr, on: c.water ? 'water' : 'line' });
+    const atAbutment = (at: number) => (at < END_CROSS_M && !p.joins[0]?.length) || (len - at < END_CROSS_M && !p.joins[1]?.length);
+    if (under) for (const c of under.crossings(p.line)) if (!atAbutment(c.s)) needs.push({ from: Math.max(0, c.s - CROSS_HALF_M), to: Math.min(len, c.s + CROSS_HALF_M), clr: c.clr, on: c.water ? 'water' : 'line' });
     out.set(p.id, needs);
     if (water) wet.set(p.id, wetStretches(p.line, water, kx, ky));
   }

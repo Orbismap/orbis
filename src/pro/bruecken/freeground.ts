@@ -17,6 +17,31 @@ export const MARGINS_M: readonly number[] = [6, 10, 14, 20];
 /** at a grounded end the bridge-free ground returns to the ground itself over this long (m) */
 export const END_FADE_M = 12;
 
+/** the road beyond an end is read this far out (m) and twice as far; an end more than this under it stands at an edge (m); raised this far in from it (m) */
+const BEYOND_M = 8;
+const EDGE_STEP_M = 0.5;
+const EDGE_REACH_M = 10;
+
+/**
+ * The ground on a piece's line with its grounded ends taken from the road beyond them. A bridge's end sits on a quay wall or an abutment, which the model
+ * smears into a slope down to the water: read there, the deck would come to rest metres under the street it carries. The road beyond, carried on to the end,
+ * says how high that is; a street that only climbs or falls toward the bridge gives the end's own height and changes nothing.
+ */
+export function endsFromRoad(p: readonly XY[], s: readonly number[], centre: readonly number[], ground: (x: number, y: number) => number, grounded: readonly [boolean, boolean]): number[] {
+  const out = centre.slice();
+  const n = p.length, total = s[n - 1] ?? 0;
+  for (const end of [0, 1] as const) {
+    if (!grounded[end] || n < 2) continue;
+    const at = p[end === 0 ? 0 : n - 1]!, from = p[end === 0 ? 1 : n - 2]!;
+    const l = Math.hypot(at[0] - from[0], at[1] - from[1]) || 1;
+    const [near, far] = [1, 2].map((k) => ground(at[0] + ((at[0] - from[0]) / l) * BEYOND_M * k, at[1] + ((at[1] - from[1]) / l) * BEYOND_M * k)) as [number, number];
+    const road = Math.min(near, 2 * near - far);
+    if (!(road - centre[end === 0 ? 0 : n - 1]! > EDGE_STEP_M)) continue;
+    for (let i = 0; i < n; i++) if ((end === 0 ? s[i]! : total - s[i]!) <= EDGE_REACH_M) out[i] = Math.max(out[i]!, road);
+  }
+  return out;
+}
+
 const smooth = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
 
 /**

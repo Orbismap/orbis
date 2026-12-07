@@ -54,6 +54,12 @@ describe('bridgeNeeds', () => {
     expect(needs[0]!.to).toBeGreaterThan(50);
     expect(needs[0]!.clr).toBe(CLEARANCE.road);
   });
+  it('asks for none over the road that goes on at an abutment, a hair inside the end', () => {
+    const under = new LineIndex([{ line: [at(99.7, -5), at(100.1, 5)], clr: CLEARANCE.road }], kx, ky);
+    expect(bridgeNeeds([{ id: 'a', line: [at(0), at(100)], joins: [[], []] }], under, null, kx, ky).get('a')).toHaveLength(0);
+    // where the bridge goes on in another piece, a road may well pass under the joint
+    expect(bridgeNeeds([{ id: 'a', line: [at(0), at(100)], joins: [[], [{ id: 'b', end: 0 }]] }], under, null, kx, ky).get('a')).toHaveLength(1);
+  });
   it('counts water that runs on from one piece of a bridge into the next as one stretch', () => {
     const w = waterIndex([water(100, 1700)]);
     const pieces = [

@@ -23,7 +23,7 @@ import type { SceneDebug } from './debug';
 import { shapeStreets } from './streetbeds';
 import { evenOut, levelGround } from './levelground';
 import { buildCutWalls } from './cutwalls';
-import { groundWithoutBridge } from './freeground';
+import { endsFromRoad, groundWithoutBridge } from './freeground';
 import { tunnelProfile, type PortalLevel } from './tunnels';
 
 export const M_PER_DEG = 111_200;
@@ -108,6 +108,8 @@ export interface Piece {
   right: number[];
   wallL: boolean[];
   wallR: boolean[];
+  /** the ends that lie on another deck (`meetingOf`): no abutment there */
+  onDeck?: [boolean, boolean];
   /** the outline of the bridge area it lies in (local metres), or null */
   area?: XY[] | null;
   /** the outline the hint tiles name (`man_made=bridge`, the rings near the piece, local metres): the first rule for the width, before `area` */
@@ -236,7 +238,14 @@ let streetPart: DeckMesh | null = null;
     const deck = buildDeck({ p: pc.p, s: pc.s, top: pc.z, ground: pc.ground, width: b.widthM, kind: b.kind, mid: b.mid, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, piers: stations[k], pierKind: b.kind === 'path' && (pc.wallL.some((w) => !w) || pc.wallR.some((w) => !w)) ? 'road' : b.kind, lines: true, pal: deckPal });
     if (deck) { parts.push(deck); stats.piers += deck.piers; }
     // the bridge out of the terrain: the terrain model holds the deck's ridge, the terrain is lowered under the deck to the ground the solver stands it on
-    if ((pc.ridge ?? 0) >= DIG_MIN_M) unitOf(b).dig(pc.p, pc.ground, Math.max(...pc.left, ...pc.right));
+    if ((pc.ridge ?? 0) >= DIG_MIN_M) {
+      const half = Math.max(...pc.left, ...pc.right);
+      // at an end on another deck the terrain is that deck's: a dig reaching past its end would take the ground from under the ways that go on there
+      const clear = half + DIG_EDGE_M + 3;
+      const total = pc.s[pc.s.length - 1]!;
+      const keep = pc.s.map((at) => (!pc.onDeck?.[0] || at >= clear) && (!pc.onDeck?.[1] || at <= total - clear));
+      unitOf(b).dig(pc.p.filter((_, i) => keep[i]), pc.ground.filter((_, i) => keep[i]), half);
+    }
     if (input.forms && (pc.structure || pc.support)) {
       const form = buildForm({ p: pc.p, s: pc.s, z: pc.z, ground: pc.ground, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, kind: b.kind, stations: stations[k]!, water: b.needs.filter((n) => n.on === 'water'), structure: pc.structure, support: pc.support, pal });
       if (form) { parts.push(form); stats.forms++; }
@@ -246,7 +255,7 @@ let streetPart: DeckMesh | null = null;
       const i = end === 0 ? 0 : pc.p.length - 1;
       const rise = pc.z[i]! - pc.ground[i]!;
       const road = b.approach[end];
-      if (!b.grounded[end]) continue;
+      if (!b.grounded[end] || pc.onDeck?.[end]) continue;
       // the terrain meets the deck's end on a level pad (not where steps climb to it: they reach a deck that stands high)
       const pad = (drop?: number) => {
         const nx = pc.p[end === 0 ? 1 : pc.p.length - 2]!, at = pc.p[i]!;
@@ -300,7 +309,9 @@ let streetPart: DeckMesh | null = null;
       cuttings.set(`${b.id}:${k}`, { at: p, into, half: b.widthM / 2, cutting: portalCut(p, [-into[0], -into[1]], ground) });
     });
   }
-  const debug: SceneDebug | undefined = input.net?.debug ? { streets: [], junctions: [], forks: [], skipped: [] } : undefined;
+  const debug: SceneDebug | undefined = input.net?.debug ? { streets: [], junctions: [], forks: [], skipped: [], decks: [] } : undefined;
+  // what the solver was given and what came of it, one entry per bridge piece
+  if (debug) debug.decks = pieces.map((pc) => ({ id: pc.b.id, kind: pc.b.kind, layer: pc.b.layer, grounded: pc.b.grounded, joins: pc.b.joins.map((j) => j.map((o) => o.id)), needs: pc.b.needs, hints: pc.b.hints && { height: pc.b.hints.height, clearance: pc.b.hints.clearance }, p: pc.p, ground: pc.ground, z: pc.z, ...(pc.onDeck ? { onDeck: pc.onDeck } : {}) }));
   if (input.net) streetPart = buildStreets3d(input.net, pieces, ramps, lifts, toLocal, fromLocal, ground, pal, stats, sink, [...cuttings.values()].map((c) => ({ at: c.at, into: c.into, half: c.half, level: c.cutting.level, z: c.cutting.z })), debug);
   // the walls of every ramp: the road on it is a line of the map, the terrain under it is shaped up to it, the street slabs end at its foot
   for (const r of ramps) {
@@ -639,7 +650,7 @@ function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], rampPieces
   for (const pc of pieces) {
     if (pc.b.kind === 'rail' || pc.z.length !== pc.p.length) continue;
     for (const end of [0, 1] as const) {
-      if (!pc.b.grounded[end] || pc.b.joins[end].length) continue;
+      if (!pc.b.grounded[end] || pc.b.joins[end].length || pc.onDeck?.[end]) continue;
       const i = end === 0 ? 0 : pc.p.length - 1, j = end === 0 ? 1 : pc.p.length - 2;
       const at = pc.p[i]!, from = pc.p[j]!, l = Math.hypot(at[0] - from[0], at[1] - from[1]) || 1;
       // left and right seen outwards: at the start of the line they are swapped
@@ -751,8 +762,11 @@ export function samplePiece(b: BridgeSample, toLocal: (p: readonly [number, numb
   const n = nm.map(([x, y]) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l] as XY; });
   const half = b.widthM / 2;
   // the model contains the bridge itself (a ridge up to the deck): the ground is the ground beside it, `freeground.ts`
-  const centre = steadyGround(p.map(([x, y]) => ground(x, y)), s);
-  const g = steadyGround(groundWithoutBridge(p, n, s, p.map(([x, y]) => ground(x, y)), half, ground, b.grounded), s);
+  const read = p.map(([x, y]) => ground(x, y));
+  const centre = steadyGround(read, s);
+  // an end where the bridge goes on in another piece is no abutment
+  const abutments: [boolean, boolean] = [b.grounded[0] && !b.joins[0].length, b.grounded[1] && !b.joins[1].length];
+  const g = steadyGround(groundWithoutBridge(p, n, s, endsFromRoad(p, s, read, ground, abutments), half, ground, b.grounded), s);
   return {
     ridge: Math.max(0, ...centre.map((c, i) => c - g[i]!)),
     b, p, s, ground: g, n, t: n.map(([x, y]) => [y, -x] as XY), half, thick: THICKNESS[b.kind], z: [],
@@ -771,18 +785,30 @@ export function solvePieces(pieces: Piece[]) {
   pieces.forEach((pc, k) => { for (const j of pc.b.joins.flat()) { const o = index.get(j.id); if (o !== undefined) { const [a, b] = [find(k), find(o)]; if (a !== b) parent[a] = b; } } });
   const runs = new Map<number, number[]>();
   pieces.forEach((_, k) => { const r = find(k); (runs.get(r) ?? runs.set(r, []).get(r)!).push(k); });
-  const order = [...runs.values()].sort((a, b) => Math.max(...a.map((k) => pieces[k]!.b.layer)) - Math.max(...b.map((k) => pieces[k]!.b.layer)));
+  // on one layer, what runs onto another deck comes after it: it takes that deck's height
+  const runsOn = (run: number[]) => run.some((k) => ([0, 1] as const).some((end) => !pieces[k]!.b.joins[end].length
+    && pieces.some((q, o) => find(o) !== find(k) && q.p.some((_, i) => i + 1 < q.p.length && footOn(q, i, pieces[k]!.p[end === 0 ? 0 : pieces[k]!.p.length - 1]!).d < MEET_M))));
+  const order = [...runs.values()]
+    .map((run) => ({ run, layer: Math.max(...run.map((k) => pieces[k]!.b.layer)), on: runsOn(run) ? 1 : 0 }))
+    .sort((a, b) => a.layer - b.layer || a.on - b.on)
+    .map((r) => r.run);
   const solved = new Grid<DeckPoint>(30);
+  const meetings: Meeting[] = [];
   for (const run of order) {
     const input: ProfilePiece[] = run.map((k) => {
       const pc = pieces[k]!;
+      const met = ([0, 1] as const).map((end) => meetingOf(pieces, solved, k, end));
+      for (const m of met) if (m) meetings.push(m);
       return {
+        meets: [met[0]?.z, met[1]?.z],
         id: pc.b.id, kind: pc.b.kind, thick: pc.thick, p: pc.p, s: pc.s, ground: pc.ground, needs: pc.b.needs, grounded: pc.b.grounded, joins: pc.b.joins,
         hint: pc.b.hints && (pc.b.hints.height !== undefined || pc.b.hints.clearance !== undefined) ? { height: pc.b.hints.height, clearance: pc.b.hints.clearance } : undefined,
         below: (i) => {
           const [x, y] = pc.p[i]!;
           let top: number | undefined;
           for (const o of solved.near(x, y, pc.half + 16)) {
+            // nor is one this piece ends on: they meet there
+            if (met.some((m) => m?.onto === o.piece)) continue;
             if (o.layer >= pc.b.layer || Math.hypot(o.x - x, o.y - y) > pc.half + o.half) continue;
             // a deck that runs the same way beside it is its neighbour, not under it (a sidewalk mapped a layer lower than its road)
             if (Math.abs(o.tx * pc.t[i]![0] + o.ty * pc.t[i]![1]) > 0.85) continue;
@@ -798,7 +824,49 @@ export function solvePieces(pieces: Piece[]) {
       pc.z = z.get(pc.b.id) ?? pc.ground.map((g) => g + 0.12);
       pc.p.forEach(([x, y], i) => solved.add({ x, y, z: pc.z[i]!, half: pc.half, layer: pc.b.layer, piece: k, i, tx: pc.t[i]![0], ty: pc.t[i]![1], rail: pc.b.kind === 'rail' }));
     }
-  }    alignCompanions(pieces);
+  }
+  alignCompanions(pieces);
+  meetAgain(pieces, meetings);
+}
+
+/** an end this close to another deck's line lies on it (m) */
+const MEET_M = 1;
+
+/** the end of piece `piece` that lies on the deck of `onto`, at `t` between its points `i` and `i + 1`, where that is `z` high */
+interface Meeting { piece: number; end: 0 | 1; onto: number; i: number; t: number; z: number }
+
+/** how far a place is from segment `i` of a deck's line, and where along it (0 to 1) it comes closest */
+function footOn(q: Piece, i: number, [x, y]: XY): { d: number; t: number } {
+  const a = q.p[i]!, b = q.p[i + 1]!;
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return { d: Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t), t };
+}
+
+/** The deck, among those solved already, that an end of a piece runs onto, if it goes on in no other piece. */
+function meetingOf(pieces: readonly Piece[], solved: Grid<DeckPoint>, k: number, end: 0 | 1): Meeting | undefined {
+  const pc = pieces[k]!;
+  if (pc.b.joins[end].length) return undefined;
+  const at = pc.p[end === 0 ? 0 : pc.p.length - 1]!;
+  let best: (Meeting & { d: number }) | undefined;
+  for (const o of solved.near(at[0], at[1], 20)) {
+    const q = pieces[o.piece]!;
+    if (o.piece === k || o.i + 1 >= q.p.length) continue;
+    const { d, t } = footOn(q, o.i, at);
+    if (d < (best?.d ?? MEET_M)) best = { d, piece: k, end, onto: o.piece, i: o.i, t, z: q.z[o.i]! + (q.z[o.i + 1]! - q.z[o.i]!) * t };
+  }
+  return best;
+}
+
+/** A sidewalk moves to its road's height after the profiles (`alignCompanions`): the ends that lie on it move with it, fading out along their piece. */
+function meetAgain(pieces: readonly Piece[], meetings: readonly Meeting[]) {
+  for (const m of meetings) {
+    const pc = pieces[m.piece]!, q = pieces[m.onto]!;
+    const n = pc.p.length, total = pc.s[n - 1]! || 1;
+    const by = q.z[m.i]! + (q.z[m.i + 1]! - q.z[m.i]!) * m.t - pc.z[m.end === 0 ? 0 : n - 1]!;
+    pc.z = pc.z.map((z, i) => z + by * (m.end === 0 ? 1 - pc.s[i]! / total : pc.s[i]! / total));
+    pc.onDeck = [pc.onDeck?.[0] || m.end === 0, pc.onDeck?.[1] || m.end === 1];
+  }
 }
 
 

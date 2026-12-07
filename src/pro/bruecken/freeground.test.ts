@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeSample } from '../../ext/types';
-import { groundWithoutBridge } from './freeground';
+import { endsFromRoad, groundWithoutBridge } from './freeground';
 import { forgetSolved, localFrame, solveBridges, type GroundAt } from './scene';
 
 // A deck 200 m long along x over a valley, as the elevation model holds it: plateaus at 10 m at both ends, a valley at 0 under the middle, and the deck's own
@@ -83,5 +83,22 @@ describe('the ground without the bridge', () => {
     forgetSolved();
     const b = solveBridges([sample()], [ORIGIN[0] + 0.01, ORIGIN[1] + 0.005], () => shift, false).pieces[0]!;
     expect(b.ground).toEqual(a.ground);
+  });
+});
+
+describe('the ends of a bridge take the height of the road beyond', () => {
+  const p: [number, number][] = Array.from({ length: 11 }, (_, i) => [i * 4, 0]);
+  const s = p.map(([x]) => x);
+  const lift = (ground: (x: number) => number) => endsFromRoad(p, s, p.map(([x]) => ground(x)), (x) => ground(x), [true, true]);
+  it('at a quay wall the model smears into the river: up to the street', () => {
+    // water from x = 6 to 34, the banks at 35, the ends already half way down
+    const bank = (x: number) => (x < -2 || x > 42 ? 35 : x < 6 || x > 34 ? 33 : 27);
+    const z = lift(bank);
+    expect(z[0]).toBe(35);
+    expect(z[10]).toBe(35);
+    expect(z[5]).toBe(27);
+  });
+  it('changes nothing where the street just climbs or falls toward the bridge', () => {
+    for (const grade of [0.08, -0.08]) expect(lift((x) => 100 + grade * x)).toEqual(p.map(([x]) => 100 + grade * x));
   });
 });

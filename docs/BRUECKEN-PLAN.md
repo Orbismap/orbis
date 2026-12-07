@@ -378,3 +378,20 @@ beiden Enden am Boden folgt jetzt dem Gelände, wo es mehr als 30 cm abweicht (`
 
 Zwei Treppen mit kurzem Wegstück dazwischen: an dessen Enden entsteht kein ebenes Podest mehr (die beiden trafen sich mitten im Weg mit einer Stufe von 85 cm,
 eine Weghälfte lag unter der Erde).
+
+## 2026-12-07: Brückenende am Kai zu tief (Paris, 48.8542/2.3448)
+
+Das Höhenmodell verschmiert die Kaimauer zum Wasser. Das Brückenende las 32,5 m statt 34,8 m, die Pads ebneten das Ufer dorthin ein, Straße und Treppen standen
+darüber. Ein aufliegendes Ende nimmt jetzt die Höhe der Straße dahinter (`endsFromRoad`, 8 und 16 m außerhalb, fortgesetzt bis ans Ende), wenn es mehr als
+0,5 m darunter läge. `SOLVER_VERSION` 5; an der Liebknechtbrücke setzen damit auch die Gehwege auf Fahrbahnhöhe auf (vorher 3 m tiefer).
+
+## 2026-12-07: Fußweg 5 m über dem Gehweg, auf den er führt (Liebknechtbrücke)
+
+In OSM endet ein Weg mit `layer=2` (164874307) mitten auf einem Brückengehweg mit `layer=1` (1224670640, Node 11357387522). Der Löser las das als „führt
+darüber“. Ein Brückenende, das auf der Linie eines schon gelösten Decks liegt (`meetingOf`, 1 m), übernimmt jetzt dessen Höhe, zählt es nicht als darunter
+liegend und bekommt dort kein Vorfeld. `SOLVER_VERSION` 6.
+
+## 2026-12-07: Brückenfahrbahn 6 m hoch mit runder Nase (Gertraudenstraße, 52.5124/13.4035)
+
+Eine Richtungsfahrbahn verlangte 4,7 m Höhe über einer „kreuzenden Straße“ direkt an ihrem Widerlager: der anschließenden Straße, in den Kacheln ein Stück
+verschoben. Kreuzungen näher als 2,5 m an einem aufliegenden Ende zählen nicht mehr (`bridgeNeeds`).

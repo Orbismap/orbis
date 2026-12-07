@@ -19,7 +19,7 @@ Ohne Tiefentest, in echter Höhe: Straßenachsen mit Stützpunkten (weiß; Fuß-
 | `probe(lng, lat)` | an einem Ort: Gelände gelesen / geglättet / gezeichnet, Straßen, Kreuzungen, Gabelungen. Ein Klick auf die Karte schreibt dasselbe in die Konsole |
 | `show({…})` | `lines`, `junctions`, `shapes` (Geländeformen: rot Absenken, blau Anheben), `labels`, `mesh` (Straßen ausblenden), `wireframe` |
 | `dump(radiusM)` | das Straßennetz um die Bildmitte als JSON-Text |
-| `last` | der letzte Bau (Szene, Ursprung, Netz) |
+| `last` | der letzte Bau (Szene, Ursprung, Netz); `last.scene.debug.decks` je Brückenstück Eingaben (`grounded`, `joins`, `needs`, Boden) und Höhen |
 
 `check` misst gegen die geladenen Geländekacheln: nach dem Verschieben ein paar Sekunden warten. In einem Hintergrund-Tab baut die Karte nicht zuverlässig.
 

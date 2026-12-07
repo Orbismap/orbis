@@ -23,6 +23,8 @@ export interface SceneDebug {
   junctions: { ring: XY[]; z: number[]; kerb: boolean[]; arms: number; level: number }[];
   forks: { at: XY; z: number; half: number; level: number }[];
   skipped: XY[];
+  /** the bridge pieces: what the solver was given (`grounded`, `joins`, `needs`, the ground it read) and the deck's heights it gave */
+  decks: { id: string; kind: string; layer: number; grounded: readonly boolean[]; joins: string[][]; needs: unknown; hints?: unknown; p: XY[]; ground: number[]; z: number[]; onDeck?: boolean[] }[];
 }
 
 export interface Built { scene: Scene; origin: [number, number]; net: RoadNetSample | null }

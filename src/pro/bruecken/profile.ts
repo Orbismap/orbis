@@ -46,6 +46,8 @@ export interface ProfilePiece {
   needs: readonly { from: number; to: number; clr: number; on?: 'line' | 'water' }[];
   grounded: readonly [boolean, boolean];
   joins: readonly (readonly { id: string; end: 0 | 1 }[])[];
+  /** an end that lies on another deck (a footway running onto a bridge's sidewalk): that deck's height there, which the end takes */
+  meets?: readonly [number | undefined, number | undefined];
   /** height of a lower deck under a place (from what was solved before), or undefined */
   below?: (i: number) => number | undefined;
   /** what OpenStreetMap says of the bridge (the hint tiles), taken at the middle of the piece */
@@ -176,6 +178,12 @@ export function solveProfiles(pieces: readonly ProfilePiece[]): Map<string, numb
       }
     }
     for (const end of [0, 1] as const) if (pc.grounded[end]) { const v = node(k, end === 0 ? 0 : n - 1); cap[v] = Math.min(cap[v]!, pc.ground[end === 0 ? 0 : n - 1]! + END_RISE[pc.kind]); onGround.add(v); }
+    for (const end of [0, 1] as const) {
+      const at = pc.meets?.[end];
+      if (at === undefined) continue;
+      const v = node(k, end === 0 ? 0 : n - 1);
+      need[v] = at; cap[v] = at; g[v] = at - LIFT_M; onGround.add(v);
+    }
   });
   const around: { o: number; d: number }[][] = Array.from({ length: count }, () => []);
   for (const e of edges) { around[e.a]!.push({ o: e.b, d: e.len * e.grade }); around[e.b]!.push({ o: e.a, d: e.len * e.grade }); }
