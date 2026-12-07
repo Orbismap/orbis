@@ -2,6 +2,7 @@
 // stays the same (a scan after the view moved only selects from them). Runs in a worker (`bridges.worker.ts`), or inline where there are none.
 import type { Box } from '../../map/view-reach';
 import { groupTiles, scanGroups, type BridgeScan, type LoadedTile, type TileGroups } from './source';
+import { decodeRoadHints } from '../strassen/roadhints';
 import { decodeHints, NO_HINTS, type HintTile } from './hints';
 import { decodeTile, tileKey, type TileSink } from './tiles';
 
@@ -22,8 +23,13 @@ export class BridgeIndex implements TileSink {
   /** says whether there are hint tiles (`hints.ts`); said before the first tile is added */
   useHints(on: boolean): void { this.hinted = on; this.memo = undefined; }
 
-  /** takes the hint tile of a place (null: there is none) */
-  addHints(x: number, y: number, bytes: Uint8Array | null): void { this.hintRev++; this.hints.set(tileKey(x, y), bytes ? decodeHints(bytes, x, y) : NO_HINTS); }
+  /** takes the hint tile of a place (null: there is none), with the streets of the `roads` tile where there is one */
+  addHints(x: number, y: number, bytes: Uint8Array | null, roads?: Uint8Array | null): void {
+    this.hintRev++;
+    const tile = bytes ? decodeHints(bytes, x, y) : NO_HINTS;
+    const streets = roads ? decodeRoadHints(roads, x, y) : [];
+    this.hints.set(tileKey(x, y), streets.length ? { ...tile, roads: streets } : tile);
+  }
 
   drop(keys: string[]): void { for (const k of keys) { this.tiles.delete(k); this.hints.delete(k); } }
 

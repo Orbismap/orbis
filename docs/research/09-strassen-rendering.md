@@ -59,7 +59,7 @@ gefüllt ist, wurde nicht geprüft. Ein Spurfeld wurde nicht gefunden.
    `cycleway:*`, `sidewalk`, `lane_markings`, `placement`. Zuordnung zu den Straßen wie in `bruecken3d/hint-match.ts`.
    Gemessen: Berlin 147 000 Wege = 2,9 MB (nur Zoom 14). Welt grob hochgerechnet 1 bis 2,5 GB; vor dem Bau gegen die R2-Grenze prüfen.
    Erledigt am 07.12.2026: `roads.pmtiles` (orbis-data, Berlin gebaut: 113 000 Wege, 1,8 MB), gelesen von `features/strassen/roadhints.ts`,
-   Breite in `render/roadwidth.ts`. Lokal testen: `?roads=/devdata/roads-berlin.pmtiles` vor dem `#`. Brücken noch mit Klassenbreite; eine Straße, die auf eine Brücke führt, weicht höchstens 1,5 m davon ab.
+   Breite in `render/roadwidth.ts`. Lokal testen: `?roads=/devdata/roads-berlin.pmtiles` vor dem `#`. Brücken ebenso: der Brücken-Worker liest die `roads`-Kacheln mit den `brunnel`-Hinweisen (`bruecken3d/roadwidths.ts`), Deck = Fahrbahn + 1,4 m; eine Straße, die auf eine Brücke führt, weicht höchstens 1,5 m davon ab. Aus der Spurzahl geschätzte Breiten bekommen je Rand 0,5 m (Rinne, Randstreifen).
 3. **Danach zeichnen:** Spurlinien aus `lanes`, Pfeile aus `turn:lanes`, Park- und Radstreifen, Haltelinien (Regeln aus osm2streets).
    Spurlinien erledigt am 07.12.2026 (`laneLines` in `render/roadwidth.ts`): Linien zwischen allen Spuren, Mittellinie zwischen
    `lanes:forward`/`backward` (Rechtsverkehr), Spurbereich neben Park- und Radstreifen; Einbahnpfeile je Spur. Ohne Aufteilung bei ungerader

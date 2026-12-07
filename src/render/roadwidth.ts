@@ -78,6 +78,8 @@ export function turnsBefore(samples: readonly TurnSample[] | undefined, zone: re
 /** room taken on the carriageway beside the lanes (m) */
 const PARKING_M: Record<Parking, number> = { lane: 2.2, half: 1.1, diagonal: 4.5, perpendicular: 5, no: 0 };
 const CYCLE_LANE_M = 1.6;
+/** beside the outer lane, to the kerb (m): gutter and edge strip */
+const EDGE_M = 0.5;
 const laneM = (cls: string) => (cls === 'motorway' || cls === 'trunk' ? 3.5 : cls === 'primary' ? 3.25 : 3);
 /** a main road is never drawn narrower than a lane with its margins, whatever a single value says */
 const MAIN = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
@@ -105,7 +107,8 @@ export function measure(h: RoadHint, cls: string, usual: number): Measured {
   }
   if (!h.lanes) return out;
   const band = h.lanes * laneM(cls);
-  const w = band + park + cycle;
+  // the gutter and the edge strip on both sides: a carriageway is never just its lanes
+  const w = band + park + cycle + 2 * EDGE_M;
   return { ...out, w: clampW(h.parkL || h.parkR ? w : Math.max(w, usual), cls), ...(sides ? { band } : {}) };
 }
 
@@ -132,12 +135,13 @@ type Seg = { a: XY; b: XY; cls: string; hint: RoadHint };
 
 /**
  * Finds the hint of a line: along it, the mapped way of the same class beside it. Where at least half of the line has one, the widths and lane
- * counts met most (median) are its; a mapped way on another level never counts.
+ * counts met most (median) are its. `raised`: the line is a bridge, and the ways above ground count instead of those on it.
  */
-export function hintMatcher(hints: readonly RoadHint[], to: (p: readonly number[]) => XY): (pts: readonly XY[], cls: string, usual: number) => Measured {
+export function hintMatcher(hints: readonly RoadHint[], to: (p: readonly number[]) => XY, raised = false): (pts: readonly XY[], cls: string, usual: number) => Measured {
   const cells = new Map<string, Seg[]>();
   for (const hint of hints) {
-    if (hint.layer) continue;
+    // on the ground the ways without a layer; on a bridge those above ground (a bridge way without its layer tagged counts too: it is the way along it)
+    if (raised ? (hint.layer ?? 0) < 0 : hint.layer) continue;
     const cls = classOfHighway(hint.highway);
     const pts = hint.line.map(to);
     for (let i = 1; i < pts.length; i++) {

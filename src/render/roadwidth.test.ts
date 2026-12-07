@@ -9,7 +9,7 @@ describe('measure', () => {
   it('takes width:lanes, then width, then the lanes with what is beside them', () => {
     expect(measure(hint({ widthLanes: '3|3.5', parkR: 'lane', width: 20 }), 'secondary', 10.5).w).toBe(8.7);
     expect(measure(hint({ width: 14, lanes: 2 }), 'secondary', 10.5)).toEqual({ w: 14, lanes: 2 });
-    expect(measure(hint({ lanes: 2, parkL: 'lane', parkR: 'no', cycleR: 'lane' }), 'secondary', 10.5).w).toBe(9.8);
+    expect(measure(hint({ lanes: 2, parkL: 'lane', parkR: 'no', cycleR: 'lane' }), 'secondary', 10.5).w).toBe(10.8);
   });
   it('keeps a main road at least a lane with its margins wide', () => {
     expect(measure(hint({ lanes: 1, parkL: 'no', parkR: 'no' }), 'secondary', 8).w).toBe(4);
@@ -17,7 +17,7 @@ describe('measure', () => {
   });
   it('is not narrower than the class where nothing is said of parking', () => {
     expect(measure(hint({ lanes: 2 }), 'secondary', 10.5).w).toBe(10.5);
-    expect(measure(hint({ lanes: 5 }), 'secondary', 10.5).w).toBe(15);
+    expect(measure(hint({ lanes: 5 }), 'secondary', 10.5).w).toBe(16);
     expect(measure(hint(), 'secondary', 10.5)).toEqual({});
     expect(measure(hint({ lanes: 2, unmarked: true }), 'secondary', 10.5).lanes).toBe(0);
   });
@@ -44,6 +44,13 @@ describe('hints on the net', () => {
     expect(net.find((f) => f.properties.lv === 0)!.properties.w).toBe(12);
     expect(net.find((f) => f.properties.lv === 1)!.properties.w).toBe(10.5);
   });
+  it('gives a bridge the width of its way; the street before it follows that', () => {
+    const bridge = { cls: 'secondary', oneway: 0, level: 1, bridge: true, coords: [[13.402, 52.50001], [13.403, 52.50001]] };
+    const onBridge = hint({ width: 14, layer: 1, line: [[13.402, 52.5], [13.403, 52.5]] });
+    const net = buildRoadNet([road('secondary'), bridge], 13.401, 52.5, [hint({ width: 16 }), onBridge]).roads.features;
+    expect(net.find((f) => f.properties.lv === 1)!.properties.w).toBe(14);
+    expect(net.find((f) => f.properties.lv === 0)!.properties.w).toBe(15.5);
+  });
 });
 
 describe('lane lines', () => {
@@ -62,8 +69,8 @@ describe('lane lines', () => {
     expect(laneLines(0, { lanes: 3 }, 9)).toBeUndefined();
   });
   it('keeps the lanes on their band, beside the parking', () => {
-    // 2 lanes of 3 m, parking 2.2 m on the right: the band lies 1.1 m left of the middle
-    expect(measure(hint({ lanes: 2, parkR: 'lane', parkL: 'no' }), 'secondary', 10.5)).toMatchObject({ w: 8.2, band: 6 });
+    // 2 lanes of 3 m and the edges (0.5 m each), parking 2.2 m on the right: the band lies 1.1 m left of the middle
+    expect(measure(hint({ lanes: 2, parkR: 'lane', parkL: 'no' }), 'secondary', 10.5)).toMatchObject({ w: 9.2, band: 6 });
     expect(ats(laneLines(0, { lanes: 2, band: 6, shift: 1.1 }, 8.2))).toEqual([[1.1, true]]);
   });
   it('offsetLine moves a bend to its left by the same distance', () => {

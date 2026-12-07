@@ -126,7 +126,8 @@ function tileCorner(x: number, y: number, z: number): [number, number] {
  */
 export interface TileSink {
   add(x: number, y: number, bytes: Uint8Array | null): void;
-  addHints(x: number, y: number, bytes: Uint8Array | null): void;
+  /** `roads`: the tile of the `roads` archive of the same place, where that archive exists */
+  addHints(x: number, y: number, bytes: Uint8Array | null, roads?: Uint8Array | null): void;
   useHints(on: boolean): void;
   drop(keys: string[]): void;
 }
@@ -146,7 +147,15 @@ export class TileFeed {
   private hintsOn = false;
   private retrying = new Map<string, ReturnType<typeof setTimeout>>();
   private disposed = false;
-  constructor(private sink: TileSink, private hints?: HintReader, private onHints?: () => void) {}
+  private roadsOn = false;
+  private brunnelOn = false;
+  /** `roads`: a second hint archive read with the first (the streets' widths), told to the sink together with it */
+  constructor(private sink: TileSink, private hints?: HintReader, private onHints?: () => void, private roads?: HintReader) {}
+
+  /** the hint tiles of a place from the archives there are (null: a place without); rejects when one could not be read */
+  private readHints(x: number, y: number): Promise<[Uint8Array | null, Uint8Array | null]> {
+    return Promise.all([this.brunnelOn ? this.hints!.read(x, y) : null, this.roadsOn ? this.roads!.read(x, y) : null]);
+  }
 
   /** stops the retries of hint tiles */
   dispose(): void {
@@ -162,10 +171,10 @@ export class TileFeed {
       this.retrying.delete(key);
       // the tile went out of the cache meanwhile: its hints are asked for again with it
       if (this.disposed || !this.known.has(key)) return;
-      let bytes: Uint8Array | null;
-      try { bytes = await this.hints!.read(x, y); } catch { this.retryHints(key, x, y, left - 1); return; }
+      let bytes: [Uint8Array | null, Uint8Array | null];
+      try { bytes = await this.readHints(x, y); } catch { this.retryHints(key, x, y, left - 1); return; }
       if (this.disposed || !this.known.has(key)) return;
-      this.sink.addHints(x, y, bytes);
+      this.sink.addHints(x, y, ...bytes);
       this.onHints?.();
     }, RETRY_MS));
   }
@@ -178,7 +187,12 @@ export class TileFeed {
 
   /** whether there are hint tiles: asked once, and told to the sink before anything else */
   private useHints(): Promise<boolean> {
-    return (this.hinted ??= (this.hints ? this.hints.ready().catch(() => false) : Promise.resolve(false)).then((on) => { this.hintsOn = on; this.sink.useHints(on); return on; }));
+    const ready = (r?: HintReader) => (r ? r.ready().catch(() => false) : Promise.resolve(false));
+    return (this.hinted ??= Promise.all([ready(this.hints), ready(this.roads)]).then(([brunnel, roads]) => {
+      this.brunnelOn = brunnel; this.roadsOn = roads; this.hintsOn = brunnel || roads;
+      this.sink.useHints(this.hintsOn);
+      return this.hintsOn;
+    }));
   }
 
   /** Loads a tile (once; a failed one is tried again after a while). Resolves when the sink has it, or it has failed. */
@@ -201,9 +215,9 @@ export class TileFeed {
     const hints = async () => {
       if (this.knownHints.has(key)) return;
       // a hint tile that cannot be read is taken as one without hints for now (the bridges are not held back by hints that are only a refinement) and read again later
-      let bytes: Uint8Array | null = null, failed = false;
-      try { bytes = await this.hints!.read(x, y); } catch { failed = true; }
-      this.sink.addHints(x, y, bytes);
+      let bytes: [Uint8Array | null, Uint8Array | null] = [null, null], failed = false;
+      try { bytes = await this.readHints(x, y); } catch { failed = true; }
+      this.sink.addHints(x, y, ...bytes);
       this.knownHints.add(key);
       if (failed) this.retryHints(key, x, y);
     };

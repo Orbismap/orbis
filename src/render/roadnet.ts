@@ -158,9 +158,14 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: 
   // junctions first (ends snapped onto the road they join, those places pinned), then the corners are rounded around them
   const snapped = snapNetwork(joined.map((x) => x.pts));
   const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec, m: undefined as Measured | undefined }));
-  // what OpenStreetMap says of a street beats the width of its class. Ground only: the decks of the bridges are built from the class
-  const measured = hintMatcher(hints, fr.to);
-  // so a street that runs onto a bridge does not change its width there by more than BRIDGE_STEP_M (the deck keeps its class width)
+  // what OpenStreetMap says of a street beats the width of its class; on a bridge too (its deck takes the same, `bruecken3d/roadwidths.ts`)
+  const measured = hintMatcher(hints, fr.to), measuredRaised = hintMatcher(hints, fr.to, true);
+  for (const l of lines) {
+    if (!hints.length || PATH_CLASSES.includes(l.r.cls) || !l.r.bridge || l.r.level < 1) continue;
+    const w = measuredRaised(l.pts, l.r.cls, l.spec.w).w;
+    if (w !== undefined) l.spec = { ...l.spec, w };
+  }
+  // so a street that runs onto a bridge does not change its width there by more than BRIDGE_STEP_M (a deck has one width along it)
   const deckEnds = lines.filter((l) => l.r.bridge && !PATH_CLASSES.includes(l.r.cls)).flatMap((l) => [l.pts[0]!, l.pts[l.pts.length - 1]!].map((p) => ({ p, w: l.spec.w })));
   const deckAt = (p: XY) => deckEnds.find((d) => Math.hypot(d.p[0] - p[0], d.p[1] - p[1]) < BRIDGE_END_M)?.w;
   for (const l of lines) {

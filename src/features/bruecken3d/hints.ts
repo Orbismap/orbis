@@ -9,6 +9,7 @@ import { PbfReader } from 'pbf';
 import type { TileReader } from '../../data/areatiles';
 import { bucketUrl } from '../../data/endpoints';
 import { osmFiles } from '../../data/osmfiles';
+import type { RoadHint } from '../../render/roadwidth';
 import type { LngLat } from './chains';
 
 export const HINT_SET = 'brunnel';
@@ -46,7 +47,8 @@ export interface HintStep {
   ramp?: boolean;
   layer?: number;
 }
-export interface HintTile { areas: HintArea[]; lines: HintLine[]; steps: HintStep[] }
+/** `roads`: the streets of the `roads` tiles of the same place (`features/strassen/roadhints.ts`), where there are any: the widths of the decks */
+export interface HintTile { areas: HintArea[]; lines: HintLine[]; steps: HintStep[]; roads?: RoadHint[] }
 /** a hint tile that is there but holds nothing (a place without any: the tile is not in the archive) */
 export const NO_HINTS: HintTile = Object.freeze({ areas: [], lines: [], steps: [] }) as HintTile;
 
