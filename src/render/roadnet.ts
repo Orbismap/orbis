@@ -1,6 +1,7 @@
 // Turns the road lines of the OpenFreeMap tiles (as queried from the map) into what the street-scale rendering draws:
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
+import { widthsBeside } from './roadbeside';
 import { ROAD_COLOURS } from './roadcolours';
 import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
 import { cutLine, junctionZones, localFrame, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
@@ -17,22 +18,26 @@ export type RoadFC = FeatureCollection<LineString, RoadProps>;
 export type KerbFC = FeatureCollection<Polygon, { lv: number; c: string; br: number }>;
 export type MarkFC = FeatureCollection<LineString, { mid: Mid; lv: number; br: number }>;
 
-const SPEC: Record<string, { rank: number; w: number; mid: Mid }> = {
+/**
+ * Widths in metres, kerb to kerb (so with the parking lanes): the tiles hold no `width` and no `lanes`. Set from the median of the
+ * mapped widths in Berlin, a little under it for narrower streets elsewhere (`docs/research/09-strassen-rendering.md`).
+ * `ow`: a oneway street of that class, where it differs; below primary it gets no centre line (a primary one is a carriageway of two lanes or more).
+ */
+const SPEC: Record<string, { rank: number; w: number; mid: Mid; ow?: number }> = {
   // footways, cycle ways, steps, pedestrian streets: drawn under the roads, without kerb or markings
   foot: { rank: 0, w: 1.8, mid: '' },
   cycle: { rank: 0, w: 2, mid: '' },
   steps: { rank: 0, w: 1.8, mid: '' },
   ped: { rank: 0, w: 4, mid: '' },
-  service: { rank: 1, w: 2.6, mid: '' },
-  link: { rank: 2, w: 4.2, mid: '' },
-  minor: { rank: 3, w: 5, mid: 'd' },
-  tertiary: { rank: 4, w: 6, mid: 'a' },
-  secondary: { rank: 5, w: 6.5, mid: 'a' },
-  primary: { rank: 6, w: 7.2, mid: 'b' },
-  trunk: { rank: 7, w: 7.8, mid: 'c' },
-  motorway: { rank: 8, w: 8.4, mid: 'c' },
+  service: { rank: 1, w: 3.5, mid: '' },
+  link: { rank: 2, w: 5, mid: '' },
+  minor: { rank: 3, w: 6.5, ow: 5.5, mid: 'd' },
+  tertiary: { rank: 4, w: 9, ow: 6.5, mid: 'a' },
+  secondary: { rank: 5, w: 10.5, ow: 8, mid: 'a' },
+  primary: { rank: 6, w: 11, ow: 9, mid: 'b' },
+  trunk: { rank: 7, w: 11, mid: 'c' },
+  motorway: { rank: 8, w: 11.5, mid: 'c' },
 };
-const NARROW_WHEN_ONEWAY = new Set(['service', 'minor', 'tertiary', 'secondary']);
 
 /** The drawing class of an OpenFreeMap `transportation` feature, or undefined for everything that is not a street. */
 export function roadClass(p: { class?: unknown; ramp?: unknown; subclass?: unknown }): string | undefined {
@@ -50,8 +55,8 @@ export function roadClass(p: { class?: unknown; ramp?: unknown; subclass?: unkno
 
 export const roadSpec = (cls: string, oneway: number) => {
   const s = SPEC[cls]!;
-  const narrow = oneway !== 0 && NARROW_WHEN_ONEWAY.has(cls);
-  return { rank: s.rank, w: narrow ? Math.max(2.4, s.w * 0.62) : s.w, mid: narrow ? ('' as Mid) : s.mid };
+  const narrow = oneway !== 0 ? s.ow : undefined;
+  return { rank: s.rank, w: narrow ?? s.w, mid: narrow && s.rank < SPEC.primary!.rank ? ('' as Mid) : s.mid };
 };
 
 /** extra width of the kerb beyond the surface (metres): ground roads, and the middle of a bridge */
@@ -144,6 +149,9 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
   // junctions first (ends snapped onto the road they join, those places pinned), then the corners are rounded around them
   const snapped = snapNetwork(joined.map((x) => x.pts));
   const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec }));
+  // the two carriageways of a dual carriageway must not lie on each other: no wider than they are apart (`roadbeside.ts`)
+  const beside = widthsBeside(lines.map((l) => ({ pts: l.pts, w: l.spec.w, level: l.r.level, takes: l.r.oneway !== 0 && !PATH_CLASSES.includes(l.r.cls) })));
+  lines.forEach((l, i) => { l.spec = { ...l.spec, w: beside[i]! }; });
   const roads: Feature<LineString, RoadProps>[] = lines.map(({ r, pts, spec }) => ({
     type: 'Feature', geometry: { type: 'LineString', coordinates: pts.map(fr.from) },
     properties: { cls: r.cls, rank: spec.rank, w: spec.w, ow: r.oneway, mid: spec.mid, lv: r.level, pth: PATH_CLASSES.includes(r.cls) ? 1 : 0, br: r.bridge ? 1 : 0 },
