@@ -23,10 +23,10 @@ export function deckFeatures(lines: DeckLines | null): { roads: Fc; marks: Fc } 
   for (const l of lines?.lines ?? []) {
     const profile = lineProfile(l.line, l.z);
     if (!profile) continue;
-    const steps = l.kind === 'steps', path = l.kind === 'path' || steps;
-    // `br`: on a bridge (the flat bridge layers read it); a tunnel (level -1) and steps (level 0) are not
+    const path = l.kind === 'path';
+    // `br`: on a bridge (the flat bridge layers read it); a tunnel (level -1) is not
     const base = { lv: l.level, br: l.level >= 1 ? 1 : 0 };
-    roads.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, cls: steps ? 'steps' : l.cycle ? 'cycle' : path ? 'foot' : 'primary', rank: path ? 0 : 5, w: l.width, mid: '', ow: 0, pth: path ? 1 : 0, [ELEVATION_PROP]: profile } });
+    roads.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, cls: l.cycle ? 'cycle' : path ? 'foot' : 'primary', rank: path ? 0 : 5, w: l.width, mid: '', ow: 0, pth: path ? 1 : 0, [ELEVATION_PROP]: profile } });
     if (l.mid) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, mid: l.mid, [ELEVATION_PROP]: profile } });
   }
   return { roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeSample, RoadNetSample } from '../../ext/types';
 import { buildPortal, DEFAULT_PALETTE as C, densify, type XY } from './deck';
-import { stairProfile } from './roads';
 import { buildScene, localFrame, type GroundAt } from './scene';
 import { TUNNEL_COVER_M, TUNNEL_GRADE, tunnelProfile } from './tunnels';
 
@@ -128,48 +127,15 @@ describe('a tunnel in a scene', () => {
   });
 });
 
-describe('the profile of a flight of steps', () => {
-  const line: XY[] = [[0, 0], [10, 0], [20, 0]];
-  it('runs from the first end to the other at the height of the treads: a little over the straight slope, by half a riser', () => {
-    const r = stairProfile(line, 100, 106)!;
-    expect(r.p).toEqual(line);
-    expect(r.z[0]).toBeCloseTo(100 + 0.08 + 0, 1);
-    expect(r.z[2]).toBeCloseTo(106 + 0.08, 1);
-    expect(r.z[1]! - r.z[0]!).toBeCloseTo(3, 6);
-  });
-  it('follows the hint\'s incline when the terrain does not say otherwise, and the terrain when it does', () => {
-    // the end says "up" but both ends read nearly alike: the higher height goes to the end
-    const up = stairProfile(line, 100.4, 100.2 + 2, { incline: 'down' })!;
-    expect(up.z[0]!).toBeGreaterThan(up.z[2]!);
-    // the terrain says the end is 6 m higher: it wins over "down"
-    const dem = stairProfile(line, 100, 106, { incline: 'down' })!;
-    expect(dem.z[2]!).toBeGreaterThan(dem.z[0]!);
-  });
-  it('is none for a flight that is not built: under two risers, or no length', () => {
-    expect(stairProfile(line, 100, 100.2)).toBeNull();
-    expect(stairProfile([[0, 0], [0.2, 0]], 100, 106)).toBeNull();
-  });
-});
-
 describe('steps in a scene', () => {
   const net: RoadNetSample = { id: 'n', roads: [{ line: [[13.4, 52.5], [13.4003, 52.5]], cls: 'steps', width: 2, mid: '', level: 0, path: true, bridge: false }], marks: [], arrows: [], zebras: [] };
   const slope: GroundAt = () => (x) => 100 + 0.3 * x;
   const sc = sceneOf([], net, slope);
 
-  it('give the dashes a line with the flight\'s profile, rising from the first end to the last, on the 1e-7 grid; the stage keeps the treads and no flat layer is pulled', () => {
-    const l = sc.lines.lines.find((x) => x.kind === 'steps')!;
-    expect(l).toBeDefined();
-    expect(l.level).toBe(0);
-    expect(l.group).toBe('');
-    expect(l.z[l.z.length - 1]! - l.z[0]!).toBeGreaterThan(4);
-    expect(sc.lines.groups).toEqual([]);
+  it('are built as treads by the stage, with no line for the map', () => {
     expect(sc.stats.stairs).toBe(1);
     expect(sc.streets.pos.length).toBeGreaterThan(0);
-    for (const [lng] of l.line) expect(Math.abs(lng * 1e7 - Math.round(lng * 1e7))).toBeLessThan(1e-3);
-  });
-  it('has no line for steps that are not built (a rise under two risers)', () => {
-    const level = sceneOf([], net, () => () => 100);
-    expect(level.lines.lines.filter((x) => x.kind === 'steps')).toHaveLength(0);
+    expect(sc.lines.lines).toEqual([]);
   });
 });
 

@@ -1,5 +1,8 @@
 // Junction areas of the street network (after OSM2World's `NetworkCalculator`, plus rounded kerb corners): where roads meet, every road is cut back to
 // where its edges meet its neighbours' and the middle is ONE surface with its own kerb, instead of slabs lying over each other.
+//   0. streets that cross without a point in common get one;
+//   (a fork or a slip road, where two arms of a node leave it nearly the same way, has its own outline: the two run apart as far as their edges meet, the others
+//    run into each other in a curve. Where the roads are too short for that they stay as they are, with a round patch at the node, `forks`)
 //   1. nodes: places where three or more arms meet (or two that differ in width, or bend sharply), per level and height;
 //   2. nodes too near for their cuts (a dual carriageway crossing another) become one junction;
 //   3. each arm is cut where its edges meet its neighbours', a corner radius further out; the outline between two arms is a curve;
@@ -28,7 +31,10 @@ export interface Junction {
   arms: number;
 }
 
-export interface Junctions { list: Junction[]; /** places where no outline came out right: the streets there are as they were */ skipped: XY[]; cuts: Map<number, Cut[]>; /** places on a mouth: a street cut there goes on into the junction */ at(x: number, y: number, level: number): number | undefined }
+/** a fork too tight for an outline of its own: the round patch that fills the notches between the ends */
+export interface Fork { at: XY; z: number; half: number; level: number }
+
+export interface Junctions { list: Junction[]; forks: Fork[]; /** places where no outline came out right: the streets there are as they were */ skipped: XY[]; cuts: Map<number, Cut[]>; /** places on a mouth: a street cut there goes on into the junction */ at(x: number, y: number, level: number): number | undefined }
 
 /** points of two streets are one node within this (m) and at about this height (m) */
 const NODE_M = 0.5;
@@ -48,6 +54,13 @@ const SAME_M = 0.7;
 const SAME_AT_M = 5;
 /** two arms alone make a junction from this bend (rad) or this difference of half widths (m) */
 const BEND = (20 * Math.PI) / 180;
+/** two arms of one node within this heading make it a fork */
+const FORK = Math.cos((45 * Math.PI) / 180);
+/** in a fork: two arms within this heading (cosine) of straight on run into each other in a curve; the mouths of the two that run apart lie this far past
+ *  where their edges meet (m); a mouth is at least this far out (m) */
+const ONWARD = Math.cos((120 * Math.PI) / 180);
+const PAST_MEET_M = 1.5;
+const FORK_CUT_M = 3;
 const WIDTH_STEP_M = 0.25;
 /** a change of width is spread over this length per metre of half width */
 const TAPER_PER_M = 3;
@@ -66,7 +79,7 @@ const unit = (a: XY): XY => { const l = Math.hypot(a[0], a[1]) || 1; return [a[0
 const cross = (a: XY, b: XY) => a[0] * b[1] - a[1] * b[0];
 
 interface Line { s: JunctionStreet; cum: number[]; /** the points that are nodes, in order */ stops: { i: number; node: number }[] }
-interface Arm { line: Line; node: number; /** arc length of its node, and the way along the street */ s0: number; dir: 1 | -1; len: number; far: number | undefined; half: number; cut: number }
+interface Arm { line: Line; node: number; /** arc length of its node, and the way along the street */ s0: number; dir: 1 | -1; len: number; far: number | undefined; half: number; cut: number; /** half width of the road from its node to the junction's other nodes */ link?: number }
 
 /** the place, heading and height of a street at an arc length */
 function sample(line: Line, s: number): { p: XY; t: XY; z: number } {
@@ -125,6 +138,27 @@ function matters(lines: Line[], hits: { line: number; i: number }[]): boolean {
   return Math.acos(Math.max(-1, Math.min(1, -(a.t[0] * b.t[0] + a.t[1] * b.t[1])))) >= BEND;
 }
 
+/** the arms of a node: their half widths and headings (read HEAD_M out), those lying on each other counted once */
+function armsAt(lines: Line[], hits: { line: number; i: number }[]): { half: number; t: XY }[] {
+  const out: { half: number; t: XY }[] = [];
+  for (const h of hits) {
+    const { s, cum } = lines[h.line]!;
+    for (const dir of [-1, 1]) {
+      let j = h.i + dir;
+      if (j < 0 || j >= s.p.length) continue;
+      while (s.p[j + dir] && Math.abs(cum[j]! - cum[h.i]!) < HEAD_M) j += dir;
+      const t = unit(sub(s.p[j]!, s.p[h.i]!));
+      if (!out.some((a) => a.t[0] * t[0] + a.t[1] * t[1] > SAME_WAY)) out.push({ half: s.half, t });
+    }
+  }
+  return out;
+}
+
+/** does a node of three and more arms have two that leave it nearly the same way */
+function isFork(arms: readonly { t: XY }[]): boolean {
+  return arms.length >= 3 && arms.some((a, i) => arms.slice(i + 1).some((b) => a.t[0] * b.t[0] + a.t[1] * b.t[1] > FORK));
+}
+
 interface Side { a: Arm; head: XY; o: XY }
 interface Corner { /** where the two edges meet */ c: XY; sa: number; sb: number }
 
@@ -142,6 +176,9 @@ function cornerOf(a: Side, b: Side): Corner | null {
 }
 
 const radius = (a: Arm, b: Arm) => Math.min(RADIUS_M, RADIUS_SHARE * Math.min(a.half, b.half));
+
+/** two arms of different nodes that leave the junction side by side (two carriageways of one road): between them the outline runs along the road that links the nodes */
+const sideBySide = (s: Side, n: Side) => s.a.node !== n.a.node && !!s.a.link && !!n.a.link && s.head[0] * n.head[0] + s.head[1] * n.head[1] > 0.8 && !cornerOf(s, n);
 
 /** the arms of a group of nodes in order round it, and the cut of every one */
 function layout(arms: Arm[], at: (node: number) => XY): Side[] {
@@ -162,6 +199,10 @@ function layout(arms: Arm[], at: (node: number) => XY): Side[] {
       const r = radius(s.a, n.a);
       s.a.cut = Math.max(s.a.cut, c.sa + r);
       n.a.cut = Math.max(n.a.cut, c.sb + r);
+    } else if (sideBySide(s, n)) {
+      const r = radius(s.a, n.a);
+      s.a.cut = Math.max(s.a.cut, s.a.link! + r);
+      n.a.cut = Math.max(n.a.cut, n.a.link! + r);
     }
   });
   if (sides.length === 2) {
@@ -173,6 +214,72 @@ function layout(arms: Arm[], at: (node: number) => XY): Side[] {
   // an arm gives no more than its road: half of it where another junction waits at its other end
   for (const s of sides) s.a.cut = Math.min(s.a.cut, CUT_MAX_M, s.a.far === undefined ? s.a.len : s.a.len / 2);
   return sides;
+}
+
+/** how far an arm's road may be cut back */
+const limit = (a: Arm) => Math.min(CUT_MAX_M, a.far === undefined ? a.len : a.len / 2);
+
+const apart = (s: Side, n: Side) => s.head[0] * n.head[0] + s.head[1] * n.head[1] > FORK && cross(s.head, n.head) > -0.05;
+
+/** where the left edge of `A` crosses the right edge of `B` (two arms that run apart): the place, and how far out on each */
+function meet(A: Arm, B: Arm): { p: XY; da: number; db: number } | null {
+  const edge = (a: Arm, side: number) => Array.from({ length: Math.floor(limit(a) / 0.5) + 1 }, (_, k) => onArm(a, k * 0.5, side).p);
+  const ea = edge(A, A.half), eb = edge(B, -B.half);
+  let best: { p: XY; da: number; db: number } | null = null;
+  for (let i = 0; i + 1 < ea.length; i++) for (let j = 0; j + 1 < eb.length; j++) {
+    const a = ea[i]!, d = sub(ea[i + 1]!, a), c = eb[j]!, e = sub(eb[j + 1]!, c);
+    const det = cross(d, e);
+    if (Math.abs(det) < 1e-9) continue;
+    const u = cross(sub(c, a), e) / det, v = cross(sub(c, a), d) / det;
+    if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+    const da = (i + u) * 0.5, db = (j + v) * 0.5;
+    // the outermost crossing: bends near the node cross more than once
+    if (!best || da + db > best.da + best.db) best = { p: [a[0] + d[0] * u, a[1] + d[1] * u], da, db };
+  }
+  return best;
+}
+
+/** the outline of a fork: the cuts, and the kerb between two arms; null where the arms are too short to run apart */
+function forkOutline(sides: Side[]): Outline | null {
+  const meets = new Map<Side, { p: XY; da: number; db: number }>();
+  for (const s of sides) s.a.cut = 0.5;
+  for (let i = 0; i < sides.length; i++) {
+    const s = sides[i]!, n = sides[(i + 1) % sides.length]!;
+    const need = (a: Arm, d: number) => { a.cut = Math.max(a.cut, d); };
+    if (apart(s, n)) {
+      const m = meet(s.a, n.a);
+      if (!m || m.da + PAST_MEET_M > limit(s.a) || m.db + PAST_MEET_M > limit(n.a)) return null;
+      meets.set(s, m);
+      need(s.a, m.da + PAST_MEET_M);
+      need(n.a, m.db + PAST_MEET_M);
+    } else if (s.head[0] * n.head[0] + s.head[1] * n.head[1] < ONWARD) {
+      const taper = Math.max(FORK_CUT_M, 1 + TAPER_PER_M * Math.abs(s.a.half - n.a.half));
+      need(s.a, taper);
+      need(n.a, taper);
+    } else {
+      const c = cornerOf(s, n);
+      if (c) { need(s.a, c.sa + radius(s.a, n.a)); need(n.a, c.sb + radius(s.a, n.a)); }
+    }
+  }
+  for (const s of sides) s.a.cut = Math.min(s.a.cut, limit(s.a));
+  return outline(sides, (s, n) => {
+    const A = s.a, B = n.a;
+    const m = meets.get(s);
+    if (m) {
+      const path: XY[] = [];
+      for (let d = A.cut - 1; d > m.da + 0.3; d -= 1) path.push(onArm(A, d, A.half).p);
+      path.push(m.p);
+      for (let d = m.db + 1; d < B.cut - 0.3; d += 1) path.push(onArm(B, d, -B.half).p);
+      return path;
+    }
+    if (s.head[0] * n.head[0] + s.head[1] * n.head[1] >= ONWARD) return kerbBetween(s, n);
+    const from = onArm(A, A.cut, A.half).p, c1 = onArm(A, 0, A.half).p, c2 = onArm(B, 0, -B.half).p, to = onArm(B, B.cut, -B.half).p;
+    return Array.from({ length: 7 }, (_, k): XY => {
+      const t = (k + 1) / 8, u = 1 - t;
+      const w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+      return [0, 1].map((d) => w[0]! * from[d]! + w[1]! * c1[d]! + w[2]! * c2[d]! + w[3]! * to[d]!) as unknown as XY;
+    });
+  });
 }
 
 function selfCrossing(ring: readonly XY[]): boolean {
@@ -192,8 +299,51 @@ function selfCrossing(ring: readonly XY[]): boolean {
 
 interface Outline { ring: XY[]; z: number[]; kerb: boolean[] }
 
+/** the kerb from one arm's left edge to the next one's right edge (the points between the two mouths) */
+function kerbBetween(s: Side, n: Side): XY[] {
+  const A = s.a, B = n.a;
+  const path: XY[] = [];
+  const c = cornerOf(s, n);
+  if (c) {
+    const r = radius(A, B);
+    const da = Math.max(0, Math.min(A.cut, c.sa + r)), db = Math.max(0, Math.min(B.cut, c.sb + r));
+    for (let d = A.cut - STEP_M; d > da + 0.5; d -= STEP_M) path.push(onArm(A, d, A.half).p);
+    const from = onArm(A, da, A.half).p, to = onArm(B, db, -B.half).p;
+    path.push(from);
+    for (let k = 1; k < 6; k++) {
+      const t = k / 6, u = 1 - t;
+      path.push([u * u * from[0] + 2 * u * t * c.c[0] + t * t * to[0], u * u * from[1] + 2 * u * t * c.c[1] + t * t * to[1]]);
+    }
+    path.push(to);
+    for (let d = db + STEP_M; d < B.cut - 0.5; d += STEP_M) path.push(onArm(B, d, -B.half).p);
+  } else if (sideBySide(s, n)) {
+    // along this arm down to the linking road's edge, along that, and up the next arm, the two corners rounded
+    const a = Math.min(A.link!, A.cut), b = Math.min(B.link!, B.cut);
+    const ca = onArm(A, a, A.half).p, cb = onArm(B, b, -B.half).p;
+    const r = Math.max(0, Math.min(radius(A, B), dist(ca, cb) / 2, A.cut - a, B.cut - b));
+    const u = unit(sub(cb, ca));
+    const round = (from: XY, c: XY, to: XY) => {
+      for (let k = 0; k <= 6; k++) {
+        const t = k / 6, v = 1 - t;
+        path.push([v * v * from[0] + 2 * v * t * c[0] + t * t * to[0], v * v * from[1] + 2 * v * t * c[1] + t * t * to[1]]);
+      }
+    };
+    for (let d = A.cut - STEP_M; d > a + r + 0.5; d -= STEP_M) path.push(onArm(A, d, A.half).p);
+    round(onArm(A, a + r, A.half).p, ca, [ca[0] + u[0] * r, ca[1] + u[1] * r]);
+    round([cb[0] - u[0] * r, cb[1] - u[1] * r], cb, onArm(B, b + r, -B.half).p);
+    for (let d = b + r + STEP_M; d < B.cut - 0.5; d += STEP_M) path.push(onArm(B, d, -B.half).p);
+  } else if (Math.abs(A.half - B.half) < WIDTH_STEP_M) {
+    // the road goes straight on: along its edges, round the node
+    for (let d = A.cut - STEP_M; d > 0.5; d -= STEP_M) path.push(onArm(A, d, A.half).p);
+    const a0 = onArm(A, 0, A.half).p, b0 = onArm(B, 0, -B.half).p;
+    path.push([(a0[0] + b0[0]) / 2, (a0[1] + b0[1]) / 2]);
+    for (let d = STEP_M; d < B.cut - 0.5; d += STEP_M) path.push(onArm(B, d, -B.half).p);
+  }
+  return path;
+}
+
 /** the outline: round the junction, arm by arm: its mouth (a straight cut across, no kerb), then the kerb to the next arm */
-function outline(sides: Side[]): Outline | null {
+function outline(sides: Side[], between: (s: Side, n: Side) => XY[] = kerbBetween): Outline | null {
   const ring: XY[] = [], z: number[] = [], kerb: boolean[] = [];
   const add = (p: XY, h: number, k: boolean) => {
     const last = ring[ring.length - 1];
@@ -206,28 +356,7 @@ function outline(sides: Side[]): Outline | null {
     const mouthR = onArm(A, A.cut, -A.half), mouthL = onArm(A, A.cut, A.half), next = onArm(B, B.cut, -B.half);
     add(mouthR.p, mouthR.z, false);
     add(mouthL.p, mouthL.z, true);
-    // the kerb from this arm's left edge to the next one's right edge
-    const path: XY[] = [mouthL.p];
-    const c = cornerOf(s, n);
-    if (c) {
-      const r = radius(A, B);
-      const da = Math.max(0, Math.min(A.cut, c.sa + r)), db = Math.max(0, Math.min(B.cut, c.sb + r));
-      for (let d = A.cut - STEP_M; d > da + 0.5; d -= STEP_M) path.push(onArm(A, d, A.half).p);
-      const from = onArm(A, da, A.half).p, to = onArm(B, db, -B.half).p;
-      path.push(from);
-      for (let k = 1; k < 6; k++) {
-        const t = k / 6, u = 1 - t;
-        path.push([u * u * from[0] + 2 * u * t * c.c[0] + t * t * to[0], u * u * from[1] + 2 * u * t * c.c[1] + t * t * to[1]]);
-      }
-      path.push(to);
-      for (let d = db + STEP_M; d < B.cut - 0.5; d += STEP_M) path.push(onArm(B, d, -B.half).p);
-    } else if (Math.abs(A.half - B.half) < WIDTH_STEP_M) {
-      // the road goes straight on: along its edges, round the node
-      for (let d = A.cut - STEP_M; d > 0.5; d -= STEP_M) path.push(onArm(A, d, A.half).p);
-      const a0 = onArm(A, 0, A.half).p, b0 = onArm(B, 0, -B.half).p;
-      path.push([(a0[0] + b0[0]) / 2, (a0[1] + b0[1]) / 2]);
-      for (let d = STEP_M; d < B.cut - 0.5; d += STEP_M) path.push(onArm(B, d, -B.half).p);
-    }
+    const path: XY[] = [mouthL.p, ...between(s, n)];
     path.push(next.p);
     const cum = [0];
     for (let k = 1; k < path.length; k++) cum.push(cum[k - 1]! + dist(path[k - 1]!, path[k]!));
@@ -239,14 +368,82 @@ function outline(sides: Side[]): Outline | null {
   return { ring, z, kerb };
 }
 
+/**
+ * The tiles' simplified lines do not keep every shared point: where two streets of one level cross, or one ends on another, at about one height and without a
+ * point in common, both get one there. The inserted points lie on the lines: no arc length changes, the cuts hold for the streets as they were.
+ */
+function shareCrossings(streets: readonly JunctionStreet[]): JunctionStreet[] {
+  const CELL = 24;
+  const cells = new Map<string, { k: number; i: number }[]>();
+  const extra = streets.map(() => new Map<number, { u: number; at: XY }[]>());
+  /** `at` becomes a point of segment i of street k at `u` along it, unless an end of the segment is that point already */
+  const insert = (k: number, i: number, u: number, at: XY) => {
+    const s = streets[k]!;
+    if (dist(s.p[i]!, at) <= NODE_M || dist(s.p[i + 1]!, at) <= NODE_M) return;
+    const list = extra[k]!.get(i) ?? extra[k]!.set(i, []).get(i)!;
+    if (!list.some((e) => dist(e.at, at) <= NODE_M)) list.push({ u, at });
+  };
+  streets.forEach((s, k) => {
+    for (let i = 0; i + 1 < s.p.length; i++) {
+      const a = s.p[i]!, b = s.p[i + 1]!;
+      const d = sub(b, a), l = Math.hypot(d[0], d[1]);
+      if (l < 1e-6) continue;
+      const seen = new Set<string>();
+      for (let x = Math.floor((Math.min(a[0], b[0]) - NODE_M) / CELL); x <= Math.floor((Math.max(a[0], b[0]) + NODE_M) / CELL); x++)
+        for (let y = Math.floor((Math.min(a[1], b[1]) - NODE_M) / CELL); y <= Math.floor((Math.max(a[1], b[1]) + NODE_M) / CELL); y++) {
+          const key = `${x},${y}`;
+          const cell = cells.get(key) ?? cells.set(key, []).get(key)!;
+          for (const o of cell) {
+            const id = `${o.k},${o.i}`;
+            if (o.k === k || seen.has(id)) continue;
+            seen.add(id);
+            const t = streets[o.k]!;
+            if (t.level !== s.level) continue;
+            const c = t.p[o.i]!, e = sub(t.p[o.i + 1]!, c), m = Math.hypot(e[0], e[1]);
+            const det = cross(d, e);
+            if (Math.abs(det) < PARALLEL * l * m) continue;
+            const u = cross(sub(c, a), e) / det, v = cross(sub(c, a), d) / det;
+            // a little beyond an end: a way that stops just short of the other still meets it
+            if (u < -NODE_M / l || u > 1 + NODE_M / l || v < -NODE_M / m || v > 1 + NODE_M / m) continue;
+            const cu = Math.max(0, Math.min(1, u)), cv = Math.max(0, Math.min(1, v));
+            const za = s.top[i]! + (s.top[i + 1]! - s.top[i]!) * cu, zb = t.top[o.i]! + (t.top[o.i + 1]! - t.top[o.i]!) * cv;
+            if (Math.abs(za - zb) > NODE_Z_M) continue;
+            // an end point of either is the place both get
+            const ends = [a, b, c, t.p[o.i + 1]!];
+            const x0: XY = [a[0] + d[0] * cu, a[1] + d[1] * cu];
+            const at = ends.find((q) => dist(q, x0) <= NODE_M) ?? x0;
+            insert(k, i, cu, at);
+            insert(o.k, o.i, cv, at);
+          }
+          cell.push({ k, i });
+        }
+    }
+  });
+  return streets.map((s, k) => {
+    if (!extra[k]!.size) return s;
+    const p: XY[] = [], top: number[] = [];
+    s.p.forEach((q, i) => {
+      p.push(q);
+      top.push(s.top[i]!);
+      for (const e of (extra[k]!.get(i) ?? []).sort((x, y) => x.u - y.u)) {
+        p.push(e.at);
+        top.push(s.top[i]! + (s.top[i + 1]! - s.top[i]!) * e.u);
+      }
+    });
+    return { ...s, p, top };
+  });
+}
+
 /** where the junctions are, their outlines, and what of the streets they replace */
 export function findJunctions(streets: readonly JunctionStreet[]): Junctions {
-  const lines: Line[] = streets.filter((s) => s.p.length >= 2).map((s) => {
+  const lines: Line[] = shareCrossings(streets.filter((s) => s.p.length >= 2)).map((s) => {
     const cum = [0];
     for (let i = 1; i < s.p.length; i++) cum.push(cum[i - 1]! + dist(s.p[i - 1]!, s.p[i]!));
     return { s, cum, stops: [] };
   });
+  const forks: Fork[] = [];
   const all = nodesOf(lines).filter((n) => matters(lines, n.hits));
+  const forked = new Set(all.flatMap((n, k) => (isFork(armsAt(lines, n.hits)) ? [k] : [])));
   all.forEach((n, k) => { for (const h of n.hits) lines[h.line]!.stops.push({ i: h.i, node: k }); });
   for (const l of lines) l.stops.sort((a, b) => a.i - b.i);
 
@@ -299,7 +496,7 @@ export function findJunctions(streets: readonly JunctionStreet[]): Junctions {
     }
     let joined = false;
     for (const [arm, cut] of need) {
-      if (arm.far === undefined || arm.len > JOIN_M || find(arm.far) === find(arm.node)) continue;
+      if (arm.far === undefined || arm.len > JOIN_M || find(arm.far) === find(arm.node) || forked.has(arm.node) || forked.has(arm.far)) continue;
       const back = armsOf[arm.far]!.find((a) => a.line === arm.line && a.dir === -arm.dir && a.far === arm.node);
       if (!back || cut + (need.get(back) ?? 0) < arm.len - 1) continue;
       const group = [...groups.get(find(arm.node))!, ...groups.get(find(arm.far))!];
@@ -317,9 +514,17 @@ export function findJunctions(streets: readonly JunctionStreet[]): Junctions {
   for (const g of members()) {
     const arms = external(g);
     if (arms.length < 2) continue;
+    for (const a of arms) a.link = Math.max(0, ...armsOf[a.node]!.filter((b) => !arms.includes(b)).map((b) => b.half));
     const sides = layout(arms, at);
-    const o = outline(sides);
-    if (!o) { skipped.push(at(g[0]!)); continue; }
+    const fork = forked.has(g[0]!);
+    const o = fork ? forkOutline(sides) : outline(sides);
+    if (!o) {
+      const n = all[g[0]!]!;
+      // as wide as the second widest road: a slip road's patch is its own, not the main road's
+      if (fork) forks.push({ at: n.at, z: n.z, level: n.level, half: armsAt(lines, n.hits).map((a) => a.half).sort((a, b) => b - a)[1]! });
+      else skipped.push(at(g[0]!));
+      continue;
+    }
     const widest = arms.reduce((a, b) => (b.half > a.half ? b : a));
     list.push({ level: all[g[0]!]!.level, ...o, street: widest.line.s.id, arms: arms.length });
     for (const a of arms) {
@@ -329,7 +534,7 @@ export function findJunctions(streets: readonly JunctionStreet[]): Junctions {
     // the roads inside the junction are all surface
     for (const n of g) for (const a of armsOf[n]!) if (a.dir > 0 && !arms.includes(a)) cut(a.line.s.id, a.s0, a.s0 + a.len);
   }
-  return { list, skipped, cuts, at: indexOf(list) };
+  return { list, forks, skipped, cuts, at: indexOf(list) };
 }
 
 /** the height of the junction surface at a place, if one of the level lies there */
@@ -413,6 +618,17 @@ export function buildJunction(out: Soup, j: Junction, ground: (x: number, y: num
     out.quad([a[0], a[1], ka], [a2[0], a2[1], ka], [b2[0], b2[1], kb], [b[0], b[1], kb], kerbRgb, [0, 0, 1]);
     const nn = normal(e);
     out.quad([a2[0], a2[1], ka], [b2[0], b2[1], kb], [b2[0], b2[1], Math.min(ground(b2[0], b2[1]), kb) - SKIRT], [a2[0], a2[1], Math.min(ground(a2[0], a2[1]), ka) - SKIRT], side, [nn[0], nn[1], 0]);
+  }
+}
+
+/** The round patch at a fork: asphalt a hair under the roads', and its kerb under every asphalt there. */
+export function buildFork(out: Soup, f: Fork, surface: Rgb, kerbRgb: Rgb): void {
+  const [x, y] = f.at;
+  const SEG = 16;
+  const ring = (r: number, k: number, z: number) => [x + r * Math.cos((2 * Math.PI * k) / SEG), y + r * Math.sin((2 * Math.PI * k) / SEG), z];
+  for (let k = 0; k < SEG; k++) {
+    out.tri([x, y, f.z - 0.005], ring(f.half, k, f.z - 0.005), ring(f.half, k + 1, f.z - 0.005), surface, [0, 0, 1]);
+    out.quad(ring(f.half, k, f.z - KERB_DROP), ring(f.half + KERB_W, k, f.z - KERB_DROP), ring(f.half + KERB_W, k + 1, f.z - KERB_DROP), ring(f.half, k + 1, f.z - KERB_DROP), kerbRgb, [0, 0, 1]);
   }
 }
 

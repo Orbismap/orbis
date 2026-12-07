@@ -157,7 +157,7 @@ describe('the deck twins and the streets of the stage', () => {
     const release = roadsChannel.present();
     expect(roadsChannel.presented.value).toBe(true);
     for (const id of SURFACES) expect(muted(r.log), id).toContain(id);
-    // nothing else is muted by it: the dashes of the steps and the tunnel twins stay
+    // nothing else is muted by it: the tunnel twins stay
     expect(muted(r.log).filter((id) => id.includes('steps') || id.includes('.t.') || id.includes('label'))).toEqual([]);
     release();
     expect(roadsChannel.presented.value).toBe(false);
@@ -200,11 +200,11 @@ describe('the deck twins and the streets of the stage', () => {
   });
 });
 
-describe('tunnels and steps with the lines there', () => {
+describe('tunnels with the lines there', () => {
   const FP = [[[[13.39, 52.49], [13.41, 52.49], [13.41, 52.51], [13.39, 52.49]]]];
-  const TUNNEL_LINES: DeckLines = { lines: [{ id: 't1', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 28], kind: 'road', width: 7, mid: '', level: -1 }, { id: 's1', group: '', line: [[13.4, 52.5], [13.4001, 52.5]], z: [30, 33], kind: 'steps', width: 2, mid: '', level: 0 }], groups: [], tunnels: ['t1'] };
+  const TUNNEL_LINES: DeckLines = { lines: [{ id: 't1', group: 'g', line: [[13.4, 52.5], [13.4003, 52.5]], z: [30, 28], kind: 'road', width: 7, mid: '', level: -1 }], groups: [], tunnels: ['t1'] };
 
-  it('has a twin of the flat tunnel layers (under the terrain, never hidden by it) and of the dashes of the steps, nothing for the flat ground roads', () => {
+  it('has a twin of the flat tunnel layers (under the terrain, never hidden by it), nothing for the steps or the flat ground roads', () => {
     const r = rig();
     deckLines.value = TUNNEL_LINES;
     const twin = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}.deck`)!;
@@ -216,13 +216,11 @@ describe('tunnels and steps with the lines there', () => {
       expect(twin(id).layout!['line-cap']).toBe('butt');
       expect(twin(id).filter).toEqual(r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!.filter);
     }
-    expect(twin('net.steps')).toBeDefined();
-    expect(twin('net.steps').paint!['line-dasharray']).toEqual([0.2, 0.2]);
-    expect(twin('net.steps').minzoom).toBe(16);
+    expect(twin('net.steps')).toBeUndefined();
     expect(twin('net.g.surf')).toBeUndefined();
     expect(twin('net.paths')).toBeUndefined();
     const roads = r.sources.get('strassenmarkierungen.deck-roads') as { features: { properties: Record<string, unknown> }[] };
-    expect(roads.features.map((f) => f.properties.lv)).toEqual([-1, 0]);
+    expect(roads.features.map((f) => f.properties.lv)).toEqual([-1]);
     r.handle.destroy();
   });
   it('steps the flat tunnels aside only once the lines are drawn: filtered for part of the tunnels, muted for all of them; and gives them back', () => {

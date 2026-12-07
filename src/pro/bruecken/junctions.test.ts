@@ -99,3 +99,67 @@ describe('what is a junction', () => {
     expect(f.list).toHaveLength(2);
   });
 });
+
+describe('streets that cross without a point in common', () => {
+  it('meet in a junction, with every road cut back at its place along it', () => {
+    const found = findJunctions(ids(street([[-60, 0], [60, 0]]), street([[0, -60], [0, 60]])));
+    expect(found.list).toHaveLength(1);
+    expect(found.list[0]!.arms).toBe(4);
+    const left = leftOf([[-60, 0], [60, 0]], found.cuts.get(0)!);
+    expect(left).toHaveLength(2);
+    expect(left[0]!.p[1]![0]).toBeCloseTo(-6.6, 5);
+  });
+
+  it('stay apart at another height', () => {
+    expect(findJunctions(ids(street([[-60, 0], [60, 0]]), street([[0, -60], [0, 60]], { z: () => 5 }))).list).toHaveLength(0);
+  });
+
+  // a side road over one carriageway into the other, as the tiles have it at 52.5183 N 13.4096 E
+  it('leave no road lying over the middle of the side road', () => {
+    const minor: XY[] = [[-44.8, 59.1], [-25.4, 35.6], [-13.3, 20.7], [20.5, -21]];
+    const found = findJunctions(ids(
+      street([[43.6, 12.8], [28.6, 1.1], [18.4, -7], [7.5, -15.7], [-3.4, -24.5], [-20.6, -38.6]], { half: 3.6 }),
+      street([[-49, -78.3], [-18.5, -52.8], [20.5, -21]], { half: 3.6 }),
+      street([[20.5, -21], [55.6, 6.9]], { half: 3.6 }),
+      street(minor, { half: 2.5 }),
+    ));
+    expect(found.skipped).toHaveLength(0);
+    // where the two lines cross, and halfway on to the other carriageway
+    expect(found.at(12.3, -10.9, 0)).toBeDefined();
+    expect(found.at(16.4, -16, 0)).toBeDefined();
+  });
+});
+
+describe('roads that leave a node nearly the same way', () => {
+  it('run apart as far as their edges meet, and the others run into each other in a curve', () => {
+    const found = findJunctions(ids(street([[-60, 0], [0, 0], [60, 0]]), street([[0, 0], [60, 20]], { half: 2 })));
+    expect(found.list).toHaveLength(1);
+    expect(found.forks).toHaveLength(0);
+    // the two edges meet about 15 m out: asphalt up to there, ground in the wedge beyond
+    expect(found.at(8, 2.8, 0)).toBeDefined();
+    expect(found.at(18, 3.4, 0)).toBeUndefined();
+    expect(mouths(found.list[0]!)).toHaveLength(3);
+  });
+  it('keep a round patch where they are too short to run apart', () => {
+    const found = findJunctions(ids(street([[-60, 0], [0, 0], [60, 0]]), street([[0, 0], [9, 3]], { half: 2 })));
+    expect(found.list).toHaveLength(0);
+    expect(found.cuts.size).toBe(0);
+    expect(found.forks).toHaveLength(1);
+    expect(found.forks[0]).toMatchObject({ at: [0, 0], half: 3 });
+  });
+  it('are a junction where the slip road leaves squarely', () => {
+    expect(findJunctions(ids(street([[-60, 0], [0, 0], [60, 0]]), street([[0, 0], [45, 60]]))).forks).toHaveLength(0);
+  });
+});
+
+describe('two carriageways side by side, joined by a short road', () => {
+  const found = findJunctions(ids(street([[0, -40], [0, 0], [0, 40]], { half: 3.6 }), street([[13.8, -40], [13.8, 0], [13.8, 40]], { half: 3.6 }), street([[-40, 0], [0, 0], [13.8, 0]], { half: 2.5 })));
+  it('are one surface that is as wide as the joining road between them, not pinched to a point', () => {
+    expect(found.list).toHaveLength(1);
+    expect(found.skipped).toHaveLength(0);
+    for (const x of [4, 6.9, 10]) for (const y of [-2.4, 0, 2.4]) expect(found.at(x, y, 0)).toBeDefined();
+    // the ground between the carriageways stays outside it
+    expect(found.at(6.9, 4, 0)).toBeUndefined();
+    expect(found.at(6.9, -4, 0)).toBeUndefined();
+  });
+});

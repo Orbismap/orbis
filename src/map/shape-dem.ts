@@ -7,6 +7,7 @@
 //   1. road beds: the terrain is raised to the road (only up), the largest of all beds wins, so their order does not matter;
 //   2. pads: level at the end of a bridge (cut or fill), blended into the surroundings, then the level ground under a whole place;
 //   3. tunnel cuts: lowered to the road (only down), the lowest of all wins;
+//   (before the cuts: late digs, under the streets);
 //   4. the ends of steps: a short level landing, as the pads.
 import type { AreaShape, BedShape, CutShape, DigShape, PadShape, ShapeGroup, TerrainShape } from '../ext/types';
 import { DEM_SIZE } from './terrarium';
@@ -19,6 +20,8 @@ export const BED_SLOPE = 0.5;
 export const BED_SHOULDER_M = 8;
 /** a cutting's sides rise this much a metre (1 : 1.5) and end this far from the road's edge (m) */
 export const CUT_SLOPE = 1 / 1.5;
+/** the sides of a tunnel's cutting are steep: a retaining wall stands there (`pro/bruecken/cutwalls.ts`) */
+export const CUT_WALL_SLOPE = 4;
 export const CUT_SIDE_M = 24;
 /** the terrain under a deck is lowered fully across the deck and fades out over this beyond its edge (m) */
 export const DIG_BLEND_M = 3;
@@ -100,7 +103,7 @@ function cutSegment(s: CutShape, k: number, x: number, y: number, h: number): nu
   const t = Math.min(1, Math.max(0, (qx * sx + qy * sy) / (sx * sx + sy * sy || 1e-9)));
   const d = Math.hypot(qx - t * sx, qy - t * sy);
   if (d > s.half + CUT_SIDE_M) return h;
-  const target = s.z[k]! + (s.z[k + 1]! - s.z[k]!) * t + (d > s.half ? (d - s.half) * CUT_SLOPE : 0);
+  const target = s.z[k]! + (s.z[k + 1]! - s.z[k]!) * t + (d > s.half ? (d - s.half) * CUT_WALL_SLOPE : 0);
   return target < h ? target : h;
 }
 
@@ -170,7 +173,9 @@ function areaPoint(s: AreaShape, x: number, y: number, h: number): number {
   return s.z >= h ? Math.max(h, s.z - near * BED_SLOPE) : Math.min(h, s.z + near * CUT_SLOPE);
 }
 
-const PHASES = ['dig', 'bed', 'pad', 'area', 'cut', 'stairs'] as const;
+const PHASES = ['dig', 'bed', 'pad', 'area', 'late', 'cut', 'stairs'] as const;
+/** the phase a shape is applied in: its kind, a late dig after the raising ones */
+const phaseOf = (s: TerrainShape) => (s.kind === 'dig' && s.late ? 'late' : s.kind);
 /** `area` is not a kind of `shapes`: its phase takes the groups' `areas` */
 /** one stretch of a line shape applied to one place */
 function lineSegment(s: BedShape | CutShape | DigShape, k: number, x: number, y: number, h: number): number {
@@ -194,7 +199,7 @@ export function shapedAt(groups: readonly ShapeGroup[], lng: number, lat: number
     for (const g of mine) {
       const x = (lng - g.anchor[0]) * frameOf(g), y = (lat - g.anchor[1]) * SHAPE_M_PER_DEG;
       if (phase === 'area') for (const a of g.areas ?? []) h = areaPoint(a, x, y, h);
-      for (const s of g.shapes) if (s.kind === phase) h = point(s, x, y, h);
+      for (const s of g.shapes) if (phaseOf(s) === phase) h = point(s, x, y, h);
     }
   }
   return h;
@@ -223,7 +228,7 @@ export function shapeTile(h: Float32Array, z: number, x: number, y: number, grou
         }
       }
       for (const s of g.shapes) {
-        if (s.kind !== phase) continue;
+        if (phaseOf(s) !== phase) continue;
         if (!('line' in s)) {
           const w = windowOf(reachOf(s), px, py);
           if (w) for (let j = w[2]; j <= w[3]; j++) for (let i = w[0]; i <= w[1]; i++) h[j * N + i] = padPoint(s, px[i]!, py[j]!, h[j * N + i]!);

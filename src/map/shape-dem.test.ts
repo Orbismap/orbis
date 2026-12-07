@@ -110,7 +110,8 @@ describe('tunnel cut', () => {
     expect(t.h[pixelAt(t, -3, 0)]).toBe(30);
     expect(t.h[pixelAt(t, -10, 0)]).toBe(30);
     // the sides rise by the slope until they meet the ground; far out nothing changes
-    const side = t.h[pixelAt(t, 30, 4 + 3)]!;
+    // steep sides: a retaining wall stands there
+    const side = t.h[pixelAt(t, 30, 4 + 1)]!;
     expect(side).toBeGreaterThan(20.5);
     expect(side).toBeLessThan(30);
     expect(t.h[pixelAt(t, 30, 4 + CUT_SIDE_M + 3)]).toBe(30);
