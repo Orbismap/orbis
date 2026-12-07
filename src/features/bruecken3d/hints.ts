@@ -6,6 +6,7 @@
 import { VectorTile } from '@mapbox/vector-tile';
 import { PMTiles } from 'pmtiles';
 import { PbfReader } from 'pbf';
+import type { TileReader } from '../../data/areatiles';
 import { bucketUrl } from '../../data/endpoints';
 import { osmFiles } from '../../data/osmfiles';
 import type { LngLat } from './chains';
@@ -87,39 +88,33 @@ export function decodeHints(data: Uint8Array, x: number, y: number, z = 14): Hin
   return { areas: out.areas.map(clean), lines: out.lines.map(clean), steps: out.steps.map(clean) };
 }
 
-/** where the hint tiles are read from: the archive's tile (null: there is none, a place without hints) */
-export interface HintReader {
-  /** whether there are hint tiles at all (the file exists); decided once */
-  ready(): Promise<boolean>;
-  /** the bytes of a zoom-14 tile, decompressed; null: no such tile. Rejects when it could not be read (tried again later) */
-  read(x: number, y: number): Promise<Uint8Array | null>;
-}
+/** where the hint tiles are read from */
+export type HintReader = TileReader;
 
 let reader: HintReader | undefined;
 
-/** the archive's address: a test's, in development (`?brunnel=<url>`), else the current file of the bucket (undefined: none) */
-async function hintUrl(): Promise<string | undefined> {
+/** an archive's address: a test's, in development (`?<set>=<url>`), else the current file of the bucket (undefined: none) */
+async function archiveUrl(set: string): Promise<string | undefined> {
   if (import.meta.env.DEV && typeof location !== 'undefined') {
-    const own = new URLSearchParams(location.search).get('brunnel');
+    const own = new URLSearchParams(location.search).get(set);
     if (own) return own;
   }
-  const file = (await osmFiles())[HINT_SET];
+  const file = (await osmFiles())[set];
   return file ? bucketUrl('osm', file) : undefined;
 }
 
 /**
- * The reader of the archive, the same for everybody. Whether the file is there is found out once: without an entry in meta.json, or when its header
+ * A reader of the zoom-14 archive of a set. Whether the file is there is found out once: without an entry in meta.json, or when its header
  * cannot be read (404, offline), `ready()` says false for good and nothing more is asked of the network.
  */
-export function hintReader(): HintReader {
-  if (reader) return reader;
-  const archive: Promise<PMTiles | undefined> = hintUrl().then(async (url) => {
+export function archiveReader(set: string): TileReader {
+  const archive: Promise<PMTiles | undefined> = archiveUrl(set).then(async (url) => {
     if (!url) return undefined;
     const pm = new PMTiles(url);
     await pm.getHeader();
     return pm;
   }).catch(() => undefined);
-  reader = {
+  return {
     ready: () => archive.then((pm) => !!pm),
     read: async (x, y) => {
       const pm = await archive;
@@ -128,8 +123,10 @@ export function hintReader(): HintReader {
       return tile ? new Uint8Array(tile.data) : null;
     },
   };
-  return reader;
 }
+
+/** The reader of the hint tiles, the same for everybody. */
+export const hintReader = (): HintReader => (reader ??= archiveReader(HINT_SET));
 
 /** forgets the archive (for tests) */
 export const resetHintReader = () => { reader = undefined; };

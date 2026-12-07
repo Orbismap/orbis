@@ -418,3 +418,17 @@ export function pointAlong(pts: XY[], s: number): { p: XY; bearing: number } | u
   }
   return undefined;
 }
+
+/** The polyline moved `d` metres to its left (negative: right), corners mitred (but never by more than twice `d`). */
+export function offsetLine(pts: readonly XY[], d: number): XY[] {
+  const normal = (a: XY, b: XY): XY | undefined => { const l = len(a, b); return l > 1e-9 ? [-(b[1] - a[1]) / l, (b[0] - a[0]) / l] : undefined; };
+  return pts.map((p, i) => {
+    const n1 = i > 0 ? normal(pts[i - 1]!, p) : undefined, n2 = i < pts.length - 1 ? normal(p, pts[i + 1]!) : undefined;
+    const u: XY = n1 && n2 ? [n1[0] + n2[0], n1[1] + n2[1]] : (n1 ?? n2 ?? [0, 0]);
+    const l = Math.hypot(u[0], u[1]);
+    if (!l) return [p[0], p[1]];
+    const m: XY = [u[0] / l, u[1] / l], ref = n1 ?? m;
+    const k = d / Math.max(0.5, m[0] * ref[0] + m[1] * ref[1]);
+    return [p[0] + m[0] * k, p[1] + m[1] * k];
+  });
+}

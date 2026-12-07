@@ -20,6 +20,7 @@ import type { RoadNetSample } from '../../ext/types';
 import { stepHintsOf } from '../../features/bruecken3d/hint-attach';
 import type { HintTile } from '../../features/bruecken3d/hints';
 import { StepHintSource } from '../../features/bruecken3d/step-hints';
+import { RoadHintSource } from '../../features/strassen/roadhints';
 import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
@@ -134,7 +135,7 @@ export default defineLayer({
   ...(import.meta.env.DEV ? { options: [{ id: 'debug', label: 'Debug-Ansicht (3D-Straßen)', type: 'toggle' as const, default: false }] } : {}),
   sources: [{ name: 'OpenStreetMap-Mitwirkende, OpenFreeMap', url: 'https://www.openstreetmap.org/copyright', license: 'ODbL 1.0' }, DEM_SOURCE],
   legend: { type: 'classes', items: [
-    { color: WHITE, label: 'Mittellinien (aus der Straßenklasse abgeleitet)', shape: 'line' },
+    { color: WHITE, label: 'Mittellinien (aus Spurzahl oder Straßenklasse)', shape: 'line' },
     { color: WHITE, label: 'Zebrastreifen, Haltelinien, Pfeile (OpenStreetMap)', shape: 'line' },
     { color: ASPHALT, label: 'Fahrbahn in echter Breite', shape: 'line' },
     { color: '#9097a3', label: 'Brücke: Pfeiler (Orbis Pro)', shape: 'square' },
@@ -484,6 +485,9 @@ export default defineLayer({
     const SEND_MARGIN = 0.3;
     // the hint tiles for the steps (nothing is asked of the network where the hint file does not exist)
     const stepHints = new StepHintSource();
+    // width and lanes of the streets (nothing is asked of the network where the file does not exist). The first build does not wait long for them
+    const roadHints = new RoadHintSource();
+    const HINT_WAIT_MS = 1500;
     const send = () => {
       if (!roadsChannel.listening) return;
       if (!lastNet || !want3d.peek()) { if (sent) { sent = undefined; sentSeq++; roadsChannel.publish(() => []); } return; }
@@ -532,12 +536,16 @@ export default defineLayer({
         const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
         for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords, bridge: p.brunnel === 'bridge', tile: [_z, _x, _y] });
       }
-      const signature = roadSignature(raw);
-      if (signature === madeOf) { seq++; built = area; send(); return; } // an answer still on its way is for other roads: dropped
+      const mine = ++seq; // an answer still on its way is for other roads: dropped
+      const asked = roadHints.around(area).then((t) => t.flat(), () => []);
+      const hints = await Promise.race([asked, new Promise<null>((done) => setTimeout(done, HINT_WAIT_MS, null))]);
+      if (hints === null) void asked.then((h) => { if (h.length && !dead) { dirty = true; schedule(); } });
+      if (mine !== seq) return;
+      const signature = `${roadSignature(raw)}:${hints?.length ?? 0}`;
+      if (signature === madeOf) { built = area; send(); return; }
       const c = ml.getCenter();
-      const mine = ++seq;
       try {
-        const net = await runParser('roadNet', { roads: raw, lon0: c.lng, lat0: c.lat }, { signal: ctx.signal });
+        const net = await runParser('roadNet', { roads: raw, lon0: c.lng, lat0: c.lat, hints: hints ?? [] }, { signal: ctx.signal });
         if (mine !== seq) return;
         rs.setData(net.roads as never);
         ms.setData(net.marks as never);

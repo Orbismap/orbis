@@ -2,9 +2,10 @@
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
 import { widthsBeside } from './roadbeside';
+import { hintMatcher, laneLines, type Measured, type RoadHint } from './roadwidth';
 import { ROAD_COLOURS } from './roadcolours';
 import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
-import { cutLine, junctionZones, localFrame, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
+import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
 /** bridge: a `brunnel=bridge` way (not just a raised `layer`): Orbis Pro stands a 3D deck on it, which carries the surface and the markings, so the flat ones leave out `br` features */
@@ -64,6 +65,8 @@ export const GROUND_KERB = 1, BRIDGE_KERB = 2.4;
 /** kerb colours: normal road and bridge; the kerb blends from one to the other on the road leading to a bridge */
 export const KERB_GROUND = ROAD_COLOURS.dark.kerb, KERB_BRIDGE = ROAD_COLOURS.dark.bridgeKerb;
 const TAPER = 14;
+/** a street's end lies this close to a bridge's (m) when it runs onto it; its width may differ from the deck's by BRIDGE_STEP_M at most */
+const BRIDGE_END_M = 3, BRIDGE_STEP_M = 1.5;
 const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 export const lerpColour = (a: string, b: string, t: number) => `#${hex(a).map((v, i) => Math.round(v + (hex(b)[i]! - v) * t).toString(16).padStart(2, '0')).join('')}`;
 const Q = 0.3;
@@ -113,7 +116,7 @@ export function mergeChains(runs: Run[]): Run[] {
   return lines.filter((l): l is Run => !!l);
 }
 
-export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
+export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: readonly RoadHint[] = []): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
   const fr = localFrame(lon0, lat0);
   // tiles overlap in their buffers: each keeps what lies in its own square (`roadtiles.ts`), the halves meet again at the border
   const squares = ownSquares(raw.flatMap((r) => (r.tile ? [r.tile] : [])));
@@ -148,10 +151,27 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
   const joined = mergeChains(runs);
   // junctions first (ends snapped onto the road they join, those places pinned), then the corners are rounded around them
   const snapped = snapNetwork(joined.map((x) => x.pts));
-  const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec }));
+  const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec, m: undefined as Measured | undefined }));
+  // what OpenStreetMap says of a street beats the width of its class. Ground only: the decks of the bridges are built from the class
+  const measured = hintMatcher(hints, fr.to);
+  // so a street that runs onto a bridge does not change its width there by more than BRIDGE_STEP_M (the deck keeps its class width)
+  const deckEnds = lines.filter((l) => l.r.bridge && !PATH_CLASSES.includes(l.r.cls)).flatMap((l) => [l.pts[0]!, l.pts[l.pts.length - 1]!].map((p) => ({ p, w: l.spec.w })));
+  const deckAt = (p: XY) => deckEnds.find((d) => Math.hypot(d.p[0] - p[0], d.p[1] - p[1]) < BRIDGE_END_M)?.w;
+  for (const l of lines) {
+    if (!hints.length || PATH_CLASSES.includes(l.r.cls) || l.r.level !== 0 || l.r.bridge) continue;
+    const m = measured(l.pts, l.r.cls, l.spec.w);
+    // one lane (or none painted) has no line in the middle, two and more have one, whatever the class or the oneway says
+    const mid = m.lanes === undefined ? l.spec.mid : m.lanes < 2 ? '' : SPEC[l.r.cls]!.mid || l.spec.mid;
+    let w = m.w ?? l.spec.w;
+    for (const deck of [deckAt(l.pts[0]!), deckAt(l.pts[l.pts.length - 1]!)]) if (deck !== undefined) w = Math.max(deck - BRIDGE_STEP_M, Math.min(deck + BRIDGE_STEP_M, w));
+    l.spec = { ...l.spec, w, mid };
+    l.m = m;
+  }
   // the two carriageways of a dual carriageway must not lie on each other: no wider than they are apart (`roadbeside.ts`)
   const beside = widthsBeside(lines.map((l) => ({ pts: l.pts, w: l.spec.w, level: l.r.level, takes: l.r.oneway !== 0 && !PATH_CLASSES.includes(l.r.cls) })));
   lines.forEach((l, i) => { l.spec = { ...l.spec, w: beside[i]! }; });
+  // the lines between the lanes, where OpenStreetMap says how many there are (after the width is final: a narrowed carriageway has narrower lanes)
+  const lanes = lines.map((l) => (l.m && l.spec.mid ? laneLines(l.r.oneway, l.m, l.spec.w) : undefined));
   const roads: Feature<LineString, RoadProps>[] = lines.map(({ r, pts, spec }) => ({
     type: 'Feature', geometry: { type: 'LineString', coordinates: pts.map(fr.from) },
     properties: { cls: r.cls, rank: spec.rank, w: spec.w, ow: r.oneway, mid: spec.mid, lv: r.level, pth: PATH_CLASSES.includes(r.cls) ? 1 : 0, br: r.bridge ? 1 : 0 },
@@ -234,14 +254,23 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
       if (!clear(i, s, 2.6)) continue;
       const at = pointAlong(pts, s);
       if (!at) continue;
-      addZone(i, s - 2.4, s + 2.4);
-      arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from(at.p) }, properties: { rot: Math.round((at.bearing + (r.oneway < 0 ? 180 : 0)) % 360), lv: r.level, br: r.bridge ? 1 : 0 } });
+      const rot = Math.round((at.bearing + (r.oneway < 0 ? 180 : 0)) % 360);
+      const props = { rot, lv: r.level, br: r.bridge ? 1 : 0 };
+      // one in the middle of each lane where they are known: the lines between them run on beside the arrows
+      const lay = lanes[i];
+      if (!lay) addZone(i, s - 2.4, s + 2.4);
+      const b = (at.bearing * Math.PI) / 180, left: XY = [-Math.cos(b), Math.sin(b)];
+      for (const o of lay?.centres ?? [0]) arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from([at.p[0] + left[0] * o, at.p[1] + left[1] * o]) }, properties: props });
     }
   });
   const marks: Feature<LineString, { mid: Mid; lv: number; br: number }>[] = [];
   lines.forEach(({ r: r0, pts, spec }, i) => {
     if (!spec.mid || r0.level < 0) return;
-    for (const part of cutLine(pts, zonesAll.get(i) ?? [], 3)) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: part.map(fr.from) }, properties: { mid: spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 } });
+    const props = { mid: spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 };
+    const parts = cutLine(pts, zonesAll.get(i) ?? [], 3);
+    for (const { at } of lanes[i]?.lines ?? [{ at: 0 }]) {
+      for (const part of parts) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: (at ? offsetLine(part, at) : part).map(fr.from) }, properties: props });
+    }
   });
   return { arrows: { type: 'FeatureCollection', features: arrows }, zebras: { type: 'FeatureCollection', features: zebras }, kerbs: { type: 'FeatureCollection', features: kerbs }, roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
 }
