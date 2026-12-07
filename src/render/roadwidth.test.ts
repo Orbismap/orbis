@@ -77,6 +77,10 @@ describe('lane lines', () => {
     const road = (oneway: number) => ({ cls: 'secondary', oneway, level: 0, coords: [[13.4, 52.50001], [13.402, 52.50001]] });
     const two = buildRoadNet([road(0)], 13.401, 52.5, [hint({ lanes: 4, width: 14 })]);
     expect(two.marks.features).toHaveLength(3);
+    // the line between the directions is solid, the two between the lanes dashed
+    expect(two.marks.features.map((f) => f.properties.mid).sort()).toEqual(['a', 'a', 's']);
+    // two lanes, one each way: the usual dashed centre line
+    expect(buildRoadNet([road(0)], 13.401, 52.5, [hint({ lanes: 2, width: 9 })]).marks.features.map((f) => f.properties.mid)).toEqual(['a']);
     const one = buildRoadNet([road(1)], 13.401, 52.5, [hint({ lanes: 2, width: 7 })]);
     expect(one.marks.features).toHaveLength(1);
     expect(one.arrows.features.length % 2).toBe(0);

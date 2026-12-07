@@ -187,7 +187,7 @@ export interface BridgeSample {
   /** OSM `layer`: 1 and up on a bridge (1 when untagged), -1 and down in a tunnel */
   layer: number;
   /** the pattern of the centre line (as the flat road markings have it: dash and gap by road class), empty: none */
-  mid: '' | 'a' | 'b' | 'c' | 'd';
+  mid: '' | 'a' | 'b' | 'c' | 'd' | 's';
   /** a tunnel: nothing of it shows but its portals */
   tunnel: boolean;
   /** a tunnel: whether it comes up to the ground at the start and at the end of `line` (a portal is built there) */
@@ -242,9 +242,9 @@ export interface RoadNetSample {
   id: string;
   /** show the debug view of what is built (`pro/bruecken/debug.ts`) */
   debug?: boolean;
-  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
+  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd' | 's'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
   /** centre lines, already cut at junctions, crossings and arrows */
-  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd'; level: number; bridge: boolean }[];
+  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd' | 's'; level: number; bridge: boolean }[];
   /** oneway arrows: `rot` in degrees clockwise from north */
   arrows: { at: [number, number]; rot: number; level: number; bridge: boolean }[];
   /** zebra crossings: the stripes, each a ring of four corners */
@@ -272,7 +272,7 @@ export interface DeckLine {
   /** width of the carriageway or footway in metres */
   width: number;
   /** the centre line pattern, as in `BridgeSample` (empty: none) */
-  mid: '' | 'a' | 'b' | 'c' | 'd';
+  mid: '' | 'a' | 'b' | 'c' | 'd' | 's';
   /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge, -1 in a tunnel */
   level: number;
 }

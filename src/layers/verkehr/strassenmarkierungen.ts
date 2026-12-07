@@ -68,7 +68,7 @@ export const metres = (v: Num, k: number, minPx = -Infinity): Expr => {
 const all = (...f: Expr[]): Expr => ['all', ...f] as unknown as Expr;
 const MID_W = 0.18;
 /** dash length / gap in metres per centre-line pattern of roadnet.ts */
-const MID: Record<string, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6] };
+const MID: Record<string, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6], s: [0, 0] };
 
 /** Level of a tile road: the OSM layer (-1..2), at least 1 on a bridge, below ground in a tunnel. */
 export const levelOf = (p: { brunnel?: string; layer?: number | string }): number => {
@@ -111,7 +111,7 @@ export function roadNetSample(net: NetOut, box: Box, id: string, hints: readonly
       return step ? { ...road, hints: step } : road;
     }),
     marks: net.marks.features.filter((f) => f.properties.lv >= 0 && f.properties.mid && f.geometry.coordinates.some(inBox)).map((f) => ({
-      line: f.geometry.coordinates.map(pt), mid: f.properties.mid as 'a' | 'b' | 'c' | 'd', level: f.properties.lv, bridge: f.properties.br === 1,
+      line: f.geometry.coordinates.map(pt), mid: f.properties.mid as 'a' | 'b' | 'c' | 'd' | 's', level: f.properties.lv, bridge: f.properties.br === 1,
     })),
     arrows: net.arrows.features.filter((f) => f.properties.lv >= 0 && inBox(f.geometry.coordinates)).map((f) => ({ at: pt(f.geometry.coordinates), rot: f.properties.rot, level: f.properties.lv, bridge: f.properties.br === 1 })),
     zebras: net.zebras.features.filter((f) => f.properties.lv >= 0 && f.geometry.coordinates.some((poly) => poly[0]!.some(inBox))).map((f) => ({
@@ -237,7 +237,7 @@ export default defineLayer({
       add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a], bridge: L.lv >= 1, tunnel: L.lv < 0, ground: L.lv === 0 });
       if (!L.marks) return;
       for (const [m, [d, g]] of Object.entries(MID)) {
-        add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], dash: [d / MID_W, g / MID_W], fade: [16.4, 17, 0.75], bridge: L.lv >= 1, ground: L.lv === 0 });
+        add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], ...(g ? { dash: [d / MID_W, g / MID_W] as [number, number] } : {}), fade: [16.4, 17, 0.75], bridge: L.lv >= 1, ground: L.lv === 0 });
       }
     };
     // footways and cycle ways lie UNDER the roads (a mapped crossing then shows as the road, not as a pale bar across it)

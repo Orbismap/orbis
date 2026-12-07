@@ -63,7 +63,7 @@ gefüllt ist, wurde nicht geprüft. Ein Spurfeld wurde nicht gefunden.
 3. **Danach zeichnen:** Spurlinien aus `lanes`, Pfeile aus `turn:lanes`, Park- und Radstreifen, Haltelinien (Regeln aus osm2streets).
    Spurlinien erledigt am 07.12.2026 (`laneLines` in `render/roadwidth.ts`): Linien zwischen allen Spuren, Mittellinie zwischen
    `lanes:forward`/`backward` (Rechtsverkehr), Spurbereich neben Park- und Radstreifen; Einbahnpfeile je Spur. Ohne Aufteilung bei ungerader
-   Spurzahl, oder bei Spuren unter 2,3 m, bleibt es bei der Mittellinie. Mittellinie und Leitlinien sehen noch gleich aus.
+   Spurzahl, oder bei Spuren unter 2,3 m, bleibt es bei der Mittellinie. Ab drei Spuren ist die Mittellinie durchgezogen (`mid: 's'`).
 
 Nicht empfohlen: osm2streets als Ganzes im Browser. Es braucht rohe OSM-Daten je Ausschnitt (Overpass) und würde unseren Netz- und
 Höhenbau doppeln.

@@ -10,8 +10,8 @@ import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lin
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
 /** bridge: a `brunnel=bridge` way (not just a raised `layer`): Orbis Pro stands a 3D deck on it, which carries the surface and the markings, so the flat ones leave out `br` features */
 export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][]; bridge?: boolean; /** the tile it came from: only what lies in its square counts */ tile?: TileId }
-/** mid: dash pattern of the centre line ('' none): a/b/c/d are rising dash lengths */
-export type Mid = '' | 'a' | 'b' | 'c' | 'd';
+/** mid: dash pattern of the centre line ('' none): a/b/c/d are rising dash lengths, s is solid */
+export type Mid = '' | 'a' | 'b' | 'c' | 'd' | 's';
 /** pth: 1 for footways and cycle ways (no kerb) */
 export interface RoadProps { cls: string; rank: number; w: number; ow: number; mid: Mid; lv: number; pth: number; br: number }
 export const PATH_CLASSES = ['foot', 'cycle', 'steps', 'ped'];
@@ -266,9 +266,11 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: 
   const marks: Feature<LineString, { mid: Mid; lv: number; br: number }>[] = [];
   lines.forEach(({ r: r0, pts, spec }, i) => {
     if (!spec.mid || r0.level < 0) return;
-    const props = { mid: spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 };
     const parts = cutLine(pts, zonesAll.get(i) ?? [], 3);
-    for (const { at } of lanes[i]?.lines ?? [{ at: 0 }]) {
+    const lay = lanes[i]?.lines ?? [{ at: 0, centre: false }];
+    for (const { at, centre } of lay) {
+      // between the directions of a street of three lanes and more the line is solid (no overtaking across it), as German streets have it
+      const props = { mid: centre && lay.length >= 2 ? ('s' as const) : spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 };
       for (const part of parts) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: (at ? offsetLine(part, at) : part).map(fr.from) }, properties: props });
     }
   });
