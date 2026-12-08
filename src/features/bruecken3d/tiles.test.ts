@@ -140,6 +140,21 @@ describe('TileFeed with hint tiles', () => {
     expect(b.reader.read).toHaveBeenCalledTimes(1);
     expect(b.late).not.toHaveBeenCalled();
   });
+  it('hands over the roads tile with the hint tile, and waits for it where only the roads archive exists', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('{') || !url.startsWith('https://t/')
+      ? { ok: true, status: 200, json: async () => ({ tiles: ['https://t/{z}/{x}/{y}'] }) }
+      : { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) })));
+    const calls: string[] = [];
+    const sink: TileSink = { add: () => {}, addHints: (_x, _y, bytes, roads) => calls.push(`${bytes ? bytes.length : 'none'} ${roads ? roads.length : 'none'}`), useHints: (on) => calls.push(`on ${on}`), drop: () => {} };
+    const none: HintReader = { ready: async () => false, read: vi.fn(async () => new Uint8Array([9])) };
+    const roads: HintReader = { ready: async () => true, read: vi.fn(async () => new Uint8Array([1, 2])) };
+    const feed = new TileFeed(sink, none, undefined, roads);
+    await feed.load(5, 6);
+    expect(calls).toEqual(['on true', 'none 2']);
+    expect(none.read).not.toHaveBeenCalled();
+    expect(feed.has(5, 6)).toBe(true);
+  });
   it('stops retrying once disposed', async () => {
     const { feed, reader } = setup(async () => { throw new Error('offline'); });
     await feed.load(5, 6);

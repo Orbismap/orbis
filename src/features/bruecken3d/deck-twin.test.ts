@@ -31,15 +31,14 @@ describe('deckFeatures', () => {
   it('is empty without lines', () => {
     expect(deckFeatures(null).roads.features).toEqual([]);
   });
-  it('has a tunnel as level -1 off the bridges, and a flight of steps as steps on the ground, each with its profile', () => {
-    const { roads, marks } = deckFeatures(lines(line({ id: 't', level: -1, mid: '', z: [100, 98, 96] }), line({ id: 's', kind: 'steps', level: 0, width: 2.5, mid: '', z: [10, 11, 12] })));
+  it('has a tunnel as level -1 off the bridges, with its profile', () => {
+    const { roads, marks } = deckFeatures(lines(line({ id: 't', level: -1, mid: '', z: [100, 98, 96] })));
     expect(roads.features[0]!.properties).toMatchObject({ lv: -1, br: 0, pth: 0, cls: 'primary' });
-    expect(roads.features[1]!.properties).toMatchObject({ lv: 0, br: 0, pth: 1, cls: 'steps', w: 2.5 });
     expect(marks.features).toHaveLength(0);
     expect(decodeProfile(roads.features[0]!.properties[ELEVATION_PROP] as string)[0]!.points.map((p) => p.z)).toEqual([100, 98, 96]);
   });
   it('lets only decks carry the heights of a bridge label', () => {
-    expect(deckRuns(lines(line({ id: 'b' }), line({ id: 't', level: -1 }), line({ id: 's', kind: 'steps', level: 0 })))).toHaveLength(1);
+    expect(deckRuns(lines(line({ id: 'b' }), line({ id: 't', level: -1 })))).toHaveLength(1);
   });
 });
 

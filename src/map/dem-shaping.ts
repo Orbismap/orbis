@@ -160,6 +160,13 @@ export class DemShaping {
     this.delivered.delete(key);
     this.delivered.set(key, { z, x, y, box: tileBox(z, x, y), used: new Map(used.map((g) => [g.id, g.sig])) });
     while (this.delivered.size > MAX_TILES) this.delivered.delete(this.delivered.keys().next().value!);
+    // shapes that came while the tile was on its way (`set` did not know it then): asked for again
+    if (this.shapesFor(z, x, y).some((g) => this.delivered.get(key)?.used.get(g.id) !== g.sig)) this.again([key, { z, x, y }]);
+  }
+
+  private again(...tiles: [string, { z: number; x: number; y: number }][]) {
+    for (const [key, t] of tiles) this.queue.set(key, t);
+    if (this.queue.size && this.timer === undefined) this.timer = setTimeout(() => this.refresh(), REFRESH_MS);
   }
 
   private worker: Worker | null | undefined;

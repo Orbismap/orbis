@@ -128,22 +128,31 @@ describe('a street is one surface where it meets another', () => {
     expect(Math.max(...xOf(both.streets))).toBeGreaterThan(118 + 2.9);
     expect(xOf(both.streets).filter((x) => x > 59.01 && x < 59.5).length).toBeGreaterThan(0);
   });
-  it('has the same height where several streets meet at one node (the same top function), a footway a step lower than a road', () => {
+  it('is one junction surface where several roads meet at one node, a footway there runs on as it was', () => {
     const slope: GroundAt = () => (x, y) => 100 + 0.02 * x + 0.01 * y;
     const sc = sceneOf(net({ roads: [road([[-40, 0], [0, 0]]), road([[0, 0], [40, 10]]), road([[0, 0], [0, -40]]), road([[0, 0], [-10, 30]], { cls: 'footway', path: true, width: 2 })] }), [], slope);
-    const roadZ: number[] = [], footZ: number[] = [];
+    expect(sc.stats.junctions).toBe(1);
+    const footZ: number[] = [];
     for (let i = 0; i < sc.streets.pos.length; i += 3) {
       const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
-      const d = Math.hypot(x, y);
-      // the asphalt's corners at the node: 3 m (a road) and 1 m (the footway) from it, level across
-      if (z > 100 && Math.abs(d - 3) < 0.05) roadZ.push(z);
-      if (z > 100 && Math.abs(d - 1) < 0.05) footZ.push(z);
+      if (z > 100 && Math.abs(Math.hypot(x, y) - 1) < 0.05) footZ.push(z);
     }
-    expect(roadZ.length).toBeGreaterThan(6);
-    roadZ.forEach((z) => expect(z).toBeGreaterThan(100 + ROAD_TOP - 0.06 - 1e-3));
-    roadZ.forEach((z) => expect(z).toBeLessThan(100 + ROAD_TOP + 1e-3));
-    expect(footZ.length).toBeGreaterThan(0);
-    footZ.forEach((z) => expect(z).toBeCloseTo(100 + PATH_TOP, 4));
+    // under the junction it lies a little lower than the kerb
+    expect(footZ.some((z) => z > 100 && z < 100 + PATH_TOP)).toBe(true);
+  });
+  it('lays no centre line across a junction', () => {
+    const roads = [road([[-60, 0], [0, 0]]), road([[0, 0], [60, 0]]), road([[0, 0], [0, 60]])];
+    const marks = [{ line: [ll(-60, 0), ll(60, 0)], mid: 'a' as const, level: 0, bridge: false }];
+    const sc = sceneOf(net({ roads, marks }));
+    const near: number[] = [], far: number[] = [];
+    for (let i = 0; i < sc.streets.pos.length; i += 3) {
+      const [x, y, z] = [sc.streets.pos[i]!, sc.streets.pos[i + 1]!, sc.streets.pos[i + 2]!];
+      // paint lies 3 cm over the asphalt, on the axis
+      if (Math.abs(Math.abs(y) - 0.09) > 0.01 || Math.abs(z - (100 + ROAD_TOP + 0.03)) > 1e-3) continue;
+      (Math.abs(x) < 2.5 ? near : far).push(x);
+    }
+    expect(near).toHaveLength(0);
+    expect(far.length).toBeGreaterThan(0);
   });
 });
 
@@ -224,27 +233,27 @@ describe('a street that runs onto a bridge: one surface from the ground over the
 });
 
 describe('the stairs meet the street they lead to', () => {
-  it('a stair end\'s height is the top of the footway it starts on, within 0.02 m', () => {
+  /** the top of the lowest tread: the highest face up just past the start of the flight at x = 40; a riser (0.16 m) over the flight's end there */
+  const firstTread = (sc: Scene) => {
+    const z: number[] = [];
+    for (let i = 0; i < sc.streets.pos.length; i += 9) {
+      const x = (sc.streets.pos[i]! + sc.streets.pos[i + 3]! + sc.streets.pos[i + 6]!) / 3;
+      if (sc.streets.nor[i + 2]! > 0 && x > 40.02 && x < 40.3) z.push(Math.max(sc.streets.pos[i + 2]!, sc.streets.pos[i + 5]!, sc.streets.pos[i + 8]!));
+    }
+    return Math.max(...z);
+  };
+  const stairs = road([[40, 0], [48, 0]], { cls: 'steps', path: true, width: 2 });
+  it('a stair end\'s height is the top of the footway it starts on', () => {
     const ground: GroundAt = () => (x) => (x <= 40 ? 100 + 0.01 * x : 100.4 + 0.5 * (x - 40));
-    const foot = road([[0, 0], [40, 0]], { cls: 'footway', path: true, width: 2 });
-    const stairs = road([[40, 0], [48, 0]], { cls: 'steps', path: true, width: 2 });
-    const sc = sceneOf(net({ roads: [foot, stairs] }), [], ground);
+    const sc = sceneOf(net({ roads: [road([[0, 0], [40, 0]], { cls: 'footway', path: true, width: 2 }), stairs] }), [], ground);
     expect(sc.stats.stairs).toBe(1);
-    const dashes = sc.lines.lines.find((l) => l.kind === 'steps')!;
-    // the profile of the treads: the line at the height of its treads, which stand half a riser over the slope between the ends
-    const rise = dashes.z[dashes.z.length - 1]! - dashes.z[0]!;
-    const count = Math.max(2, Math.round(Math.abs(rise) / 0.16));
-    const from = dashes.z[0]! - Math.abs(rise) / count / 2;
-    expect(Math.abs(from - (100.4 + 0.07))).toBeLessThan(0.02);
+    // the street stands on the smoothed ground, which rounds the kink at the foot of the flight by a few centimetres
+    expect(Math.abs(firstTread(sc) - 0.16 - (100.4 + 0.07))).toBeLessThan(0.07);
   });
   it('a stair end that starts on a road is as high as the road there (not a footway\'s step lower)', () => {
     const ground: GroundAt = () => (x) => (x <= 40 ? 100 : 100 + 0.5 * (x - 40));
-    const stairs = road([[40, 0], [48, 0]], { cls: 'steps', path: true, width: 2 });
     const sc = sceneOf(net({ roads: [road([[0, 0], [40, 0]]), stairs] }), [], ground);
-    const dashes = sc.lines.lines.find((l) => l.kind === 'steps')!;
-    const rise = dashes.z[dashes.z.length - 1]! - dashes.z[0]!;
-    const count = Math.max(2, Math.round(Math.abs(rise) / 0.16));
-    expect(Math.abs(dashes.z[0]! - Math.abs(rise) / count / 2 - (100 + ROAD_TOP))).toBeLessThan(0.02);
+    expect(Math.abs(firstTread(sc) - 0.16 - (100 + ROAD_TOP))).toBeLessThan(0.05);
   });
 });
 
@@ -258,6 +267,32 @@ describe('a tunnel\'s portal', () => {
     expect(Math.max(...xOf(sc.streets))).toBeLessThan(8);
     const y = sc.streets.pos.filter((_, i) => i % 3 === 1);
     expect(Math.max(...y)).toBeCloseTo(3 + KERB_W, 1);
+  });
+  it('a road into a tunnel goes down in the cutting, a road beside it stays up', () => {
+    // a narrow trench, 4 m deep, before the portal: the smooth reading of the ground alone would carry the road over it
+    const trench: GroundAt = () => (x, y) => (x < -1 && Math.abs(y) < 5 ? 96 : 100);
+    const sc = sceneOf(net({ roads: [road([[-60, 0], [0, 0]]), road([[-60, 9], [60, 9]])] }), [tunnel()], trench);
+    const z = (from: number, to: number) => { const out: number[] = []; for (let i = 0; i < sc.streets.pos.length; i += 3) if (sc.streets.pos[i]! > -30 && sc.streets.pos[i]! < 8 && sc.streets.pos[i + 1]! > from && sc.streets.pos[i + 1]! < to) out.push(sc.streets.pos[i + 2]!); return out; };
+    expect(Math.max(...z(-3, 3))).toBeLessThan(96.5);
+    expect(Math.min(...z(8, 10))).toBeGreaterThan(98);
+  });
+  it('retaining walls line the cutting from its floor to the ground, and stay under a street beside it', () => {
+    const trench: GroundAt = () => (x, y) => (x < -1 && Math.abs(y) < 5 ? 96 : 100);
+    const heights = (roads: ReturnType<typeof road>[], at: number) => {
+      const sc = sceneOf(net({ roads }), [tunnel()], trench);
+      const out: number[] = [];
+      // the face of the wall, 0.3 m outside the tunnel's width
+      for (let i = 0; i < sc.streets.pos.length; i += 3) if (sc.streets.pos[i]! < -2 && Math.abs(sc.streets.pos[i + 1]! - at) < 0.05) out.push(sc.streets.pos[i + 2]!);
+      return out;
+    };
+    const into = road([[-60, 0], [0, 0]]);
+    expect(Math.min(...heights([into], 4))).toBeLessThan(96);
+    expect(Math.max(...heights([into], 4))).toBeGreaterThan(99.9);
+    // a road at y = 6 covers the left wall: it ends under that road's surface
+    expect(Math.max(...heights([into, road([[-70, 6], [20, 6]])], 4))).toBeLessThan(100 + ROAD_TOP - 0.05);
+    // and has no coping there (its outer edge, 2.2 m outside the tunnel's width)
+    expect(heights([into], 5.9).length).toBeGreaterThan(0);
+    expect(heights([into, road([[-70, 6], [20, 6]])], 5.9)).toEqual([]);
   });
 });
 

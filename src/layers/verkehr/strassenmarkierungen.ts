@@ -5,7 +5,7 @@
 //   `features/bruecken3d/source.ts`, started here) and ALL road surfaces as 2.5D slabs with their markings, as one network: ground, ramps, bridge decks, footways
 //   (`pro/bruecken/roads.ts`), and gives back the lines of the decks with their heights (`deckLines`). Once it has built them (`roadsChannel.presented`) the flat
 //   layers of level 0 step aside (`ground` below: roads, footways, centre lines, steps, and the arrows and zebras of level 0), and so do the surface, kerb and centre-line
-//   twins of the decks (`deckSurfaces`; the labels on the decks and the dashes of the steps stay). The bridges get a TWIN of each of their flat layers (`deck-twin.ts`:
+//   twins of the decks (`deckSurfaces`; the labels on the decks and the steps are the stage's). The bridges get a TWIN of each of their flat layers (`deck-twin.ts`:
 //   the same paint and layout, plus `line-elevation-profile`) on the deck lines, which draw as before where the stage has no streets, and the flat bridges step aside
 //   once the twins are on screen (`bridgesCovered`).
 // Everything comes from the tiles (no extra requests): the tile rendering assumes the usual layout of each road class. Mapped
@@ -20,6 +20,7 @@ import type { RoadNetSample } from '../../ext/types';
 import { stepHintsOf } from '../../features/bruecken3d/hint-attach';
 import type { HintTile } from '../../features/bruecken3d/hints';
 import { StepHintSource } from '../../features/bruecken3d/step-hints';
+import { RoadHintSource } from '../../features/strassen/roadhints';
 import { startBridgeSource } from '../../features/bruecken3d/start';
 import { DEM_SOURCE } from '../../render/gl/latest';
 import { claimTerrain } from '../../state/view';
@@ -67,7 +68,7 @@ export const metres = (v: Num, k: number, minPx = -Infinity): Expr => {
 const all = (...f: Expr[]): Expr => ['all', ...f] as unknown as Expr;
 const MID_W = 0.18;
 /** dash length / gap in metres per centre-line pattern of roadnet.ts */
-const MID: Record<string, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6] };
+const MID: Record<string, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6], s: [0, 0] };
 
 /** Level of a tile road: the OSM layer (-1..2), at least 1 on a bridge, below ground in a tunnel. */
 export const levelOf = (p: { brunnel?: string; layer?: number | string }): number => {
@@ -90,18 +91,19 @@ export function roadSignature(roads: readonly RawRoad[]): string {
 }
 
 type Pt = [number, number];
-type NetOut = { roads: RoadFC; marks: MarkFC; arrows: { features: { geometry: { coordinates: number[] }; properties: { rot: number; lv: number; br: number } }[] }; zebras: { features: { geometry: { coordinates: number[][][][] }; properties: { lv: number; br: number } }[] } };
+type NetOut = { roads: RoadFC; marks: MarkFC; arrows: { features: { geometry: { coordinates: number[] }; properties: { rot: number; lv: number; br: number; k?: string } }[] }; zebras: { features: { geometry: { coordinates: number[][][][] }; properties: { lv: number; br: number } }[] } };
 
 /**
  * The street network as the 3D stage takes it: what of it lies in `box` (a line that touches it is taken whole), below ground left out (a tunnel
  * shows nothing but its portals). `hints` are the hint tiles around it (`features/bruecken3d/hints.ts`): the steps they list get their tread count,
  * incline and handrail.
  */
-export function roadNetSample(net: NetOut, box: Box, id: string, hints: readonly HintTile[] = []): RoadNetSample {
+export function roadNetSample(net: NetOut, box: Box, id: string, hints: readonly HintTile[] = [], debug = false): RoadNetSample {
   const inBox = (c: readonly number[]) => c[0]! >= box[0] && c[0]! <= box[2] && c[1]! >= box[1] && c[1]! <= box[3];
   const pt = (c: readonly number[]): Pt => [c[0]!, c[1]!];
   return {
     id,
+    ...(debug ? { debug } : {}),
     roads: net.roads.features.filter((f) => f.properties.lv >= 0 && f.geometry.coordinates.some(inBox)).map((f) => {
       const line = f.geometry.coordinates.map(pt);
       const road: RoadNetSample['roads'][number] = { line, cls: f.properties.cls, width: f.properties.w, mid: f.properties.mid, level: f.properties.lv, path: f.properties.pth === 1, bridge: f.properties.br === 1 };
@@ -109,9 +111,9 @@ export function roadNetSample(net: NetOut, box: Box, id: string, hints: readonly
       return step ? { ...road, hints: step } : road;
     }),
     marks: net.marks.features.filter((f) => f.properties.lv >= 0 && f.properties.mid && f.geometry.coordinates.some(inBox)).map((f) => ({
-      line: f.geometry.coordinates.map(pt), mid: f.properties.mid as 'a' | 'b' | 'c' | 'd', level: f.properties.lv, bridge: f.properties.br === 1,
+      line: f.geometry.coordinates.map(pt), mid: f.properties.mid as 'a' | 'b' | 'c' | 'd' | 's', level: f.properties.lv, bridge: f.properties.br === 1,
     })),
-    arrows: net.arrows.features.filter((f) => f.properties.lv >= 0 && inBox(f.geometry.coordinates)).map((f) => ({ at: pt(f.geometry.coordinates), rot: f.properties.rot, level: f.properties.lv, bridge: f.properties.br === 1 })),
+    arrows: net.arrows.features.filter((f) => f.properties.lv >= 0 && inBox(f.geometry.coordinates)).map((f) => ({ at: pt(f.geometry.coordinates), rot: f.properties.rot, level: f.properties.lv, bridge: f.properties.br === 1, ...(f.properties.k ? { kind: f.properties.k } : {}) })),
     zebras: net.zebras.features.filter((f) => f.properties.lv >= 0 && f.geometry.coordinates.some((poly) => poly[0]!.some(inBox))).map((f) => ({
       stripes: f.geometry.coordinates.map((poly) => poly[0]!.slice(0, 4).map(pt)), level: f.properties.lv, bridge: f.properties.br === 1,
     })),
@@ -129,9 +131,11 @@ export default defineLayer({
   cadence: 'daily',
   coverage: 'Ausschnitt',
   minZoom: 15,
+  // for the development of the 3D streets, not part of the app as shipped
+  ...(import.meta.env.DEV ? { options: [{ id: 'debug', label: 'Debug-Ansicht (3D-Straßen)', type: 'toggle' as const, default: false }] } : {}),
   sources: [{ name: 'OpenStreetMap-Mitwirkende, OpenFreeMap', url: 'https://www.openstreetmap.org/copyright', license: 'ODbL 1.0' }, DEM_SOURCE],
   legend: { type: 'classes', items: [
-    { color: WHITE, label: 'Mittellinien (aus der Straßenklasse abgeleitet)', shape: 'line' },
+    { color: WHITE, label: 'Mittellinien (aus Spurzahl oder Straßenklasse)', shape: 'line' },
     { color: WHITE, label: 'Zebrastreifen, Haltelinien, Pfeile (OpenStreetMap)', shape: 'line' },
     { color: ASPHALT, label: 'Fahrbahn in echter Breite', shape: 'line' },
     { color: '#9097a3', label: 'Brücke: Pfeiler (Orbis Pro)', shape: 'square' },
@@ -168,8 +172,6 @@ export default defineLayer({
       deckOnly?: boolean;
       /** a flat tunnel layer: it gets a twin whose road runs under the terrain, and steps aside from zoom 15 once that is drawn */
       tunnel?: boolean;
-      /** a flat layer that gets a twin on the deck lines (the dashes of the steps), without stepping aside by itself */
-      twin?: boolean;
       /** a layer of level 0 only: it is hidden while the stage has built the streets at ground level (`ground`) */
       ground?: boolean;
       /** a layer of ground and bridge features (arrows, zebras): while the stage has built the streets it leaves out those of level 0 (`mixed`) */
@@ -191,7 +193,7 @@ export default defineLayer({
       if (o.tunnel) flatTunnel.set(full, o.filter);
       // the twin of a flat bridge line: the same layer on the deck lines, with the profile (width, opacity and latitude follow the flat layer's). A tunnel's road is drawn
       // by the fork's underground pass, never hidden by the terrain over it, dimmed by the layer's own opacity (0.55)
-      const twin = (o.bridge || o.tunnel || o.twin) && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }, o.tunnel ? { 'line-depth-occlusion-factor': 1 } : undefined) : null;
+      const twin = (o.bridge || o.tunnel) && !o.deckOnly ? deckTwin(made, { [roads]: deckRoads, [marks]: deckMarks }, o.tunnel ? { 'line-depth-occlusion-factor': 1 } : undefined) : null;
       if (twin) {
         twins.push(twin);
         if (o.bridge) deckSurfaces.add(twin.id);
@@ -235,13 +237,13 @@ export default defineLayer({
       add(`net.${L.id}.surf`, { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': L.lv === 0 ? L.surf : surfColour(L.surf) } }, { filter: lvl, w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, L.a], bridge: L.lv >= 1, tunnel: L.lv < 0, ground: L.lv === 0 });
       if (!L.marks) return;
       for (const [m, [d, g]] of Object.entries(MID)) {
-        add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], dash: [d / MID_W, g / MID_W], fade: [16.4, 17, 0.75], bridge: L.lv >= 1, ground: L.lv === 0 });
+        add(`net.${L.id}.mid-${m}`, { source: marks, minzoom: 16.4, paint: { 'line-color': WHITE } }, { filter: all(lvIs(L.lv), ['==', ['get', 'mid'], m] as unknown as Expr), w: [MID_W, 0.7], ...(g ? { dash: [d / MID_W, g / MID_W] as [number, number] } : {}), fade: [16.4, 17, 0.75], bridge: L.lv >= 1, ground: L.lv === 0 });
       }
     };
     // footways and cycle ways lie UNDER the roads (a mapped crossing then shows as the road, not as a pale bar across it)
     const pathLayer = () => {
       add('net.paths', { source: roads, minzoom: 15, layout: sorted, paint: { 'line-color': surfColour(FOOT) } }, { filter: all(isPath, lvIs(0)), w: [['get', 'w'] as unknown as Expr], fade: [15.2, 16, 0.95], ground: true });
-      add('net.steps', { source: roads, minzoom: 16, layout: { 'line-cap': 'butt' }, paint: { 'line-color': STEPS } }, { filter: all(['==', ['get', 'cls'], 'steps'] as unknown as Expr, lvIs(0)), w: [['get', 'w'] as unknown as Expr], dash: [0.2, 0.2], fade: [16, 16.8, 0.9], twin: true, ground: true });
+      add('net.steps', { source: roads, minzoom: 16, layout: { 'line-cap': 'butt' }, paint: { 'line-color': STEPS } }, { filter: all(['==', ['get', 'cls'], 'steps'] as unknown as Expr, lvIs(0)), w: [['get', 'w'] as unknown as Expr], dash: [0.2, 0.2], fade: [16, 16.8, 0.9], ground: true });
     };
     netLevel(LEVELS[0]!);
     pathLayer();
@@ -258,7 +260,7 @@ export default defineLayer({
     add('oneway', {
       source: arrowPts, type: 'symbol', minzoom: ARROW_FROM,
       layout: {
-        'icon-image': arrowId('s'), 'icon-rotate': ['get', 'rot'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'icon-image': ['concat', arrowId(''), ['coalesce', ['get', 'k'], 's']] as unknown as string, 'icon-rotate': ['get', 'rot'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
         'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map',
         'icon-size': arrowSize(k),
       },
@@ -410,7 +412,7 @@ export default defineLayer({
     ml.on('moveend', onLabelsMove);
     // The stage draws the road surface everywhere (`roadsChannel.presented`): ground, ramps, bridge decks, footways, with the kerb and the markings, as ONE network
     // (the two renderers did not match at the ends of a bridge). The twins of the deck lines that draw the same (kerb, road, footway, centre lines) are muted then; the
-    // labels on the decks, the dashes of the steps and the tunnels' roads stay. Without the stage's streets (no Pro, not built yet) they draw as before.
+    // labels on the decks and the tunnels' roads stay. Without the stage's streets (no Pro, not built yet) they draw as before.
     const stopSurfaces = effect(() => {
       const mute = roadsChannel.presented.value;
       if (!twinsLive.value) return;
@@ -483,6 +485,9 @@ export default defineLayer({
     const SEND_MARGIN = 0.3;
     // the hint tiles for the steps (nothing is asked of the network where the hint file does not exist)
     const stepHints = new StepHintSource();
+    // width and lanes of the streets (nothing is asked of the network where the file does not exist). The first build does not wait long for them
+    const roadHints = new RoadHintSource();
+    const HINT_WAIT_MS = 1500;
     const send = () => {
       if (!roadsChannel.listening) return;
       if (!lastNet || !want3d.peek()) { if (sent) { sent = undefined; sentSeq++; roadsChannel.publish(() => []); } return; }
@@ -497,10 +502,13 @@ export default defineLayer({
       // the network goes out when the hint tiles of its steps are there: not before, so that the steps do not change when they come
       void stepHints.around(box).catch(() => [] as HintTile[]).then((hints) => {
         if (dead || mine !== sentSeq) return;
-        roadsChannel.publish(() => [roadNetSample(net, box, id, hints)]);
+        roadsChannel.publish(() => [roadNetSample(net, box, id, hints, debug.peek())]);
       });
     };
     const resend = () => { sent = undefined; send(); };
+    // the debug view of the stage: the option, or `?strassendebug` in the address (dev server only)
+    const inAddress = import.meta.env.DEV && typeof location !== 'undefined' && location.search.includes('strassendebug');
+    const debug = computed(() => import.meta.env.DEV && (inAddress || ctx.options.value.debug === true));
     const rebuild = async () => {
       const rs = ml.getSource(roads) as GeoJSONSource | undefined, ms = ml.getSource(marks) as GeoJSONSource | undefined;
       if (!rs || !ms) return;
@@ -524,15 +532,20 @@ export default defineLayer({
         const cls = roadClass(p);
         if (!cls) continue;
         const g = f.geometry;
+        const { _z, _x, _y } = f as unknown as { _z: number; _x: number; _y: number };
         const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-        for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords, bridge: p.brunnel === 'bridge' });
+        for (const coords of parts) if (coords.some(inView)) raw.push({ cls, oneway: Number(p.oneway) || 0, level: levelOf(p), coords, bridge: p.brunnel === 'bridge', tile: [_z, _x, _y] });
       }
-      const signature = roadSignature(raw);
-      if (signature === madeOf) { seq++; built = area; send(); return; } // an answer still on its way is for other roads: dropped
+      const mine = ++seq; // an answer still on its way is for other roads: dropped
+      const asked = roadHints.around(area).then((t) => t.flat(), () => []);
+      const hints = await Promise.race([asked, new Promise<null>((done) => setTimeout(done, HINT_WAIT_MS, null))]);
+      if (hints === null) void asked.then((h) => { if (h.length && !dead) { dirty = true; schedule(); } });
+      if (mine !== seq) return;
+      const signature = `${roadSignature(raw)}:${hints?.length ?? 0}`;
+      if (signature === madeOf) { built = area; send(); return; }
       const c = ml.getCenter();
-      const mine = ++seq;
       try {
-        const net = await runParser('roadNet', { roads: raw, lon0: c.lng, lat0: c.lat }, { signal: ctx.signal });
+        const net = await runParser('roadNet', { roads: raw, lon0: c.lng, lat0: c.lat, hints: hints ?? [] }, { signal: ctx.signal });
         if (mine !== seq) return;
         rs.setData(net.roads as never);
         ms.setData(net.marks as never);
@@ -554,7 +567,7 @@ export default defineLayer({
     // the stage starts listening after the layer (Pro loads late): it gets what there is at once
     const stopListener = roadsChannel.onListener(resend);
     // the 3D switch: the stage gets the network, or an empty one (the flat roads come back)
-    const stopD3 = effect(() => { want3d.value; resend(); });
+    const stopD3 = effect(() => { want3d.value; debug.value; resend(); });
     schedule();
 
     ctx.status({ state: 'ready', note: 'Fahrbahnen und Markierungen aus den Kartenkacheln (ohne OpenStreetMap-Detailabfrage)' });

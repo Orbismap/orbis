@@ -1,14 +1,17 @@
 // Turns the road lines of the OpenFreeMap tiles (as queried from the map) into what the street-scale rendering draws:
 // smoothed lines with a real width, and marking lines (centre / lane dividers) that stop at junctions.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
+import { widthsBeside } from './roadbeside';
+import { hintMatcher, laneLines, turnsBefore, type Measured, type RoadHint } from './roadwidth';
 import { ROAD_COLOURS } from './roadcolours';
-import { cutLine, junctionZones, localFrame, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
+import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
+import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, splitLine, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
 /** bridge: a `brunnel=bridge` way (not just a raised `layer`): Orbis Pro stands a 3D deck on it, which carries the surface and the markings, so the flat ones leave out `br` features */
-export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][]; bridge?: boolean }
-/** mid: dash pattern of the centre line ('' none): a/b/c/d are rising dash lengths */
-export type Mid = '' | 'a' | 'b' | 'c' | 'd';
+export interface RawRoad { cls: string; oneway: number; level: number; coords: number[][]; bridge?: boolean; /** the tile it came from: only what lies in its square counts */ tile?: TileId }
+/** mid: dash pattern of the centre line ('' none): a/b/c/d are rising dash lengths, s is solid */
+export type Mid = '' | 'a' | 'b' | 'c' | 'd' | 's';
 /** pth: 1 for footways and cycle ways (no kerb) */
 export interface RoadProps { cls: string; rank: number; w: number; ow: number; mid: Mid; lv: number; pth: number; br: number }
 export const PATH_CLASSES = ['foot', 'cycle', 'steps', 'ped'];
@@ -16,22 +19,26 @@ export type RoadFC = FeatureCollection<LineString, RoadProps>;
 export type KerbFC = FeatureCollection<Polygon, { lv: number; c: string; br: number }>;
 export type MarkFC = FeatureCollection<LineString, { mid: Mid; lv: number; br: number }>;
 
-const SPEC: Record<string, { rank: number; w: number; mid: Mid }> = {
+/**
+ * Widths in metres, kerb to kerb (so with the parking lanes): the tiles hold no `width` and no `lanes`. Set from the median of the
+ * mapped widths in Berlin, a little under it for narrower streets elsewhere (`docs/research/09-strassen-rendering.md`).
+ * `ow`: a oneway street of that class, where it differs; below primary it gets no centre line (a primary one is a carriageway of two lanes or more).
+ */
+const SPEC: Record<string, { rank: number; w: number; mid: Mid; ow?: number }> = {
   // footways, cycle ways, steps, pedestrian streets: drawn under the roads, without kerb or markings
   foot: { rank: 0, w: 1.8, mid: '' },
   cycle: { rank: 0, w: 2, mid: '' },
   steps: { rank: 0, w: 1.8, mid: '' },
   ped: { rank: 0, w: 4, mid: '' },
-  service: { rank: 1, w: 2.6, mid: '' },
-  link: { rank: 2, w: 4.2, mid: '' },
-  minor: { rank: 3, w: 5, mid: 'd' },
-  tertiary: { rank: 4, w: 6, mid: 'a' },
-  secondary: { rank: 5, w: 6.5, mid: 'a' },
-  primary: { rank: 6, w: 7.2, mid: 'b' },
-  trunk: { rank: 7, w: 7.8, mid: 'c' },
-  motorway: { rank: 8, w: 8.4, mid: 'c' },
+  service: { rank: 1, w: 3.5, mid: '' },
+  link: { rank: 2, w: 5, mid: '' },
+  minor: { rank: 3, w: 6.5, ow: 5.5, mid: 'd' },
+  tertiary: { rank: 4, w: 9, ow: 6.5, mid: 'a' },
+  secondary: { rank: 5, w: 10.5, ow: 8, mid: 'a' },
+  primary: { rank: 6, w: 11, ow: 9, mid: 'b' },
+  trunk: { rank: 7, w: 11, mid: 'c' },
+  motorway: { rank: 8, w: 11.5, mid: 'c' },
 };
-const NARROW_WHEN_ONEWAY = new Set(['service', 'minor', 'tertiary', 'secondary']);
 
 /** The drawing class of an OpenFreeMap `transportation` feature, or undefined for everything that is not a street. */
 export function roadClass(p: { class?: unknown; ramp?: unknown; subclass?: unknown }): string | undefined {
@@ -49,8 +56,8 @@ export function roadClass(p: { class?: unknown; ramp?: unknown; subclass?: unkno
 
 export const roadSpec = (cls: string, oneway: number) => {
   const s = SPEC[cls]!;
-  const narrow = oneway !== 0 && NARROW_WHEN_ONEWAY.has(cls);
-  return { rank: s.rank, w: narrow ? Math.max(2.4, s.w * 0.62) : s.w, mid: narrow ? ('' as Mid) : s.mid };
+  const narrow = oneway !== 0 ? s.ow : undefined;
+  return { rank: s.rank, w: narrow ?? s.w, mid: narrow && s.rank < SPEC.primary!.rank ? ('' as Mid) : s.mid };
 };
 
 /** extra width of the kerb beyond the surface (metres): ground roads, and the middle of a bridge */
@@ -58,6 +65,16 @@ export const GROUND_KERB = 1, BRIDGE_KERB = 2.4;
 /** kerb colours: normal road and bridge; the kerb blends from one to the other on the road leading to a bridge */
 export const KERB_GROUND = ROAD_COLOURS.dark.kerb, KERB_BRIDGE = ROAD_COLOURS.dark.bridgeKerb;
 const TAPER = 14;
+/** a street's end lies this close to a bridge's (m) when it runs onto it; its width may differ from the deck's by BRIDGE_STEP_M at most */
+const BRIDGE_END_M = 3, BRIDGE_STEP_M = 1.5;
+/** a turn arrow's middle lies this far before the junction its lane leads to (m): the arrow is 3.2 m long */
+const TURN_GAP_M = 6;
+/** a street is cut where its width changes by more than this (m), at the junction there if one lies this near (m) */
+const WIDTH_STEP_M = 1, WIDTH_CUT_REACH_M = 12;
+/** junction zones along a line this close together (m) are one junction (a dual carriageway crossed: its two halves) */
+const ONE_JUNCTION_M = 15;
+/** turn arrows are left out where their lanes would come out narrower than this (m) */
+const TURN_LANE_MIN_M = 2;
 const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 export const lerpColour = (a: string, b: string, t: number) => `#${hex(a).map((v, i) => Math.round(v + (hex(b)[i]! - v) * t).toString(16).padStart(2, '0')).join('')}`;
 const Q = 0.3;
@@ -107,17 +124,30 @@ export function mergeChains(runs: Run[]): Run[] {
   return lines.filter((l): l is Run => !!l);
 }
 
-export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
+export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: readonly RoadHint[] = []): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number; k?: string }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
   const fr = localFrame(lon0, lat0);
-  // tiles overlap in their buffers: the same segment can arrive twice, so lines are cut where a segment was already seen
-  const seen = new Set<string>();
-  const runs: { r: RawRoad; pts: XY[]; spec: ReturnType<typeof roadSpec> }[] = [];
+  // tiles overlap in their buffers: each keeps what lies in its own square (`roadtiles.ts`), the halves meet again at the border
+  const squares = ownSquares(raw.flatMap((r) => (r.tile ? [r.tile] : [])));
+  const pieces: { r: RawRoad; pts: XY[] }[] = [];
+  const seams: Parameters<typeof closeSeams>[0][number][] = [];
   for (const r of raw) {
     if (!SPEC[r.cls] || r.coords.length < 2) continue;
-    const pts = r.coords.map((c) => fr.to(c));
+    for (const part of r.tile ? clipToSquares(r.coords, squares(r.tile)) : [{ line: r.coords as XY[], cut: [] as XY[] }]) {
+      const pts = part.line.map((c) => fr.to(c));
+      const kind = `${r.cls}|${r.level}|${r.bridge ? 1 : 0}|${r.oneway}`;
+      if (part.cut.includes(part.line[0]!)) seams.push({ line: pts, at: 'first', kind });
+      if (part.cut.includes(part.line[part.line.length - 1]!)) seams.push({ line: pts, at: 'last', kind });
+      pieces.push({ r, pts });
+    }
+  }
+  closeSeams(seams);
+  // a tile can still arrive twice (the same data at another overzoom): lines are cut where a segment was already seen
+  const seen = new Set<string>();
+  const runs: { r: RawRoad; pts: XY[]; spec: ReturnType<typeof roadSpec> }[] = [];
+  for (const { r, pts } of pieces) {
     const spec = roadSpec(r.cls, r.oneway);
     let run: XY[] = [pts[0]!];
-    const flush = () => { if (run.length >= 2) runs.push({ r, pts: run, spec }); };
+    const flush = () => { if (run.length >= 2 && lineLength(run) > 0.01) runs.push({ r, pts: run, spec }); };
     for (let i = 1; i < pts.length; i++) {
       const k = key(pts[i - 1]!, pts[i]!, r.cls);
       if (seen.has(k)) { flush(); run = [pts[i]!]; continue; }
@@ -129,7 +159,63 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
   const joined = mergeChains(runs);
   // junctions first (ends snapped onto the road they join, those places pinned), then the corners are rounded around them
   const snapped = snapNetwork(joined.map((x) => x.pts));
-  const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec }));
+  const whole = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec, m: undefined as Measured | undefined }));
+  // what OpenStreetMap says of a street beats the width of its class; on a bridge too (its deck takes the same, `bruecken3d/roadwidths.ts`)
+  const measured = hintMatcher(hints, fr.to), measuredRaised = hintMatcher(hints, fr.to, true);
+  // A line of the tiles runs through many junctions and past bridges, and the street's width changes on the way: it is cut where the ways
+  // OpenStreetMap maps beside it change their width, at the junction there if one is near (snapped: the same point in both lines), so the
+  // step hides in it; otherwise where the way ends, as at a bridge, whose deck then meets a street of its own width
+  const meets = new Map<string, number>();
+  const spot = (p: XY) => `${p[0]},${p[1]}`;
+  snapped.lines.forEach((l, i) => { if (!PATH_CLASSES.includes(joined[i]!.r.cls)) for (const k of new Set(l.map(spot))) meets.set(k, (meets.get(k) ?? 0) + 1); });
+  const lines = !hints.length ? whole : whole.flatMap((l) => {
+    if (PATH_CLASSES.includes(l.r.cls) || l.r.level !== 0 || l.r.bridge) return [l];
+    const said = measured(l.pts, l.r.cls, l.spec.w).widths ?? [];
+    const arc = [0];
+    for (let k = 1; k < l.pts.length; k++) arc.push(arc[k - 1]! + Math.hypot(l.pts[k]![0] - l.pts[k - 1]![0], l.pts[k]![1] - l.pts[k - 1]![1]));
+    const junctions = arc.filter((_, k) => k > 0 && k < l.pts.length - 1 && (meets.get(spot(l.pts[k]!)) ?? 0) > 1);
+    const cuts: number[] = [];
+    for (let j = 1; j < said.length; j++) {
+      if (Math.abs(said[j]!.w - said[j - 1]!.w) <= WIDTH_STEP_M) continue;
+      const s = (said[j]!.s + said[j - 1]!.s) / 2;
+      const near = junctions.reduce<number | undefined>((best, x) => (Math.abs(x - s) <= WIDTH_CUT_REACH_M && (best === undefined || Math.abs(x - s) < Math.abs(best - s)) ? x : best), undefined);
+      cuts.push(near ?? s);
+    }
+    if (!cuts.length) return [l];
+    const pieces = splitLine(l.pts, cuts);
+    const widths = pieces.map((pts) => measured(pts, l.r.cls, l.spec.w).w ?? l.spec.w);
+    // stretches of about the same width stay one line
+    const out: XY[][] = [pieces[0]!];
+    let last = widths[0]!;
+    for (let j = 1; j < pieces.length; j++) {
+      if (Math.abs(widths[j]! - last) <= WIDTH_STEP_M) out[out.length - 1] = [...out[out.length - 1]!, ...pieces[j]!.slice(1)];
+      else { out.push(pieces[j]!); last = widths[j]!; }
+    }
+    return out.map((pts) => ({ ...l, pts }));
+  });
+  for (const l of lines) {
+    if (!hints.length || PATH_CLASSES.includes(l.r.cls) || !l.r.bridge || l.r.level < 1) continue;
+    const w = measuredRaised(l.pts, l.r.cls, l.spec.w).w;
+    if (w !== undefined) l.spec = { ...l.spec, w };
+  }
+  // so a street that runs onto a bridge does not change its width there by more than BRIDGE_STEP_M (a deck has one width along it)
+  const deckEnds = lines.filter((l) => l.r.bridge && !PATH_CLASSES.includes(l.r.cls)).flatMap((l) => [l.pts[0]!, l.pts[l.pts.length - 1]!].map((p) => ({ p, w: l.spec.w })));
+  const deckAt = (p: XY) => deckEnds.find((d) => Math.hypot(d.p[0] - p[0], d.p[1] - p[1]) < BRIDGE_END_M)?.w;
+  for (const l of lines) {
+    if (!hints.length || PATH_CLASSES.includes(l.r.cls) || l.r.level !== 0 || l.r.bridge) continue;
+    const m = measured(l.pts, l.r.cls, l.spec.w);
+    // one lane (or none painted) has no line in the middle, two and more have one, whatever the class or the oneway says
+    const mid = m.lanes === undefined ? l.spec.mid : m.lanes < 2 ? '' : SPEC[l.r.cls]!.mid || l.spec.mid;
+    let w = m.w ?? l.spec.w;
+    for (const deck of [deckAt(l.pts[0]!), deckAt(l.pts[l.pts.length - 1]!)]) if (deck !== undefined) w = Math.max(deck - BRIDGE_STEP_M, Math.min(deck + BRIDGE_STEP_M, w));
+    l.spec = { ...l.spec, w, mid };
+    l.m = m;
+  }
+  // the two carriageways of a dual carriageway must not lie on each other: no wider than they are apart (`roadbeside.ts`)
+  const beside = widthsBeside(lines.map((l) => ({ pts: l.pts, w: l.spec.w, level: l.r.level, takes: l.r.oneway !== 0 && !PATH_CLASSES.includes(l.r.cls) })));
+  lines.forEach((l, i) => { l.spec = { ...l.spec, w: beside[i]! }; });
+  // the lines between the lanes, where OpenStreetMap says how many there are (after the width is final: a narrowed carriageway has narrower lanes)
+  const lanes = lines.map((l) => (l.m && l.spec.mid ? laneLines(l.r.oneway, l.m, l.spec.w) : undefined));
   const roads: Feature<LineString, RoadProps>[] = lines.map(({ r, pts, spec }) => ({
     type: 'Feature', geometry: { type: 'LineString', coordinates: pts.map(fr.from) },
     properties: { cls: r.cls, rank: spec.rank, w: spec.w, ow: r.oneway, mid: spec.mid, lv: r.level, pth: PATH_CLASSES.includes(r.cls) ? 1 : 0, br: r.bridge ? 1 : 0 },
@@ -200,26 +286,85 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number): { road
     addZone(roadList[c.road]!.i, c.roadS - along, c.roadS + along);
     zebras.push({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: stripes.map((p) => [[...p, p[0]!].map(fr.from)]) }, properties: { lv: road.r.level, mid: fr.from(c.p), br: road.r.bridge ? 1 : 0 } });
   }
-  // Oneway arrows, placed here (not by the renderer) so that they only appear where there is space: not at junctions,
-  // not on a crossing; and the dashes of a centre line stop around them.
-  const arrows: Feature<Point, { rot: number; lv: number; br: number }>[] = [];
+  // Lane arrows, placed here (not by the renderer) so that they only appear where there is space: not at junctions, not on a crossing; and
+  // the dashes of a centre line stop around a oneway arrow in the middle of the street.
+  const arrows: Feature<Point, { rot: number; lv: number; br: number; k?: string }>[] = [];
   const ARROW_CLASSES = new Set(['primary', 'secondary', 'tertiary', 'minor']);
   const clear = (i: number, s: number, r: number) => !(zonesAll.get(i) ?? []).some(([a, b]) => a < s + r && b > s - r);
+  /** an arrow at arc length `s` of line `i`, `o` metres left of its middle, pointing along the line (or back against it) */
+  const arrowAt = (i: number, s: number, o: number, back: boolean, k?: string) => {
+    const { r, pts } = lines[i]!;
+    const at = pointAlong(pts, s);
+    if (!at) return;
+    const b = (at.bearing * Math.PI) / 180, left: XY = [-Math.cos(b), Math.sin(b)];
+    const props = { rot: Math.round((at.bearing + (back ? 180 : 0)) % 360), lv: r.level, br: r.bridge ? 1 : 0, ...(k && k !== 's' ? { k } : {}) };
+    arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from([at.p[0] + left[0] * o, at.p[1] + left[1] * o]) }, properties: props });
+  };
+  // Turn arrows from `turn:lanes`, one in each lane a little before the junction the lanes lead to. The lanes there are often more than along
+  // the rest of the street (a turning lane opens up): the lanes are those `turn:lanes` names, across the carriageway (a oneway street) or across
+  // its half on the right; the lane lines are used where they are as many.
+  const turnsAt = new Map<number, number[]>();
+  const junctionsOf = new Map<number, [number, number][]>();
+  // the zones of one junction overlap (one for each street that meets it), and a dual carriageway is crossed twice a few metres apart: one stretch each
+  for (const [k, z] of roadZones) {
+    const merged: [number, number][] = [];
+    for (const [a, b] of [...z].sort((x, y) => x[0] - y[0])) {
+      const last = merged[merged.length - 1];
+      if (last && a <= last[1] + ONE_JUNCTION_M) last[1] = Math.max(last[1], b); else merged.push([a, b]);
+    }
+    junctionsOf.set(roadIdx[k]!, merged);
+  }
+  lines.forEach(({ r, pts, spec, m }, i) => {
+    if (!m?.turns || r.level < 0 || PATH_CLASSES.includes(r.cls)) return;
+    const lay = lanes[i];
+    const total = lineLength(pts);
+    // the lanes along the line are the rightmost of its middles, left to right as they are; the others, seen by the driver going back along
+    // the line, run from its right to its left
+    const along = lay ? lay.centres.slice(lay.centres.length - lay.along) : [], against = lay ? lay.centres.slice(0, lay.centres.length - lay.along).reverse() : [];
+    for (const [a, b] of junctionsOf.get(i) ?? []) {
+      for (const back of [false, true]) {
+        if (back ? r.oneway > 0 : r.oneway < 0) continue;
+        const list = turnsBefore(m.turns, [a, b], !back);
+        if (!list?.some((k) => k)) continue;
+        // where nothing is in the way: a zebra crossing just before the junction has the arrows behind it
+        let s = NaN;
+        for (let d = TURN_GAP_M; d <= TURN_GAP_M + 20 && Number.isNaN(s); d += 2) {
+          const at = back ? b + d : a - d;
+          if (at >= 3 && at <= total - 3 && clear(i, at, 2)) s = at;
+        }
+        if (Number.isNaN(s)) continue;
+        const mine = back ? against : along;
+        const n = list.length, side = r.oneway !== 0 ? spec.w : spec.w / 2, lane = side / n;
+        if (mine.length !== n && lane < TURN_LANE_MIN_M) continue;
+        // left of the line's middle: the lanes from the driver's left; going back along the line, its left is the driver's right
+        const across = (j: number) => (r.oneway !== 0 ? side / 2 - (j + 0.5) * lane : -(j + 0.5) * lane) * (back ? -1 : 1);
+        list.forEach((k, j) => { if (k) arrowAt(i, s, mine.length === n ? mine[j]! : across(j), back, k); });
+        turnsAt.set(i, [...(turnsAt.get(i) ?? []), s]);
+      }
+    }
+  });
+  // Oneway arrows along the street, out of the way of the turn arrows; one in each lane where they are known
   lines.forEach(({ r, pts }, i) => {
     if (r.oneway === 0 || r.level < 0 || !ARROW_CLASSES.has(r.cls)) return;
     const total = lineLength(pts);
     for (let s = Math.min(18, total / 2); s < total - 6; s += 36) {
-      if (!clear(i, s, 2.6)) continue;
-      const at = pointAlong(pts, s);
-      if (!at) continue;
-      addZone(i, s - 2.4, s + 2.4);
-      arrows.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fr.from(at.p) }, properties: { rot: Math.round((at.bearing + (r.oneway < 0 ? 180 : 0)) % 360), lv: r.level, br: r.bridge ? 1 : 0 } });
+      if (!clear(i, s, 2.6) || (turnsAt.get(i) ?? []).some((t) => Math.abs(t - s) < 12)) continue;
+      const lay = lanes[i];
+      // the lines between the lanes run on beside the arrows; a centre line stops around one in the middle
+      if (!lay) addZone(i, s - 2.4, s + 2.4);
+      for (const o of lay?.centres ?? [0]) arrowAt(i, s, o, r.oneway < 0);
     }
   });
   const marks: Feature<LineString, { mid: Mid; lv: number; br: number }>[] = [];
   lines.forEach(({ r: r0, pts, spec }, i) => {
     if (!spec.mid || r0.level < 0) return;
-    for (const part of cutLine(pts, zonesAll.get(i) ?? [], 3)) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: part.map(fr.from) }, properties: { mid: spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 } });
+    const parts = cutLine(pts, zonesAll.get(i) ?? [], 3);
+    const lay = lanes[i]?.lines ?? [{ at: 0, centre: false }];
+    for (const { at, centre } of lay) {
+      // between the directions of a street of three lanes and more the line is solid (no overtaking across it), as German streets have it
+      const props = { mid: centre && lay.length >= 2 ? ('s' as const) : spec.mid, lv: r0.level, br: r0.bridge ? 1 : 0 };
+      for (const part of parts) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: (at ? offsetLine(part, at) : part).map(fr.from) }, properties: props });
+    }
   });
   return { arrows: { type: 'FeatureCollection', features: arrows }, zebras: { type: 'FeatureCollection', features: zebras }, kerbs: { type: 'FeatureCollection', features: kerbs }, roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
 }

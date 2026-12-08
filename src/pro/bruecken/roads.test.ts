@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PALETTE as C, Soup, type XY } from './deck';
-import { buildDashes, buildSteps, buildStreet, inclined, KERB_W, kerbNear, LiftIndex, railSides, streetLine, SurfaceIndex } from './roads';
+import { buildDashes, buildSteps, buildStreet, inclined, KERB_W, kerbNear, LiftIndex, railSides, streetLine, SurfaceIndex, stairLevel } from './roads';
 
 const zs = (s: Soup) => { const out: number[] = []; for (let i = 2; i < s.pos.length; i += 3) out.push(s.pos[i]!); return out; };
 const xs = (s: Soup) => { const out: number[] = []; for (let i = 0; i < s.pos.length; i += 3) out.push(s.pos[i]!); return out; };
@@ -115,6 +115,21 @@ describe('lifts (what a ramp carries)', () => {
   it('says whether any lift holds a place when asked without a heading', () => {
     expect(lifts.at(15, 0)).toBeCloseTo(105.1);
     expect(lifts.at(15, 6)).toBeUndefined();
+  });
+});
+
+describe('a flight up a hill', () => {
+  const s = [0, 1, 2, 3, 4];
+  it('keeps the straight slope where the ground does', () => {
+    expect(stairLevel(s, [0, 1.1, 2, 2.9, 4], 0, 4)(2)).toBe(2);
+  });
+  it('follows the ground where it bulges or sags, climbing all the way', () => {
+    const bulge = stairLevel(s, [0, 2.5, 3.5, 3.9, 4], 0, 4);
+    expect(bulge(1)).toBeCloseTo(2.5, 9);
+    const sag = stairLevel(s, [4, 2, 2.4, 0.5, 0], 4, 0);
+    for (let d = 0.5; d <= 4; d += 0.5) expect(sag(d)).toBeLessThanOrEqual(sag(d - 0.5) + 1e-9);
+    expect(sag(0)).toBe(4);
+    expect(sag(4)).toBe(0);
   });
 });
 

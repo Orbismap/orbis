@@ -78,8 +78,8 @@ describe('the Liebknechtbrücke solved', () => {
   });
 });
 
-/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay. Pinned again for Phase 4a, which builds volumes only (the road is a line of the map): d4221af643ec3551 before; and for Phase 5 (the slab's top, the underside and the piers have their own colours): e625207e3cc443c7 before; and for the ground without the bridge (SOLVER_VERSION 3): 855b38ee41e3b935 before; margins up to 20 m: ce18845655a2527a before; and for the mean of the two banks (SOLVER_VERSION 4): f3526b1ce5762018 before; and for the mean of both sides per margin, then the minimum: 107888e4d355c649 before. */
-const MESH_BEFORE_HINTS = 'cf00ed8f77aa3acd';
+/** the mesh of the Liebknechtbrücke as the build before the hint tiles made it (a hash of its positions, colours, normals and ground): without hints it must stay. Pinned again for Phase 4a, which builds volumes only (the road is a line of the map): d4221af643ec3551 before; and for Phase 5 (the slab's top, the underside and the piers have their own colours): e625207e3cc443c7 before; and for the ground without the bridge (SOLVER_VERSION 3): 855b38ee41e3b935 before; margins up to 20 m: ce18845655a2527a before; and for the mean of the two banks (SOLVER_VERSION 4): f3526b1ce5762018 before; and for the mean of both sides per margin, then the minimum: 107888e4d355c649 before; and for abutments that take the height of the road beyond them (SOLVER_VERSION 5: the footways met the banks 3 m under the road): cf00ed8f77aa3acd before; and for ends that lie on another deck (SOLVER_VERSION 6: a footway tagged a layer higher stood 5 m over the sidewalk it runs onto): 6376c9649c10b451 before; and for wider default road widths (the oneway main road deck of 8.6 m is 10.4 m): ad61a70d60367a9e before. */
+const MESH_BEFORE_HINTS = '490da1a5d3e438e5';
 
 describe('the Liebknechtbrücke solved with the hint tiles', () => {
   const hinted = () => liebknechtSamples(true);

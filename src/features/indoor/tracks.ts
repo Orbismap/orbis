@@ -1,6 +1,6 @@
 // Tracks and platform edges of a venue. A track is a `railway` way with a level: its bed joins the floor of that level and is drawn with two
 // rails. A platform edge rarely names a level; it takes that of the platform or track beside it. Pure, local metres.
-import type { XY } from '../../render/roadgeom';
+import { clipLine, type XY } from '../../render/roadgeom';
 import { parseLevels } from './levels';
 import { TRACK_CLIP_M } from './measures';
 import type { OsmObject } from './osm';
@@ -12,29 +12,6 @@ type Box = readonly [number, number, number, number];
 const RAILWAY = new Set(['rail', 'light_rail', 'subway', 'tram', 'narrow_gauge']);
 export const isTrack = (o: OsmObject) => !!o.line && RAILWAY.has(String(o.tags.railway));
 export const isPlatformEdge = (o: OsmObject) => !!o.line && o.tags.railway === 'platform_edge';
-
-/** The parts of a line inside a box; `open` names the ends where a part was cut off (the line goes on there). */
-export function clipLine(line: readonly XY[], box: Box): { line: XY[]; open: XY[] }[] {
-  const out: { line: XY[]; open: XY[] }[] = [];
-  let part: { line: XY[]; open: XY[] } | null = null;
-  for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1]!, b = line[i]!, d: XY = [b[0] - a[0], b[1] - a[1]];
-    // Liang-Barsky
-    let t0 = 0, t1 = 1;
-    for (const [p, q] of [[-d[0], a[0] - box[0]], [d[0], box[2] - a[0]], [-d[1], a[1] - box[1]], [d[1], box[3] - a[1]]] as const) {
-      if (p === 0) { if (q < 0) t1 = -1; }
-      else if (p < 0) t0 = Math.max(t0, q / p);
-      else t1 = Math.min(t1, q / p);
-    }
-    if (t0 >= t1) { part = null; continue; }
-    const from: XY = t0 > 0 ? [a[0] + d[0] * t0, a[1] + d[1] * t0] : a;
-    const to: XY = t1 < 1 ? [a[0] + d[0] * t1, a[1] + d[1] * t1] : b;
-    if (!part || t0 > 0) out.push((part = { line: [from], open: t0 > 0 ? [from] : [] }));
-    part.line.push(to);
-    if (t1 < 1) { part.open.push(to); part = null; }
-  }
-  return out;
-}
 
 const toLine = (p: XY, line: readonly XY[]) => line.slice(1).reduce((best, b, i) => {
   const a = line[i]!, dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;

@@ -208,6 +208,18 @@ describe('a tunnel portal on a hillside', () => {
   });
 });
 
+describe('two flights joined by a short way', () => {
+  const O = LIEBKNECHT;
+  const ground = (_x: number, y: number) => 30 + Math.max(0, y) * 0.2;
+  const way = (a: number, b: number, cls: string): RoadNetSample['roads'][number] => ({ line: [at(O, 0, a), at(O, 0, b)], cls, width: 1.8, mid: '', level: 0, path: true, bridge: false });
+  const net: RoadNetSample = { id: 'n', roads: [way(0, 10, 'steps'), way(10, 17, 'foot'), way(17, 27, 'steps')], marks: [], arrows: [], zebras: [] };
+
+  it('make no level landing on that way, only at their outer ends', () => {
+    const groups = buildScene({ items: [], net, origin: O, pal: DEFAULT_PALETTE }, hill(ground), false).shapes;
+    expect(groups.flatMap((g) => g.shapes).filter((s) => s.kind === 'stairs')).toHaveLength(2);
+  });
+});
+
 describe('the ends of a flight of steps', () => {
   const O = LIEBKNECHT;
   // a hillside that climbs 6 m over the 20 m of the steps, then runs level
@@ -220,9 +232,9 @@ describe('the ends of a flight of steps', () => {
   it('levels a landing at each end to the height the steps meet the ground at', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]!.id.startsWith('s:')).toBe(true);
-    const l = groups[0]!.shapes;
-    expect(l).toHaveLength(2);
-    expect(l.every((s) => s.kind === 'stairs')).toBe(true);
+    expect(groups[0]!.shapes.filter((s) => s.kind === 'stairs')).toHaveLength(2);
+    // along the flight the terrain is only lowered
+    expect(groups[0]!.shapes.every((s) => s.kind === 'stairs' || (s.kind === 'dig' && s.late))).toBe(true);
     const z = 16;
     const t = tileAt(O[0], O[1], z);
     const raw = rawTile(z, t.x, t.y, ground, O);
@@ -233,8 +245,9 @@ describe('the ends of a flight of steps', () => {
     expect(h[k(0, -1.5)]).toBeCloseTo(30, 1);
     // the top: the ground there is 36 m; the landing beyond it (north) is 36 m
     expect(h[k(0, 21.5)]).toBeCloseTo(36, 1);
-    // between the ends (the flight itself) the ground is left alone
-    expect(h[k(0, 10)]).toBe(raw[k(0, 10)]);
+    // between the ends (the flight itself) the ground stays where it is, but for a little off under the treads: no trench up the slope
+    expect(h[k(0, 10)]).toBeLessThanOrEqual(raw[k(0, 10)]!);
+    expect(h[k(0, 10)]).toBeGreaterThan(raw[k(0, 10)]! - 0.3);
     expect(h[k(0, 10)]).toBeCloseTo(33, 0);
   });
 });

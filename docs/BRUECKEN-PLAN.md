@@ -289,6 +289,50 @@ Nur Volumen der Bühne (`pro/bruecken/forms.ts`, gebaut in `scene.ts` hinter dem
 - **Nicht im Browser gesehen**: ob die Bögen im Berliner Gelände (Fluss: DGM ist die Oberfläche) tief genug sitzen und nicht an den Widerlagern in der Böschung verschwinden, Pylone auf Brücken, die als mehrere Wege kartiert sind (jedes Stück baut seine eigenen Beine; Querbalken nur, wo beide Seiten eine eigene Kante haben), Fachwerk gegen die Brüstung, Farben der Pfeiler auf der dunklen Karte, Hänger und Seile bei Zoom 15,5 (unter einem Pixel dick).
 - **Später** (nicht in dieser Phase): Schatten (`setShading` des Forks, mit dem Branch `3d-renderer-lighting-shadows` abstimmen), Flussufer unter kurzen Brücken, Pfeile und Zebrastreifen auf Decks, Navi-Route und ÖPNV-Linien auf Decks und in Tunneln; für die Formen: Fachwerk mit Querverband oben, Bögen über dem Deck (Stabbogen, `tied-arch` ist vorerst ein Bogen darunter), geneigte Pylone, Seile der Hängebrücke über die Seitenfelder mit Hängern.
 
+### Kreuzungsflächen (2026-12-05)
+- **Idee** (nach OSM2Worlds `NetworkCalculator`, dazu runde Bordsteinecken): Wo Straßen sich treffen, werden sie bis dorthin gekürzt, wo sich ihre Ränder treffen (plus Eckradius, höchstens 4 m); die Mitte ist **eine** Fläche mit eigenem Kerb (`pro/bruecken/junctions.ts`, eingehängt in `buildStreets3d`).
+- **Was eine Kreuzung ist**: drei und mehr Arme an einem Punkt (gleiche Ebene, gleiche Höhe), oder zwei Straßenenden mit anderer Breite (Übergang über 3 m je Meter halber Breite) oder scharfem Knick (ab 20°). Fuß- und Radwege bleiben, wie sie waren. Liegen zwei Wege aufeinander (doppelt kartiert oder doppelt in den Kacheln), zählt nur der breitere.
+- **Zusammenfassen**: Würden sich die Schnitte zweier Knoten auf dem Stück dazwischen treffen (zwei Fahrbahnpaare kreuzen sich), ist es eine Kreuzung (Stück höchstens 30 m, Kreuzung höchstens 45 m).
+- **Höhe**: Jede Mündung hat die Höhe ihrer Straße, quer waagerecht; dazwischen wird interpoliert. Nur wo das Gelände durchstoßen würde, wird die Fläche unterteilt.
+- **Rückfall**: Käme ein Umriss heraus, der sich selbst schneidet, bleiben die Straßen dort wie vorher.
+- **Gemessen** (neun z14-Kacheln um die Liebknechtbrücke, 5 800 Straßen): rund 4 100 Knoten gelöst, 33 verworfen; Straßenbau etwa 0,4 s länger (13 %).
+- **Offen**: im Browser ansehen; Haltelinien; Gehweg um die Ecke; Gelände unter den Kreuzungen formen; die Befahrungsflächen (`?flaechen`) beim Zusammenführen vor die Kreuzungsflächen setzen.
+
+### Deckbreite aus dem Umriss (2026-12-05)
+- Dem Umriss der Hinweis-Kacheln folgt das Deck je Seite bis zur Höchstbreite (30 m), auch wenn der Weg weit neben der Mitte liegt (vorher 14 m über die geschätzte Kante: die Friedrichsbrücke war halb schmal).
+- Endet der Umriss mit dem Deck, behalten die letzten 12 m die Breite, die dort weiter innen gleichmäßig gilt (vorher liefen die Enden spitz zu, weil die Messstrahlen die schräge Endkante trafen oder verfehlten).
+- Gemessen an 91 Stücken mit Umriss um die Liebknechtbrücke: 13 ändern sich um mehr als 2 m, alle an Trichtern oder zu schmalen Stücken.
+
+### Zuwege an breite Brücken (2026-12-05)
+- Ist ein Deck an seinem Ende je Seite mindestens 2 m breiter als der Weg, der geradeaus weiterführt, weitet sich der Boden davor: eine flache Fläche in Gehwegfarbe unter dem Weg, am Deckende so breit wie das Deck, nach 6 bis 16 m in einer Kurve auf Wegbreite (`pro/bruecken/aprons.ts`). Keine bei Deckenden über 2,5 m Höhe, an Anschlüssen zwischen Decks, und wenn kein Weg geradeaus weiterführt.
+- In den Berliner Testkacheln: 29 Stellen bei 126 Brückenstücken.
+- Offen: im Browser ansehen (auch ob eine Fläche über Ufer oder in Gebäude ragt); Gelände darunter formen; eine Straße, die kurz vor der Brücke in einen Fußweg übergeht, endet weiter stumpf auf der Fläche.
+
+### Gelände unter den Straßen (2026-12-07)
+- Die Straßenplatte ist quer eben, auf der Höhe des Geländes unter ihrer Mitte. Daneben stieg das Gelände stellenweise über den Bordstein (an der Karl-Liebknecht-Straße am Rand bei rund einem Drittel der Messpunkte) und verdeckte die Straße.
+- Wo das so ist, wird das Gelände unter der Straße auf die Höhe der Mitte gesenkt (`pro/bruecken/streetbeds.ts`, `dig`, nur nach unten), gesammelt je Zelle von rund 270 m (`g:`). Nicht an Rampen, Decks und Tunnelmündern; Boden mehr als 2 m über der Straße löst nichts aus.
+- Offen: im Browser ansehen; Ruckeln beim Nachladen der Geländekacheln; weit entfernte, grobe Geländekacheln (unter z14) bleiben unverändert.
+
+### Kreuzungen ohne gemeinsamen Punkt (2026-12-07)
+- Die vereinfachten Linien der Kacheln haben nicht an jeder Kreuzung einen gemeinsamen Punkt. Dort lagen die Platten übereinander (Bordstein quer über der Fahrbahn). `junctions.ts` setzt jetzt selbst einen, wenn zwei Straßen gleicher Ebene sich in etwa gleicher Höhe kreuzen oder eine auf der anderen endet.
+- Fuß- und Radwege laufen an Straßen 2 cm unter dem Bordstein durch (vorher auf gleicher Höhe oder darüber: sie schienen durch Zebrastreifen und Fahrbahn).
+- Offen: im Browser ansehen.
+
+### Gerade Straßen (2026-12-07)
+- Straßen stehen nicht mehr auf dem rohen Geländemodell, sondern auf einem geglätteten (`pro/bruecken/levelground.ts`: Mittel über 18 m Umkreis; was mehr als 1,5 m vom mittleren Wert abweicht, zählt nicht). Gemessen um den Alexanderplatz: Der Höhenknick über 12 m sinkt im 90-%-Wert von 45 auf 11 cm. Hänge bleiben, Buckel verschwinden, und Straßen, die sich treffen, haben dort dieselbe Höhe.
+- Das Gelände wird den Straßen angepasst: abgesenkt wie bisher und jetzt auch angehoben (`bed`), wo es mehr als 12 cm darunter liegt (`streetbeds.ts`).
+- Offen: im Browser ansehen; Ladezeit der Geländekacheln; Rampenfüße rechnen noch mit dem rohen Gelände.
+
+### Nachbesserung Gelände und Glättung (2026-12-07)
+- Straßen lagen wieder unter dem Gelände: Eine Geländekachel, die beim Eintreffen neuer Formen noch unterwegs war, wurde nie nachgefordert (`map/dem-shaping.ts`, `record`). Außerdem hoben Straßenbetten stellenweise Nachbarstraßen zu.
+- Jetzt wird unter jeder Straße am Boden abgesenkt (nicht mehr nur, wo ein Test etwas findet), 5 cm unter ihr Gelände und nach allem Anheben (`dig` mit `late`).
+- Die Höhen werden zusätzlich entlang des ganzen Straßennetzes ausgeglichen (`levelground.ts`, `evenOut`); Rampen, Decks und Tunnelmünder bleiben fest.
+- Offen: im Browser ansehen; Ladezeit der Geländekacheln.
+
+### Gabelungen und Einfädelspuren (2026-12-07)
+- Verlassen zwei Arme eines Knotens ihn in weniger als 45° zueinander, gibt es keine Kreuzungsfläche mehr (der Umriss kam dort mit Zacken und Löchern heraus). Die Fahrbahnen laufen ineinander, Bordsteine liegen unter dem Asphalt, am Knoten füllt eine runde Fläche die Kerben (`junctions.ts`, `forks`). Überlappende Straßen bekommen dort die höhere der beiden Höhen.
+- Offline von oben geprüft an 52.5193 N 13.4128 O; offen: im Browser ansehen.
+
 ## 6. Reihenfolge und Aufwand
 
 | Schritt | Aufwand | Effekt |
@@ -306,3 +350,48 @@ Nur Volumen der Bühne (`pro/bruecken/forms.ts`, gebaut in `scene.ts` hinter dem
 1. ~~`5a0240` jetzt mergen?~~ Ja: gemergt. Der Schalter „3D-Brücken, Treppen und Tunnel (Beta)“ der Ebene Straßen & Brücken ist entfernt: Mit Orbis Pro ist 3D immer an.
 2. ~~Fork?~~ Ja, Grundlage (#114). Die Bühne zeichnet nur noch Volumen, Linien kommen von MapLibre.
 3. ~~Hinweis-Kacheln: mit allen Treppen, oder nur mit getaggten (`step_count`/`handrail`)?~~ Nur Treppen mit Tags: Die Basiskarte kennt alle Treppen schon (OFM, 2D und 3D); die Hinweise ergänzen nur, was dort fehlt.
+
+## 2026-12-07: Straßen am Tunneleingang zu hoch
+
+Die Straßen wurden vor dem Eintragen der Tunnel-Einschnitte gebaut und kannten sie nicht: das Gelände lag am Portal rund 4,5 m tiefer, die Fahrbahn blieb oben.
+Jetzt folgt eine Straße, die in der Flucht eines Portals läuft (`cutLevelAt` in `shapes.ts`: bis zur halben Tunnelbreite neben der Mitte, etwa gleiche Richtung),
+dem Niveau des Einschnitts, und `evenOut` lässt diese Punkte in Ruhe. Straßen daneben und Wege über dem Portal bleiben oben.
+Offen: neben dem Einschnitt gibt es keine Stützmauer, eine oben bleibende Nachbarspur kann mit ihrer Kante über dem Einschnitt stehen.
+
+## 2026-12-07: Stützmauern am Tunnel, Kreuzung über zwei Fahrbahnen
+
+- `cutwalls.ts`: Mauern beiderseits des Einschnitts mit Abdeckplatte; unter einer Straße nur die Mauerfläche, 20 cm unter der Fahrbahn (eine Platte wenige cm
+  darunter flimmerte durch). Die Böschung des Einschnitts ist dafür steil (`CUT_WALL_SLOPE`), seine Sohle schmaler (`CUT_EDGE_M` 0,5), `SHAPE_VERSION` 6.
+- `junctions.ts`: zwei nebeneinander liegende Arme verschiedener Knoten (`sideBySide`) liefen im Umriss durch einen Punkt in der Mitte (Spitze und Zipfel,
+  52.5181/13.4097). Der Umriss folgt jetzt der Verbindungsstraße, mit runden Ecken.
+
+- Gabelungen (52.5191/13.4127) haben jetzt einen eigenen Umriss (`forkOutline`): die spitzen Arme bis dahin, wo sich ihre Ränder treffen, die übrigen laufen in
+  einer Kurve ineinander. Der runde Flicken bleibt nur, wo die Straßen dafür zu kurz sind.
+
+## 2026-12-07: Treppen
+
+Die flachen Treppenstriche wurden zusätzlich als angehobene Kopie auf das Treppenprofil gelegt und standen als große Quadrate über den 3D-Stufen. Die Kopie
+(`stepsLine`, `stairProfile`, `DeckLine.kind: steps`) ist entfernt: die Stufen baut die Bühne, ohne Orbis Pro bleibt die flache Ebene `net.steps`.
+
+Treppen am Hang (Volkspark Friedrichshain, 52.5282/13.438): die Stufen liefen als gerade Schräge zwischen den Enden und verschwanden im Hügel. Eine Treppe mit
+beiden Enden am Boden folgt jetzt dem Gelände, wo es mehr als 30 cm abweicht (`stairLevel`, stetig steigend), und das Gelände wird unter ihr 5 cm abgesenkt.
+
+Zwei Treppen mit kurzem Wegstück dazwischen: an dessen Enden entsteht kein ebenes Podest mehr (die beiden trafen sich mitten im Weg mit einer Stufe von 85 cm,
+eine Weghälfte lag unter der Erde).
+
+## 2026-12-07: Brückenende am Kai zu tief (Paris, 48.8542/2.3448)
+
+Das Höhenmodell verschmiert die Kaimauer zum Wasser. Das Brückenende las 32,5 m statt 34,8 m, die Pads ebneten das Ufer dorthin ein, Straße und Treppen standen
+darüber. Ein aufliegendes Ende nimmt jetzt die Höhe der Straße dahinter (`endsFromRoad`, 8 und 16 m außerhalb, fortgesetzt bis ans Ende), wenn es mehr als
+0,5 m darunter läge. `SOLVER_VERSION` 5; an der Liebknechtbrücke setzen damit auch die Gehwege auf Fahrbahnhöhe auf (vorher 3 m tiefer).
+
+## 2026-12-07: Fußweg 5 m über dem Gehweg, auf den er führt (Liebknechtbrücke)
+
+In OSM endet ein Weg mit `layer=2` (164874307) mitten auf einem Brückengehweg mit `layer=1` (1224670640, Node 11357387522). Der Löser las das als „führt
+darüber“. Ein Brückenende, das auf der Linie eines schon gelösten Decks liegt (`meetingOf`, 1 m), übernimmt jetzt dessen Höhe, zählt es nicht als darunter
+liegend und bekommt dort kein Vorfeld. `SOLVER_VERSION` 6.
+
+## 2026-12-07: Brückenfahrbahn 6 m hoch mit runder Nase (Gertraudenstraße, 52.5124/13.4035)
+
+Eine Richtungsfahrbahn verlangte 4,7 m Höhe über einer „kreuzenden Straße“ direkt an ihrem Widerlager: der anschließenden Straße, in den Kacheln ein Stück
+verschoben. Kreuzungen näher als 2,5 m an einem aufliegenden Ende zählen nicht mehr (`bridgeNeeds`).

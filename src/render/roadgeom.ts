@@ -12,6 +12,29 @@ export const localFrame = (lon0: number, lat0: number) => {
   };
 };
 
+/** The parts of a line inside a box; `open` names the ends where a part was cut off (the line goes on there). */
+export function clipLine(line: readonly XY[], box: readonly [number, number, number, number]): { line: XY[]; open: XY[] }[] {
+  const out: { line: XY[]; open: XY[] }[] = [];
+  let part: { line: XY[]; open: XY[] } | null = null;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]!, b = line[i]!, d: XY = [b[0] - a[0], b[1] - a[1]];
+    // Liang-Barsky
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-d[0], a[0] - box[0]], [d[0], box[2] - a[0]], [-d[1], a[1] - box[1]], [d[1], box[3] - a[1]]] as const) {
+      if (p === 0) { if (q < 0) t1 = -1; }
+      else if (p < 0) t0 = Math.max(t0, q / p);
+      else t1 = Math.min(t1, q / p);
+    }
+    if (t0 >= t1) { part = null; continue; }
+    const from: XY = t0 > 0 ? [a[0] + d[0] * t0, a[1] + d[1] * t0] : a;
+    const to: XY = t1 < 1 ? [a[0] + d[0] * t1, a[1] + d[1] * t1] : b;
+    if (!part || t0 > 0) out.push((part = { line: [from], open: t0 > 0 ? [from] : [] }));
+    part.line.push(to);
+    if (t1 < 1) { part.open.push(to); part = null; }
+  }
+  return out;
+}
+
 const len = (a: XY, b: XY) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const lerp = (a: XY, b: XY, t: number): XY => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
@@ -130,29 +153,38 @@ export const lineLength = (pts: XY[]) => { let s = 0; for (let i = 1; i < pts.le
 /** The parts of a polyline outside the given [from, to] arc-length zones (metres); parts shorter than `minLen` are dropped. */
 export function cutLine(pts: XY[], zones: [number, number][], minLen = 1.5): XY[][] {
   if (!zones.length) return [pts];
-  const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + len(pts[i - 1]!, pts[i]!));
-  const total = cum[cum.length - 1]!;
+  const total = lineLength(pts);
   const sorted = zones.map(([a, b]) => [Math.max(0, a), Math.min(total, b)] as [number, number]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
   const keep: [number, number][] = [];
   let at = 0;
   for (const [a, b] of sorted) { if (a > at) keep.push([at, a]); at = Math.max(at, b); }
   if (at < total) keep.push([at, total]);
+  return stretches(pts, keep.filter(([a, b]) => b - a >= minLen));
+}
+
+/** A polyline split at the given arc lengths (metres): neighbouring pieces share the point they are cut at. */
+export function splitLine(pts: XY[], at: number[]): XY[][] {
+  const total = lineLength(pts);
+  const ends = [0, ...[...new Set(at)].filter((s) => s > 0 && s < total).sort((a, b) => a - b), total];
+  return stretches(pts, ends.slice(1).map((b, i) => [ends[i]!, b]));
+}
+
+/** The stretches [from, to] (arc length, metres) of a polyline */
+function stretches(pts: XY[], spans: [number, number][]): XY[][] {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + len(pts[i - 1]!, pts[i]!));
   const pointAt = (s: number): XY => {
     let i = 1;
     while (i < cum.length - 1 && cum[i]! < s) i++;
     const seg = cum[i]! - cum[i - 1]!;
     return seg > 0 ? lerp(pts[i - 1]!, pts[i]!, (s - cum[i - 1]!) / seg) : pts[i]!;
   };
-  const parts: XY[][] = [];
-  for (const [a, b] of keep) {
-    if (b - a < minLen) continue;
+  return spans.map(([a, b]) => {
     const part: XY[] = [pointAt(a)];
     for (let i = 0; i < pts.length; i++) if (cum[i]! > a && cum[i]! < b) part.push(pts[i]!);
     part.push(pointAt(b));
-    parts.push(part);
-  }
-  return parts;
+    return part;
+  });
 }
 
 export interface NetLine { pts: XY[]; /** half width in metres */ hw: number; /** 0 ground, 1 bridge: only equal levels meet */ level: number }
@@ -394,4 +426,18 @@ export function pointAlong(pts: XY[], s: number): { p: XY; bearing: number } | u
     acc += l;
   }
   return undefined;
+}
+
+/** The polyline moved `d` metres to its left (negative: right), corners mitred (but never by more than twice `d`). */
+export function offsetLine(pts: readonly XY[], d: number): XY[] {
+  const normal = (a: XY, b: XY): XY | undefined => { const l = len(a, b); return l > 1e-9 ? [-(b[1] - a[1]) / l, (b[0] - a[0]) / l] : undefined; };
+  return pts.map((p, i) => {
+    const n1 = i > 0 ? normal(pts[i - 1]!, p) : undefined, n2 = i < pts.length - 1 ? normal(p, pts[i + 1]!) : undefined;
+    const u: XY = n1 && n2 ? [n1[0] + n2[0], n1[1] + n2[1]] : (n1 ?? n2 ?? [0, 0]);
+    const l = Math.hypot(u[0], u[1]);
+    if (!l) return [p[0], p[1]];
+    const m: XY = [u[0] / l, u[1] / l], ref = n1 ?? m;
+    const k = d / Math.max(0.5, m[0] * ref[0] + m[1] * ref[1]);
+    return [p[0] + m[0] * k, p[1] + m[1] * k];
+  });
 }

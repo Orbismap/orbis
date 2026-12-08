@@ -31,7 +31,7 @@ export const CUT_LEN_M = 60;
 export const CUT_STEP_M = 6;
 export const CUT_FLAT_M = 12;
 export const CUT_GRADE = 0.06;
-export const CUT_EDGE_M = 1.5;
+export const CUT_EDGE_M = 0.5;
 /** the terrain under a deck is lowered to the bridge-free ground this far beyond its edge (m) */
 export const DIG_EDGE_M = 1;
 
@@ -90,9 +90,9 @@ export class UnitBuilder {
     this.shapes.push({ kind: 'stairs', x, y, dx, dy, z: cm(z), half: cm(half + PAD_EDGE_M), len: STAIRS_LEN_M, blend: STAIRS_BLEND_M, g: cm(ground) });
   }
   /** the terrain under a deck along `p` is lowered (only down) to `z`, the ground without the bridge, across `half` and a little more */
-  dig(p: readonly XY[], z: readonly number[], half: number) {
+  dig(p: readonly XY[], z: readonly number[], half: number, late = false) {
     if (p.length < 2) return;
-    this.shapes.push({ kind: 'dig', line: p.flatMap((q) => this.to(q)), z: z.map(cm), half: cm(half + DIG_EDGE_M) });
+    this.shapes.push({ kind: 'dig', line: p.flatMap((q) => this.to(q)), z: z.map(cm), half: cm(half + DIG_EDGE_M), ...(late ? { late } : {}) });
   }
   /** the cutting before a portal: `p` leads out of the portal, `z` the road's level along it */
   cut(p: readonly XY[], z: readonly number[], half: number) {
@@ -161,4 +161,26 @@ export function portalCut(p: XY, out: XY, ground: (x: number, y: number) => numb
   const level = Math.min(g[1]!, g[2]!, g[3]!);
   const z = s.map((d, k) => (d <= CUT_FLAT_M ? level : Math.min(g[k]!, level + CUT_GRADE * (d - CUT_FLAT_M))));
   return { line, z, level };
+}
+
+/** a way runs in a cutting when it is this near its middle, beyond the half width of the tunnel (m), and heads about its way (cosine) */
+const IN_CUT_M = 0.5;
+const IN_CUT_HEADING = 0.85;
+
+/**
+ * The height of the road in a cutting at (x, y), for a way heading (tx, ty) there; nothing for a way that is not in it (one that passes beside the cutting or over
+ * the mouth stays up). `into` points into the tunnel, `z` are the cutting's heights from the portal out, `half` is half the tunnel's width.
+ */
+export function cutLevelAt(c: { at: XY; into: XY; z: readonly number[]; half: number }, x: number, y: number, tx: number, ty: number): number | undefined {
+  const dx = x - c.at[0], dy = y - c.at[1];
+  const d = -(dx * c.into[0] + dy * c.into[1]);
+  if (d < -CUT_STEP_M / 2 || d > CUT_LEN_M || Math.abs(dx * c.into[1] - dy * c.into[0]) > c.half + IN_CUT_M) return undefined;
+  if (Math.abs(tx * c.into[0] + ty * c.into[1]) < IN_CUT_HEADING * (Math.hypot(tx, ty) || 1)) return undefined;
+  return cutHeight(c.z, d);
+}
+
+/** the floor of a cutting `d` metres out of its portal; `z` are its heights every CUT_STEP_M */
+export function cutHeight(z: readonly number[], d: number): number {
+  const k = Math.max(0, d) / CUT_STEP_M, i = Math.min(z.length - 2, Math.floor(k));
+  return z[i]! + (z[i + 1]! - z[i]!) * Math.min(1, k - i);
 }

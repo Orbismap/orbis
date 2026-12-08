@@ -7,6 +7,7 @@ import { roadClass, roadSpec, PATH_CLASSES } from '../../render/roadnet';
 import { endKey, joinPieces, type LngLat } from './chains';
 import { footprintOf, footprintsByGroup, footprintsOfTunnels, type MultiPolygon } from './footprint';
 import { attachHints } from './hint-attach';
+import { DECK_KERBS_M, roadWidths } from './roadwidths';
 import type { HintTile } from './hints';
 import { bridgeGroups, lineKey } from './groups';
 import { tileKey, tilesOfGroup, type Feature, type TileData } from './tiles';
@@ -21,10 +22,11 @@ const MIN_TUNNEL_M = 25;
 
 
 type Kind = BridgeSample['kind'];
-interface LineGroup { cycle: boolean; kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][] }
+interface LineGroup { cycle: boolean; kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][]; cls?: string }
 
 /** The kind, deck width and centre line pattern of a `transportation` feature, or null for what is not modelled (ferries, aerialways, subway tunnels, footway tunnels …). */
-export function bridgeLook(p: Record<string, unknown>, tunnel = false): { kind: Kind; widthM: number; mid: BridgeSample['mid']; cycle: boolean } | null {
+/** `cls`: a road's drawing class (`render/roadnet.ts`) */
+export function bridgeLook(p: Record<string, unknown>, tunnel = false): { kind: Kind; widthM: number; mid: BridgeSample['mid']; cycle: boolean; cls?: string } | null {
   // a subway runs under the city for kilometres: its mouths are few and not what the layer is about
   if (p.class === 'transit') return tunnel ? null : { kind: 'rail', widthM: RAIL_WIDTH_M, mid: '', cycle: false };
   if (p.class === 'rail') return { kind: 'rail', widthM: RAIL_WIDTH_M, mid: '', cycle: false };
@@ -33,7 +35,7 @@ export function bridgeLook(p: Record<string, unknown>, tunnel = false): { kind: 
   const oneway = Number(p.oneway) || 0;
   const spec = roadSpec(cls, oneway);
   if (PATH_CLASSES.includes(cls)) return tunnel ? null : { kind: 'path', widthM: Math.max(2.8, spec.w + 0.8), mid: '', cycle: cls === 'cycle' };
-  return { kind: 'road', widthM: spec.w + 1.4, mid: spec.mid, cycle: false };
+  return { kind: 'road', widthM: spec.w + DECK_KERBS_M, mid: spec.mid, cycle: false, cls };
 }
 
 const partsOf = (f: Feature): LngLat[][] =>
@@ -88,7 +90,7 @@ export function waterAreas(features: readonly Feature[]): WaterArea[] {
 export interface Under { lines?: readonly UnderLine[]; water?: readonly WaterArea[]; areas?: readonly LngLat[][] }
 
 /** the bridges and tunnels of the features, joined and linked to each other and to the ground: all of them, with nothing yet of what lies under them */
-function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]>, skipped: LngLat[][] = []): BridgeSample[] {
+function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]>, skipped: LngLat[][] = [], classes?: Map<BridgeSample, string>): BridgeSample[] {
   const groups = new Map<string, LineGroup>();
   for (const f of features) {
     const p = f.properties ?? {};
@@ -113,11 +115,13 @@ function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string,
       const portals: [boolean, boolean] = g.tunnel ? [ground.has(endKey(a)), ground.has(endKey(z))] : [false, false];
       // a tunnel nobody sees come out of the ground has nothing to draw
       if (g.tunnel && !portals[0] && !portals[1]) { skipped.push(joined); continue; }
-      all.push({
+      const sample: BridgeSample = {
         // both ends: two ways that fork from one node and have as many points are two bridges
         id: `${g.tunnel ? 't' : 'b'}${g.kind}${g.layer}:${Math.round(a[0] * 1e5)},${Math.round(a[1] * 1e5)}:${Math.round(z[0] * 1e5)},${Math.round(z[1] * 1e5)}:${line.length}`,
         group: '', line, kind: g.kind, widthM: g.widthM, layer: g.layer, mid: g.mid, tunnel: g.tunnel, portals, grounded: [false, false], joins: [[], []], needs: [], approach: [null, null], area: null, ...(g.cycle ? { cycle: true } : {}),
-      });
+      };
+      all.push(sample);
+      if (g.cls) classes?.set(sample, g.cls);
     }
   }
   // an id is one bridge: where two still come out the same (ways laid over each other), the later ones are numbered
@@ -156,8 +160,10 @@ export interface Grouped {
  */
 export function groupBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]> = new Map(), under: Under = {}, hints: readonly HintTile[] = []): Grouped {
   const skipped: LngLat[][] = [];
-  const all = linkedBridges(features, ground, skipped);
+  const classes = new Map<BridgeSample, string>();
+  const all = linkedBridges(features, ground, skipped, classes);
   attachHints(all, hints);
+  roadWidths(all, hints.flatMap((t) => t.roads ?? []), classes);
   const groups = bridgeGroups(all);
   for (const g of groups) for (const b of g.members) b.group = g.id;
   return {

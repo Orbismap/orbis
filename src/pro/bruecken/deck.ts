@@ -6,8 +6,9 @@
 export type XY = [number, number];
 export type BridgeKind = 'road' | 'path' | 'rail';
 /** the centre line pattern: dash and gap lengths in metres, as the flat road markings have them (layers/verkehr/strassenmarkierungen.ts) */
-export type Mid = '' | 'a' | 'b' | 'c' | 'd';
-export const MID_PATTERN: Record<Exclude<Mid, ''>, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6] };
+export type Mid = '' | 'a' | 'b' | 'c' | 'd' | 's';
+/** dash and gap (m); `s` is one dash as long as any line */
+export const MID_PATTERN: Record<Exclude<Mid, ''>, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6], s: [1e6, 0] };
 /** width of the centre line (m, as the flat road markings have it) and how far it lies over the surface */
 export const MID_W = 0.18;
 const MARK_LIFT = 0.03;
@@ -303,9 +304,12 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     // the centre line where the road has one (the flat road markings draw no edge lines: neither does the deck)
     if (input.mid) {
       const [dash, gap] = MID_PATTERN[input.mid];
-      const count = Math.floor((length + gap) / (dash + gap));
-      const first = (length - (count * dash + (count - 1) * gap)) / 2;
-      for (let k = 0; k < count; k++) ribbon(first + k * (dash + gap), first + k * (dash + gap) + dash, 0, MID_W / 2, MARK_LIFT, C.mark);
+      if (!gap) ribbon(0, length, 0, MID_W / 2, MARK_LIFT, C.mark); // solid
+      else {
+        const count = Math.floor((length + gap) / (dash + gap));
+        const first = (length - (count * dash + (count - 1) * gap)) / 2;
+        for (let k = 0; k < count; k++) ribbon(first + k * (dash + gap), first + k * (dash + gap) + dash, 0, MID_W / 2, MARK_LIFT, C.mark);
+      }
     }
   } else if (kind === 'rail') {
     // the track: sleepers every 2.4 m (a band, at this scale) and two rails

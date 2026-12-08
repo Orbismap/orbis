@@ -187,7 +187,7 @@ export interface BridgeSample {
   /** OSM `layer`: 1 and up on a bridge (1 when untagged), -1 and down in a tunnel */
   layer: number;
   /** the pattern of the centre line (as the flat road markings have it: dash and gap by road class), empty: none */
-  mid: '' | 'a' | 'b' | 'c' | 'd';
+  mid: '' | 'a' | 'b' | 'c' | 'd' | 's';
   /** a tunnel: nothing of it shows but its portals */
   tunnel: boolean;
   /** a tunnel: whether it comes up to the ground at the start and at the end of `line` (a portal is built there) */
@@ -240,18 +240,20 @@ export interface StepHints {
  */
 export interface RoadNetSample {
   id: string;
-  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
+  /** show the debug view of what is built (`pro/bruecken/debug.ts`) */
+  debug?: boolean;
+  roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd' | 's'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
   /** centre lines, already cut at junctions, crossings and arrows */
-  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd'; level: number; bridge: boolean }[];
-  /** oneway arrows: `rot` in degrees clockwise from north */
-  arrows: { at: [number, number]; rot: number; level: number; bridge: boolean }[];
+  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd' | 's'; level: number; bridge: boolean }[];
+  /** lane arrows: `rot` in degrees clockwise from north; `kind` the directions ('s' straight on, 'l', 'r', 'ls', 'sr', 'lr', 'lsr'; none: 's') */
+  arrows: { at: [number, number]; rot: number; level: number; bridge: boolean; kind?: string }[];
   /** zebra crossings: the stripes, each a ring of four corners */
   zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
 }
 
 /**
  * One road or footway as a line MapLibre draws (`pro/bruecken/lines.ts`): a deck, the solved piece with the ramps up to it as ONE line, no jump where they meet;
- * a tunnel from portal to portal (`pro/bruecken/tunnels.ts`), under the terrain; a flight of steps (`kind: 'steps'`) on its treads. With the height of its
+ * a tunnel from portal to portal (`pro/bruecken/tunnels.ts`), under the terrain. With the height of its
  * surface at every vertex (`z`: absolute, metres above sea level in the DEM's datum). The base writes them as the fork's `line-elevation-profile`
  * (`ext/profile-codec.ts`: the points of the profile are the vertices of `line`).
  */
@@ -264,14 +266,14 @@ export interface DeckLine {
   line: [number, number][];
   /** the height of the surface at every vertex of `line` (m above sea level) */
   z: number[];
-  kind: 'road' | 'path' | 'steps';
+  kind: 'road' | 'path';
   /** a path that is a cycle way (`BridgeSample.cycle`): drawn in the cycle colour; absent: not */
   cycle?: boolean;
   /** width of the carriageway or footway in metres */
   width: number;
   /** the centre line pattern, as in `BridgeSample` (empty: none) */
-  mid: '' | 'a' | 'b' | 'c' | 'd';
-  /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge, -1 in a tunnel, 0 steps */
+  mid: '' | 'a' | 'b' | 'c' | 'd' | 's';
+  /** the level of the road tiles: 1 on a bridge, 2 on a bridge over a bridge, -1 in a tunnel */
   level: number;
 }
 
@@ -437,14 +439,14 @@ export interface CutShape { kind: 'cut'; line: number[]; z: number[]; half: numb
  * The bridge taken out of the terrain model: the elevation tiles contain the bridges themselves (a ridge from the water up to the deck), so the terrain is lowered (only
  * down) to `z` (the ground without the bridge, one height per point) along the line, across `half` to each side and a short blend beyond.
  */
-export interface DigShape { kind: 'dig'; line: number[]; z: number[]; half: number }
+export interface DigShape { kind: 'dig'; line: number[]; z: number[]; half: number; /** shaped after the beds and pads (a street: nothing raised beside it is to lie over it) */ late?: boolean }
 /** Level ground under a whole place (`ShapeGroup.areas`, shaped after the pads): the terrain becomes `z` inside the rings (even-odd: a ring inside another is a hole) and meets its surroundings within `blend` metres. `rings` are flat x0,y0,x1,y1,… lists. */
 export interface AreaShape { rings: number[][]; z: number; blend: number }
 export type TerrainShape = BedShape | PadShape | CutShape | DigShape;
 
 /** The shapes of one thing (a group of bridges, a tunnel, a flight of steps): replaced as a whole when it is solved again. */
 export interface ShapeGroup {
-  /** stable for the same thing: `b:` bridge group, `t:` tunnel, `s:` steps */
+  /** stable for the same thing: `b:` bridge group, `t:` tunnel, `s:` steps, `g:` the streets of a cell */
   id: string;
   /** a hash of the shapes: the same id with another sig has to be shaped again */
   sig: string;

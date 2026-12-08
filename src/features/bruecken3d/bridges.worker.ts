@@ -6,7 +6,7 @@ const index = new BridgeIndex();
 self.onmessage = (e: MessageEvent<WorkerRequest>) => {
   const m = e.data;
   if (m.op === 'add') index.add(m.x, m.y, m.bytes);
-  else if (m.op === 'hints') index.addHints(m.x, m.y, m.bytes);
+  else if (m.op === 'hints') index.addHints(m.x, m.y, m.bytes, m.roads);
   else if (m.op === 'useHints') index.useHints(m.on);
   else if (m.op === 'drop') index.drop(m.keys);
   else (self as unknown as Worker).postMessage({ id: m.id, scan: index.scan(m.box) } satisfies WorkerReply);

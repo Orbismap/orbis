@@ -9,7 +9,7 @@ import { coveredByLandmark } from './covered';
 import { palette } from './deck';
 import { FORMS_ZOOM, FORMS_ZOOM_OFF } from './forms';
 import { sceneRunner, type SceneReply, type SceneRequest } from './runner';
-import { M_PER_DEG, type SceneMesh, type SceneStats } from './scene';
+import { type Scene, M_PER_DEG, type SceneMesh, type SceneStats } from './scene';
 
 export { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacing, placePiers, type Piece } from './scene';
 
@@ -21,8 +21,7 @@ export { alignCompanions, clearOverlaps, joinSideBySide, linkProfile, pierSpacin
 // Two meshes in metres around one origin: what casts shadows (decks, piers, ramp walls, portals) and the streets with the steps (they lie on the ground, cast none).
 // The heights in the mesh are the real heights of the terrain model; the vertex shader multiplies them by the exaggeration of the moment, so
 // the decks move with the terrain when the camera tilts, without a rebuild; without terrain it draws them over the flat map as high as they
-// stand over their ground. The stage draws in the depth range MapLibre keeps for its 3D layers (`Stage.render`): nothing here is pulled towards the camera
-// (the steps' dashes are lines of the map with the flight's profile, `roads.ts` `stairProfile`).
+// stand over their ground. The stage draws in the depth range MapLibre keeps for its 3D layers (`Stage.render`): nothing here is pulled towards the camera.
 
 /** a build that lacked an elevation tile tries again after this long (ms) */
 const RETRY_MS = 8000;
@@ -97,6 +96,9 @@ export class BrueckenPart implements StagePart {
   private builds = 0;
   private worker: Worker | null = null;
   private inline: ((req: SceneRequest) => Promise<SceneReply | null>) | null = null;
+  /** the debug view, while the net asks for it (`debug.ts`, loaded only then) */
+  private debugView: import('./debug').StreetDebug | null = null;
+  private debugWanted = false;
   /** told after every build whether streets or steps were built (the flat roads, footways, markings and dashes of the steps at ground level step aside then) */
   onStreets?: (built: boolean) => void;
 
@@ -204,6 +206,7 @@ export class BrueckenPart implements StagePart {
     this.origin = reply.gen === this.generation ? this.building : this.origin;
     this.put(this.structures, scene.structures);
     this.put(this.streetsMesh, scene.streets);
+    this.debug(scene);
     this.triangles = (scene.structures.pos.length + scene.streets.pos.length) / 9;
     this.last = scene.stats;
     this.builds++;
@@ -214,6 +217,18 @@ export class BrueckenPart implements StagePart {
     if (!reply.retry) this.deck?.set(scene.lines.lines.length ? scene.lines : null);
     this.onStreets?.(scene.stats.streets + scene.stats.stairs > 0);
     if (reply.retry) setTimeout(() => { if (reply.gen === this.generation) this.rebuild(); }, RETRY_MS);
+  }
+
+  private debug(scene: Scene) {
+    this.debugWanted = !!scene.debug;
+    if (!scene.debug) { this.debugView?.dispose(); this.debugView = null; return; }
+    const built = { scene, origin: this.origin!, net: this.net };
+    if (this.debugView) { this.debugView.set(built); return; }
+    void import('./debug').then(({ StreetDebug }) => {
+      if (!this.debugWanted) return;
+      this.debugView ??= new StreetDebug(this.map, this.object, this.streetsMesh, (m) => heightPatch(m, this.height), this.elevationTiles, () => this.stage.wake());
+      this.debugView.set(built);
+    });
   }
 
   private put(mesh: THREE.Mesh, m: SceneMesh) {
@@ -252,12 +267,14 @@ export class BrueckenPart implements StagePart {
     const l = this.last;
     return {
       bridges: this.items.filter((b) => !b.tunnel).length, tunnels: this.items.filter((b) => b.tunnel).length, bridgeTriangles: this.triangles,
-      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.streets ?? 0, lines: l.lines ?? 0, stairs: l.stairs ?? 0,
+      bridgePiers: l.piers ?? 0, bridgeForms: l.forms ?? 0, bridgeRamps: l.ramps ?? 0, bridgesDrawn: this.drawn ? this.items.length : 0, streets: l.streets ?? 0, junctions: l.junctions ?? 0, aprons: l.aprons ?? 0, lines: l.lines ?? 0, stairs: l.stairs ?? 0,
       builds: this.builds, msBridges: l.msBridges ?? 0, msStreets: l.msStreets ?? 0, msAssemble: l.msAssemble ?? 0, msTotal: l.msTotal ?? 0,
     };
   }
 
   dispose() {
+    this.debugWanted = false;
+    this.debugView?.dispose();
     this.map.off('zoomend', this.onZoom);
     this.stopDark?.();
     clearTimeout(this.timer);

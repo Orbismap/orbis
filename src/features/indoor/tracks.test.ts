@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { XY } from '../../render/roadgeom';
-import { clipLine, edgeLevel } from './tracks';
+import { clipLine } from '../../render/roadgeom';
+import { edgeLevel } from './tracks';
 
 describe('tracks', () => {
   it('cuts a line to a box and names the ends that run on', () => {

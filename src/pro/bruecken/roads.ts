@@ -4,6 +4,7 @@
 // (a ramp up to a bridge end, or the deck itself) where it runs along one (`LiftIndex`): a street is built whole, along its way, and meets the next at the same height.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
 import type { StepHints } from '../../ext/types';
+import { arrowStrokes, HEAD_AHEAD, HEAD_BACK, HEAD_HALF, ICON_PX_PER_M, STROKE_W } from './arrows';
 import { densify, MID_PATTERN, MID_W, sideNormals, Soup, type Mid, type Palette, type Rgb, type XY } from './deck';
 
 /** the top of a road's asphalt over the ground (as a bridge deck rests on it: profile.ts LIFT_M) and of a footway's (lower: a road crossing it lies on top; the foot of a flight of steps stands this high) */
@@ -89,10 +90,13 @@ export class SurfaceIndex {
   private cells = new Map<string, number[]>();
   private segs: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; half: number; id: number }[] = [];
   private dead = new Set<number>();
+  /** where each street's segments start in `segs` */
+  private first = new Map<number, number>();
   private readonly size = 12;
   private reach = 0;
 
   add(id: number, p: readonly XY[], top: readonly number[], half: number) {
+    this.first.set(id, this.segs.length);
     for (let i = 0; i < p.length - 1; i++) {
       const k = this.segs.length;
       const [a, b] = [p[i]!, p[i + 1]!];
@@ -102,6 +106,13 @@ export class SurfaceIndex {
       const key = `${Math.floor((a[0] + b[0]) / 2 / this.size)},${Math.floor((a[1] + b[1]) / 2 / this.size)}`;
       (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(k);
     }
+  }
+
+  /** new heights for a street's points */
+  retop(id: number, top: readonly number[]) {
+    const from = this.first.get(id);
+    if (from === undefined) return;
+    for (let i = 0; i + 1 < top.length; i++) Object.assign(this.segs[from + i]!, { az: top[i]!, bz: top[i + 1]! });
   }
 
   /** takes a street out (it is built no more: another takes its place) */
@@ -249,14 +260,38 @@ const ARROW: [number, number][][] = [
   [[-0.55, 0.4], [0.55, 0.4], [0, 1.6]],
 ];
 
-/** A oneway arrow painted on the surface at `at`, heading `rot` degrees clockwise from north. */
-export function buildArrow(out: Soup, at: XY, rot: number, topAt: (x: number, y: number) => number, C: Palette): void {
+/**
+ * A lane arrow painted on the surface at `at`, heading `rot` degrees clockwise from north. `kind`: the directions of the lane as the icons of the
+ * map have them (`render/roadicons.ts`: 's' straight on, 'l', 'r', 'ls', 'sr', 'lr', 'lsr'), drawn from the same strokes.
+ */
+export function buildArrow(out: Soup, at: XY, rot: number, topAt: (x: number, y: number) => number, C: Palette, kind = 's'): void {
   const a = (rot * Math.PI) / 180;
   const fx = Math.sin(a), fy = Math.cos(a);
-  const P = ([u, v]: [number, number]) => { const x = at[0] + fy * u + fx * v, y = at[1] - fx * u + fy * v; return [x, y, topAt(x, y) + PAINT]; };
-  const [shaft, head] = ARROW as [[number, number][], [number, number][]];
-  out.quad(P(shaft[0]!), P(shaft[1]!), P(shaft[2]!), P(shaft[3]!), C.mark, UP);
-  out.tri(P(head[0]!), P(head[1]!), P(head[2]!), C.mark, UP);
+  const P = ([u, v]: readonly number[]) => { const x = at[0] + fy * u! + fx * v!, y = at[1] - fx * u! + fy * v!; return [x, y, topAt(x, y) + PAINT]; };
+  if (kind === 's') {
+    const [shaft, head] = ARROW as [[number, number][], [number, number][]];
+    out.quad(P(shaft[0]!), P(shaft[1]!), P(shaft[2]!), P(shaft[3]!), C.mark, UP);
+    out.tri(P(head[0]!), P(head[1]!), P(head[2]!), C.mark, UP);
+    return;
+  }
+  // the icon's pixels (y down, 64 px) in metres (u right, v ahead)
+  const m = ([x, y]: readonly number[]): XY => [(x! - 32) / ICON_PX_PER_M, (32 - y!) / ICON_PX_PER_M];
+  const half = STROKE_W / 2 / ICON_PX_PER_M;
+  for (const { from, to, ctrl } of arrowStrokes(kind)) {
+    const pts: XY[] = ctrl
+      ? Array.from({ length: 9 }, (_, k) => { const t = k / 8, s0 = (1 - t) * (1 - t), s1 = 2 * t * (1 - t), s2 = t * t; return m([s0 * from[0] + s1 * ctrl[0] + s2 * to[0], s0 * from[1] + s1 * ctrl[1] + s2 * to[1]]); })
+      : [m(from), m(to)];
+    for (let k = 1; k < pts.length; k++) {
+      const p = pts[k - 1]!, q = pts[k]!, l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      const n: XY = [-(q[1] - p[1]) / l * half, (q[0] - p[0]) / l * half];
+      out.quad(P([p[0] - n[0], p[1] - n[1]]), P([p[0] + n[0], p[1] + n[1]]), P([q[0] + n[0], q[1] + n[1]]), P([q[0] - n[0], q[1] - n[1]]), C.mark, UP);
+    }
+    const end = pts[pts.length - 1]!, before = m(ctrl ?? from);
+    const l = Math.hypot(end[0] - before[0], end[1] - before[1]) || 1, d: XY = [(end[0] - before[0]) / l, (end[1] - before[1]) / l];
+    const ahead = HEAD_AHEAD / ICON_PX_PER_M, back = HEAD_BACK / ICON_PX_PER_M, side = HEAD_HALF / ICON_PX_PER_M;
+    const b: XY = [end[0] - d[0] * back, end[1] - d[1] * back];
+    out.tri(P([b[0] + d[1] * side, b[1] - d[0] * side]), P([b[0] - d[1] * side, b[1] + d[0] * side]), P([end[0] + d[0] * ahead, end[1] + d[1] * ahead]), C.mark, UP);
+  }
 }
 
 /** The stripes of a zebra crossing (each four corners) painted on the surface (`topAt`: its height at a place). */
@@ -301,21 +336,29 @@ function stepCountOf(rise: number, hint?: StepHints): number {
   return hint?.stepCount && hint.stepCount >= 2 ? Math.min(400, Math.round(hint.stepCount)) : Math.max(2, Math.min(400, Math.round(Math.abs(rise) / RISER)));
 }
 
+/** a flight follows the ground where that is further than this from the straight slope between its ends (m) */
+const FOLLOW_M = 0.3;
+
 /**
- * The profile of the dashes on a flight of steps (the flat layer `net.steps` as a twin with a height profile): the line of the flight at the height of its
- * treads, which stand a little over the straight slope between the two ends (the mean of the tread tops over a step is half a riser above it). Null where the
- * flight is not built (`buildSteps` builds nothing for a rise under two risers, or a line under 0.8 m).
+ * The height of a flight along its line. The straight slope between its ends, unless the ground between them is elsewhere (stairs up a hill): then the ground,
+ * made to climb steadily from the lower end to the upper (a rise stays, a dip becomes a landing). `s`: the lengths along the line, `g` the ground at them.
  */
-export function stairProfile(line: readonly XY[], from0: number, to0: number, hint?: StepHints): { p: XY[]; z: number[] } | null {
-  const p = line.slice();
-  const s = [0];
-  for (let i = 1; i < p.length; i++) s.push(s[i - 1]! + Math.hypot(p[i]![0] - p[i - 1]![0], p[i]![1] - p[i - 1]![1]));
-  const total = s[s.length - 1] ?? 0;
-  const [from, to] = inclined(from0, to0, hint?.incline);
-  const rise = to - from;
-  if (p.length < 2 || Math.abs(rise) < 2 * RISER || total < 0.8) return null;
-  const tread = Math.abs(rise) / stepCountOf(rise, hint) / 2;
-  return { p, z: s.map((d) => from + (rise * d) / total + tread) };
+export function stairLevel(s: readonly number[], g: readonly number[], from: number, to: number): (d: number) => number {
+  const n = s.length, total = s[n - 1]! || 1;
+  const straight = (d: number) => from + ((to - from) * d) / total;
+  if (g.every((v, i) => Math.abs(v - straight(s[i]!)) <= FOLLOW_M)) return straight;
+  const up = to > from ? 1 : -1;
+  // the highest ground so far and the lowest still to come, seen climbing; their middle climbs steadily
+  const behind = g.map((_, i) => up * Math.max(...g.slice(0, i + 1).map((v) => up * v)));
+  const ahead = g.map((_, i) => up * Math.min(...g.slice(i).map((v) => up * v)));
+  const lo = Math.min(from, to), hi = Math.max(from, to);
+  const z = g.map((_, i) => (i === 0 ? from : i === n - 1 ? to : Math.max(lo, Math.min(hi, (behind[i]! + ahead[i]!) / 2))));
+  return (d) => {
+    let i = 0;
+    while (i < n - 2 && s[i + 1]! < d) i++;
+    const t = Math.min(1, Math.max(0, (d - s[i]!) / ((s[i + 1]! - s[i]!) || 1)));
+    return z[i]! + (z[i + 1]! - z[i]!) * t;
+  };
 }
 
 /**
@@ -323,8 +366,9 @@ export function stairProfile(line: readonly XY[], from0: number, to0: number, hi
  * footbridge it leads up to), every step one block down into the ground, its nosing light. Nearly level: a footway.
  * `hint` (the hint tiles, `StepHints`): `incline` says which end is the top (see `inclined`), `stepCount` how many treads there are, `handrail` puts a
  * rail on the sides it names (left and right as seen going up), `ramp` a narrow ramp strip along the right side.
+ * `follow`: the ground the flight stands on, for a flight whose ends are on it (`stairLevel`); `under` takes its height along the line, for the terrain.
  */
-export function buildSteps(out: Soup, line: readonly XY[], from0: number, to0: number, groundAt: (x: number, y: number) => number, width: number, C: Palette, hint?: StepHints): number {
+export function buildSteps(out: Soup, line: readonly XY[], from0: number, to0: number, groundAt: (x: number, y: number) => number, width: number, C: Palette, hint?: StepHints, follow?: (x: number, y: number) => number, under?: (p: readonly XY[], z: readonly number[]) => void): number {
   const { p, s } = densify(line, 1);
   const n = p.length;
   if (n < 2) return 0;
@@ -345,7 +389,8 @@ export function buildSteps(out: Soup, line: readonly XY[], from0: number, to0: n
     const l = Math.hypot(dx, dy) || 1;
     return { x: p[i]![0] + dx * t, y: p[i]![1] + dy * t, nx: -dy / l, ny: dx / l, tx: dx / l, ty: dy / l };
   };
-  const lin = (d: number) => from + (rise * d) / total;
+  const lin = follow ? stairLevel(s, p.map(([x, y]) => follow(x, y)), from, to) : (d: number) => from + (rise * d) / total;
+  under?.(p, s.map(lin));
   const tread = C.steps, riser = scale(C.steps, 0.7), side = scale(C.wall, 0.9), nosing = mix(C.steps, C.mark, 0.45);
   for (let k = 0; k < count; k++) {
     const d0 = (total * k) / count, d1 = (total * (k + 1)) / count;

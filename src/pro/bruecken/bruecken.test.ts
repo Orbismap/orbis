@@ -187,6 +187,17 @@ describe('bridge outlines of the hint tiles', () => {
     expect(b.left[20]).toBeCloseTo(12);
     expect(b.right[20]).toBeCloseTo(4.5);
   });
+  it('do not run the deck to a point where they end with it: the ends are as wide as the deck just inside', () => {
+    // the outline starts 2 m in and its end edge is slanted, as mapped bridges' are
+    const pc = piece('a', 0, { width: 3 });
+    pc.outline = [[[2, 14], [298, 14], [297, -12], [3, -10]]];
+    fitToAreas([pc]);
+    const last = pc.p.length - 1;
+    for (const i of [0, 1, last - 1, last]) {
+      expect(pc.left[i]).toBeCloseTo(14, 0);
+      expect(pc.right[i]).toBeGreaterThan(9.5);
+    }
+  });
   it('come first: the hint outline decides where the base map has another', () => {
     const pc = piece('a', 0, { width: 9 });
     pc.area = [[-5, -4.5], [305, -4.5], [305, 5], [-5, 5]];
@@ -210,11 +221,15 @@ describe('bridge outlines of the hint tiles', () => {
     expect(narrow.left[20]).toBeCloseTo(1);
     // 20 m a side, the outline 13 m beyond that: reached, but no deck is more than 30 m a side
     expect(wide.left[20]).toBeCloseTo(30);
-    // a wide outline reaches the 14 m of the hint reach, not further
+    // a way far off the middle of its structure still reaches both edges; beyond the widest a deck may be, the outline is not followed
+    const off = piece('o', 0, { width: 3 });
+    off.outline = [[[-5, -12], [305, -12], [305, 20], [-5, 20]]];
+    fitToAreas([off]);
+    expect(off.left[20]).toBeCloseTo(20);
+    expect(off.right[20]).toBeCloseTo(12);
     const far = piece('f', 0, { width: 9 });
-    far.outline = [[[-5, -12], [305, -12], [305, 20], [-5, 20]]];
+    far.outline = [[[-5, -12], [305, -12], [305, 35], [-5, 35]]];
     fitToAreas([far]);
     expect(far.left[20]).toBeCloseTo(4.5);
-    expect(far.right[20]).toBeCloseTo(12);
   });
 });

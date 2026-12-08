@@ -86,9 +86,3 @@ export function tunnelLine(b: Pick<BridgeSample, 'id' | 'group' | 'kind' | 'widt
   const { line, z: heights } = snapRun(p, z, fromLocal);
   return line.length < 2 ? null : { id: b.id, group: b.group, line, z: heights, kind: 'road', width: b.widthM, mid: '', level: -1 };
 }
-
-/** The line of a flight of steps (level 0) on its treads: `z` at every vertex of `p`. */
-export function stepsLine(id: string, width: number, p: readonly XY[], z: readonly number[], fromLocal: (p: XY) => [number, number]): DeckLine | null {
-  const { line, z: heights } = snapRun(p, z, fromLocal);
-  return line.length < 2 ? null : { id, group: '', line, z: heights, kind: 'steps', width, mid: '', level: 0 };
-}

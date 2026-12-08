@@ -7,6 +7,8 @@ import type { BedShape, CutShape, DigShape, PadShape, TerrainShape } from '../..
 const BED_SLOPE = 0.5;
 const BED_SHOULDER_M = 8;
 const CUT_SLOPE = 1 / 1.5;
+/** the sides of a tunnel's cutting are steep: a retaining wall stands there (`pro/bruecken/cutwalls.ts`) */
+const CUT_WALL_SLOPE = 4;
 const PAD_UNDER_M = 1.5;
 const FILL_SLACK_M = 2;
 const CUT_SIDE_M = 24;
@@ -35,7 +37,7 @@ function cutSegment(s: CutShape, k: number, x: number, y: number, h: number): nu
   const t = Math.min(1, Math.max(0, (qx * sx + qy * sy) / (sx * sx + sy * sy || 1e-9)));
   const d = Math.hypot(qx - t * sx, qy - t * sy);
   if (d > s.half + CUT_SIDE_M) return h;
-  const target = s.z[k]! + (s.z[k + 1]! - s.z[k]!) * t + (d > s.half ? (d - s.half) * CUT_SLOPE : 0);
+  const target = s.z[k]! + (s.z[k + 1]! - s.z[k]!) * t + (d > s.half ? (d - s.half) * CUT_WALL_SLOPE : 0);
   return target < h ? target : h;
 }
 
@@ -77,13 +79,13 @@ export function reachBox(shapes: readonly TerrainShape[]): [number, number, numb
 }
 
 /** the phases, in the map's order; the landings of steps ('stairs') are made while the streets are built and are not evaluated */
-export const PHASES = ['dig', 'bed', 'pad', 'cut'] as const;
+export const PHASES = ['dig', 'bed', 'pad', 'late', 'cut'] as const;
 
 /** the height at (x, y) (a group's metres) after one phase of the shapes has changed `h` */
 export function phaseBy(phase: (typeof PHASES)[number], shapes: readonly TerrainShape[], x: number, y: number, h: number): number {
   for (const s of shapes) {
     if (!('line' in s)) { if (s.kind === 'pad' && phase === 'pad') h = padPoint(s, x, y, h); continue; }
-    if (s.kind !== phase) continue;
+    if ((s.kind === 'dig' && s.late ? 'late' : s.kind) !== phase) continue;
     // nothing is shaped behind the start of a line (under the bridge, over a tunnel's bore)
     if ((x - s.line[0]!) * (s.line[2]! - s.line[0]!) + (y - s.line[1]!) * (s.line[3]! - s.line[1]!) < 0) continue;
     for (let k = 0; k + 1 < s.z.length; k++) h = s.kind === 'bed' ? bedSegment(s, k, x, y, h) : s.kind === 'dig' ? digSegment(s, k, x, y, h) : cutSegment(s, k, x, y, h);
