@@ -5,7 +5,7 @@ import { widthsBeside } from './roadbeside';
 import { hintMatcher, laneLines, turnsBefore, type Measured, type RoadHint } from './roadwidth';
 import { ROAD_COLOURS } from './roadcolours';
 import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
-import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
+import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, splitLine, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
 /** level from the OSM `layer` tag (and bridge/tunnel): -1 below ground (tunnel, underpass), 0 ground, 1 and 2 raised (bridges, stacked bridges) */
 /** bridge: a `brunnel=bridge` way (not just a raised `layer`): Orbis Pro stands a 3D deck on it, which carries the surface and the markings, so the flat ones leave out `br` features */
@@ -69,6 +69,8 @@ const TAPER = 14;
 const BRIDGE_END_M = 3, BRIDGE_STEP_M = 1.5;
 /** a turn arrow's middle lies this far before the junction its lane leads to (m): the arrow is 3.2 m long */
 const TURN_GAP_M = 6;
+/** a street is cut where its width changes by more than this (m), at the junction there if one lies this near (m) */
+const WIDTH_STEP_M = 1, WIDTH_CUT_REACH_M = 12;
 /** junction zones along a line this close together (m) are one junction (a dual carriageway crossed: its two halves) */
 const ONE_JUNCTION_M = 15;
 /** turn arrows are left out where their lanes would come out narrower than this (m) */
@@ -157,9 +159,40 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: 
   const joined = mergeChains(runs);
   // junctions first (ends snapped onto the road they join, those places pinned), then the corners are rounded around them
   const snapped = snapNetwork(joined.map((x) => x.pts));
-  const lines = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec, m: undefined as Measured | undefined }));
+  const whole = joined.map((x, i) => ({ r: x.r, pts: smooth(snapped.lines[i]!, PATH_CLASSES.includes(x.r.cls) ? [1.2] : [14, 7], snapped.pinned[i]), spec: x.spec, m: undefined as Measured | undefined }));
   // what OpenStreetMap says of a street beats the width of its class; on a bridge too (its deck takes the same, `bruecken3d/roadwidths.ts`)
   const measured = hintMatcher(hints, fr.to), measuredRaised = hintMatcher(hints, fr.to, true);
+  // A line of the tiles runs through many junctions and past bridges, and the street's width changes on the way: it is cut where the ways
+  // OpenStreetMap maps beside it change their width, at the junction there if one is near (snapped: the same point in both lines), so the
+  // step hides in it; otherwise where the way ends, as at a bridge, whose deck then meets a street of its own width
+  const meets = new Map<string, number>();
+  const spot = (p: XY) => `${p[0]},${p[1]}`;
+  snapped.lines.forEach((l, i) => { if (!PATH_CLASSES.includes(joined[i]!.r.cls)) for (const k of new Set(l.map(spot))) meets.set(k, (meets.get(k) ?? 0) + 1); });
+  const lines = !hints.length ? whole : whole.flatMap((l) => {
+    if (PATH_CLASSES.includes(l.r.cls) || l.r.level !== 0 || l.r.bridge) return [l];
+    const said = measured(l.pts, l.r.cls, l.spec.w).widths ?? [];
+    const arc = [0];
+    for (let k = 1; k < l.pts.length; k++) arc.push(arc[k - 1]! + Math.hypot(l.pts[k]![0] - l.pts[k - 1]![0], l.pts[k]![1] - l.pts[k - 1]![1]));
+    const junctions = arc.filter((_, k) => k > 0 && k < l.pts.length - 1 && (meets.get(spot(l.pts[k]!)) ?? 0) > 1);
+    const cuts: number[] = [];
+    for (let j = 1; j < said.length; j++) {
+      if (Math.abs(said[j]!.w - said[j - 1]!.w) <= WIDTH_STEP_M) continue;
+      const s = (said[j]!.s + said[j - 1]!.s) / 2;
+      const near = junctions.reduce<number | undefined>((best, x) => (Math.abs(x - s) <= WIDTH_CUT_REACH_M && (best === undefined || Math.abs(x - s) < Math.abs(best - s)) ? x : best), undefined);
+      cuts.push(near ?? s);
+    }
+    if (!cuts.length) return [l];
+    const pieces = splitLine(l.pts, cuts);
+    const widths = pieces.map((pts) => measured(pts, l.r.cls, l.spec.w).w ?? l.spec.w);
+    // stretches of about the same width stay one line
+    const out: XY[][] = [pieces[0]!];
+    let last = widths[0]!;
+    for (let j = 1; j < pieces.length; j++) {
+      if (Math.abs(widths[j]! - last) <= WIDTH_STEP_M) out[out.length - 1] = [...out[out.length - 1]!, ...pieces[j]!.slice(1)];
+      else { out.push(pieces[j]!); last = widths[j]!; }
+    }
+    return out.map((pts) => ({ ...l, pts }));
+  });
   for (const l of lines) {
     if (!hints.length || PATH_CLASSES.includes(l.r.cls) || !l.r.bridge || l.r.level < 1) continue;
     const w = measuredRaised(l.pts, l.r.cls, l.spec.w).w;

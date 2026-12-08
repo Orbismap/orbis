@@ -153,29 +153,38 @@ export const lineLength = (pts: XY[]) => { let s = 0; for (let i = 1; i < pts.le
 /** The parts of a polyline outside the given [from, to] arc-length zones (metres); parts shorter than `minLen` are dropped. */
 export function cutLine(pts: XY[], zones: [number, number][], minLen = 1.5): XY[][] {
   if (!zones.length) return [pts];
-  const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + len(pts[i - 1]!, pts[i]!));
-  const total = cum[cum.length - 1]!;
+  const total = lineLength(pts);
   const sorted = zones.map(([a, b]) => [Math.max(0, a), Math.min(total, b)] as [number, number]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
   const keep: [number, number][] = [];
   let at = 0;
   for (const [a, b] of sorted) { if (a > at) keep.push([at, a]); at = Math.max(at, b); }
   if (at < total) keep.push([at, total]);
+  return stretches(pts, keep.filter(([a, b]) => b - a >= minLen));
+}
+
+/** A polyline split at the given arc lengths (metres): neighbouring pieces share the point they are cut at. */
+export function splitLine(pts: XY[], at: number[]): XY[][] {
+  const total = lineLength(pts);
+  const ends = [0, ...[...new Set(at)].filter((s) => s > 0 && s < total).sort((a, b) => a - b), total];
+  return stretches(pts, ends.slice(1).map((b, i) => [ends[i]!, b]));
+}
+
+/** The stretches [from, to] (arc length, metres) of a polyline */
+function stretches(pts: XY[], spans: [number, number][]): XY[][] {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + len(pts[i - 1]!, pts[i]!));
   const pointAt = (s: number): XY => {
     let i = 1;
     while (i < cum.length - 1 && cum[i]! < s) i++;
     const seg = cum[i]! - cum[i - 1]!;
     return seg > 0 ? lerp(pts[i - 1]!, pts[i]!, (s - cum[i - 1]!) / seg) : pts[i]!;
   };
-  const parts: XY[][] = [];
-  for (const [a, b] of keep) {
-    if (b - a < minLen) continue;
+  return spans.map(([a, b]) => {
     const part: XY[] = [pointAt(a)];
     for (let i = 0; i < pts.length; i++) if (cum[i]! > a && cum[i]! < b) part.push(pts[i]!);
     part.push(pointAt(b));
-    parts.push(part);
-  }
-  return parts;
+    return part;
+  });
 }
 
 export interface NetLine { pts: XY[]; /** half width in metres */ hw: number; /** 0 ground, 1 bridge: only equal levels meet */ level: number }

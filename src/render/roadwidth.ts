@@ -39,6 +39,8 @@ export interface Measured {
   w?: number; lanes?: number; split?: [number, number]; band?: number; shift?: number;
   /** along the line (arc length `s`, m), what the way beside it says the lanes do: `fwd` for traffic along the line, `back` against it (`turn:lanes` as tagged) */
   turns?: TurnSample[];
+  /** along the line (arc length `s`, m), the width the way beside it says: where it changes, one way ends and the next begins */
+  widths?: { s: number; w: number }[];
 }
 
 /**
@@ -173,7 +175,7 @@ export function hintMatcher(hints: readonly RoadHint[], to: (p: readonly number[
   return (pts, cls, usual) => {
     let samples = 0, met = 0;
     const widths: number[] = [], lanes: number[] = [], bands: number[] = [], shifts: number[] = [], splits = new Map<string, number>();
-    const turns: TurnSample[] = [];
+    const turns: TurnSample[] = [], said: { s: number; w: number }[] = [];
     let done = 0;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1]!, b = pts[i]!, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -194,7 +196,7 @@ export function hintMatcher(hints: readonly RoadHint[], to: (p: readonly number[
         const fwd = turnsOf(h, along), back = turnsOf(h, !along);
         if (fwd || back) turns.push({ s: at + s, ...(fwd ? { fwd } : {}), ...(back ? { back } : {}) });
         const m = measure(h, cls, usual);
-        if (m.w !== undefined) widths.push(m.w);
+        if (m.w !== undefined) { widths.push(m.w); said.push({ s: at + s, w: m.w }); }
         if (m.lanes !== undefined) lanes.push(m.lanes);
         if (m.band !== undefined) {
           const [l, r] = along ? roomOn(h) : roomOn(h).reverse();
@@ -209,7 +211,8 @@ export function hintMatcher(hints: readonly RoadHint[], to: (p: readonly number[
       }
     }
     // the turning lanes are a short stretch before a junction: they count wherever they are, the rest only where it covers half the line
-    if (!samples || met * 2 < samples) return turns.length ? { turns } : {};
+    const seen = { ...(turns.length ? { turns } : {}), ...(said.length ? { widths: said } : {}) };
+    if (!samples || met * 2 < samples) return seen;
     const out: Measured = {};
     // half of what was met must say it: one mapped block must not widen a whole street
     if (widths.length * 2 >= met) out.w = median(widths);
@@ -217,8 +220,7 @@ export function hintMatcher(hints: readonly RoadHint[], to: (p: readonly number[
     if (bands.length * 2 >= met) { out.band = median(bands); out.shift = median(shifts); }
     const [split, n] = [...splits].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
     if (n * 2 >= met) out.split = split.split('|').map(Number) as [number, number];
-    if (turns.length) out.turns = turns;
-    return out;
+    return { ...out, ...seen };
   };
 }
 

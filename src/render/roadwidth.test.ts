@@ -1,3 +1,4 @@
+import type { LineString } from 'geojson';
 import { describe, expect, it } from 'vitest';
 import { localFrame, offsetLine } from './roadgeom';
 import { buildRoadNet } from './roadnet';
@@ -142,5 +143,31 @@ describe('turn arrows', () => {
     expect(turns(buildRoadNet([street, cross], 13.401, 52.5, [way({ width: 5, turn: 'left|through|right' })]))).toEqual([]);
     // no junction at the end: no turn arrows
     expect(turns(buildRoadNet([street], 13.401, 52.5, [way()]))).toEqual([]);
+  });
+});
+
+describe('width stretch by stretch', () => {
+  // an eastward street 270 m long, crossed by another in its middle; OpenStreetMap maps it 16 m wide before the crossing and 10 m after it
+  const street = { cls: 'secondary', oneway: 0, level: 0, coords: [[13.398, 52.50001], [13.4, 52.50001], [13.402, 52.50001]] };
+  const cross = { cls: 'minor', oneway: 0, level: 0, coords: [[13.4, 52.4995], [13.4, 52.50001], [13.4, 52.5005]] };
+  const west = hint({ width: 16, line: [[13.398, 52.5], [13.4, 52.5]] }), east = hint({ width: 10, line: [[13.4, 52.5], [13.402, 52.5]] });
+  const widths = (hints: RoadHint[]) => buildRoadNet([street, cross], 13.4, 52.5, hints).roads.features.filter((f) => f.properties.cls === 'secondary').map((f) => f.properties.w);
+  it('cuts a street at the junction where its width changes', () => {
+    expect(widths([west, east]).sort()).toEqual([10, 16]);
+  });
+  it('keeps it one line where the width stays', () => {
+    expect(widths([west, hint({ width: 16.5, line: [[13.4, 52.5], [13.402, 52.5]] })])).toHaveLength(1);
+    expect(widths([])).toHaveLength(1);
+  });
+  it('cuts it where the way changes width without a junction, so the last metres before a bridge get its width', () => {
+    // nothing crosses: the 10 m way only runs the last 40 m before the line's end (a bridge would start there)
+    const lone = (hints: RoadHint[]) => buildRoadNet([street], 13.4, 52.5, hints).roads.features.filter((f) => f.properties.cls === 'secondary');
+    const wide = hint({ width: 14, line: [[13.398, 52.5], [13.40141, 52.5]] }), end = hint({ width: 10, line: [[13.40141, 52.5], [13.402, 52.5]] });
+    // east-west: the length from the span of its longitudes
+    const got = lone([wide, end]).map((f) => { const xs = (f.geometry as LineString).coordinates.map(([x]) => x!); return [f.properties.w, (Math.max(...xs) - Math.min(...xs)) * 111320 * Math.cos((52.5 * Math.PI) / 180)]; });
+    expect(got.map(([w]) => w).sort()).toEqual([10, 14]);
+    const short = got.find(([w]) => w === 10)!;
+    expect(short[1]).toBeGreaterThan(30);
+    expect(short[1]).toBeLessThan(50);
   });
 });
