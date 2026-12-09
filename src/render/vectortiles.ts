@@ -23,6 +23,8 @@ export interface VtPart {
   opacity?: number;
   /** line only */
   dash?: number[];
+  /** line only: stays in sight over everything built on the map in 3D (streets, bridges), instead of lying on the ground under it */
+  unoccluded?: boolean;
   /** line only: px to the side of the line (positive: right of its direction), for lines running side by side */
   offset?: NumOrExpr;
   /** Dark outline under a line / around a circle; a line also takes the outline's colour. */
@@ -63,6 +65,8 @@ export interface VectorTileOptions {
   activate?(feature: AnyFeature, part: VtPart, at: [lng: number, lat: number]): void;
 }
 
+/** A height profile (see ext/profile-codec) with one run far from every line: no height, the line stays at ground height. */
+export const ON_TERRAIN = '~0,0,0,0,0,0';
 const SLOT: Record<VtPart['kind'], SlotId> = { line: 'lines', circle: 'points', fill: 'areas', text: 'labels' };
 const widen: (e: NumOrExpr) => NumOrExpr = (e) => ['*', e, ['case', HOVER, 1.6, 1]] as Expr;
 const plus2 = (e: NumOrExpr): NumOrExpr => ['+', e, 2] as Expr;
@@ -114,9 +118,11 @@ export function vectorTileLayer(ctx: LayerContext, o: VectorTileOptions): LayerH
         targets.push({ layer: c, prop: 'line-opacity', base: 0.8 });
         if (isSignal<FilterSpecification | undefined>(p.filter)) { const fs = p.filter; clean.add(effect(() => { if (ml.getLayer(c)) ml.setFilter(c, fs.value ?? null); })); }
       }
+      // a profile takes the line out of the draping onto the terrain, an occlusion factor of 0 draws it over all 3D
+      const over = p.unoccluded ? { layout: { 'line-elevation-profile': ON_TERRAIN }, paint: { 'line-depth-occlusion-factor': 0 } } : { layout: {}, paint: {} };
       mk({
-        id: main, type: 'line', ...common, ...f(filter0), layout: { 'line-cap': 'round', 'line-join': 'round', ...(p.sortKey !== undefined ? { 'line-sort-key': p.sortKey } : {}) },
-        paint: { ...side, 'line-color': p.color, 'line-width': p.pick === false ? size : mapOutputs(size, widen), 'line-opacity': opacity, ...(p.dash ? { 'line-dasharray': p.dash } : {}) },
+        id: main, type: 'line', ...common, ...f(filter0), layout: { ...over.layout, 'line-cap': 'round', 'line-join': 'round', ...(p.sortKey !== undefined ? { 'line-sort-key': p.sortKey } : {}) },
+        paint: { ...over.paint, ...side, 'line-color': p.color, 'line-width': p.pick === false ? size : mapOutputs(size, widen), 'line-opacity': opacity, ...(p.dash ? { 'line-dasharray': p.dash } : {}) },
       });
     } else if (p.kind === 'circle') {
       mk({

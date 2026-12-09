@@ -4,7 +4,18 @@
 /** Client token of this build (public by design, it ends up in every tile address). A user's own key goes before it. */
 export const BUILTIN_TOKEN = (import.meta.env?.VITE_MAPILLARY_TOKEN ?? '').trim() || undefined;
 
-export const COVERAGE_TILES = 'https://tiles.mapillary.com/maps/vtp/mly1_public/2/{z}/{x}/{y}?access_token=';
+const TILES = 'https://tiles.mapillary.com/maps/vtp/';
+/** Coverage as recorded, and the same matched to the streets ("computed"). The token goes at the end. */
+export const COVERAGE_TILES = `${TILES}mly1_public/2/{z}/{x}/{y}?access_token=`;
+export const MATCHED_TILES = `${TILES}mly1_computed_public/2/{z}/{x}/{y}?access_token=`;
+
+/**
+ * Mapillary's three views of the coverage. It does not hand them out, so they are rebuilt here: 'beste' is the matched
+ * coverage from `GOOD_QUALITY` on, 'fehlend' the same plus the streets without any of it.
+ */
+export type Coverage = 'beste' | 'alle' | 'fehlend';
+/** Of Mapillary's quality score (0 to 1). Measured: panoramas lie around 0.88; of the 2D sequences this leaves out the weakest fifth. */
+export const GOOD_QUALITY = 0.6;
 const GRAPH = 'https://graph.mapillary.com/images';
 
 /** 'bevorzugt': 360° first, 2D as the replacement; 'nur360': panoramas only. */
