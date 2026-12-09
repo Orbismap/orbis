@@ -18,22 +18,44 @@ export const distanceM = (a: LngLat, b: LngLat) => Math.hypot((a.lng - b.lng) * 
 /** The point `east` and `north` metres from `p`. */
 export const offsetBy = (p: LngLat, east: number, north: number): LngLat => ({ lng: p.lng + east / mPerDegLng(p.lat), lat: p.lat + north / M_PER_DEG_LAT });
 
+/** MapLibre's camera stands this far from its centre, in pixels: it depends on the view height and the field of view only. */
+const cameraPx = (viewHeightPx: number, fovDeg: number) => (0.5 * viewHeightPx) / Math.tan(rad(fovDeg) / 2);
+/** The same distance in metres at a zoom. */
+const cameraM = (zoom: number, lat: number, viewHeightPx: number, fovDeg: number) => (cameraPx(viewHeightPx, fovDeg) * EARTH_M * Math.cos(rad(lat))) / (512 * 2 ** zoom);
+/** The point `metres` from `p` towards `bearing`; negative goes back. */
+const along = (p: LngLat, bearing: number, metres: number) => offsetBy(p, metres * Math.sin(rad(bearing)), metres * Math.cos(rad(bearing)));
+
 /**
  * MapLibre camera that puts the eye exactly at `eyeAlt` above `eye`. MapLibre describes a camera by the point it looks at, so
  * that point is placed on the line of sight, as far away as the wanted zoom says: the zoom stays the same at every tilt (also
  * above the horizon), and with it the level of detail and the near plane.
  */
 export function eyeCamera(eye: LngLat, eyeAlt: number, bearing: number, pitch: number, zoom: number, viewHeightPx: number, fovDeg: number) {
-  const distancePx = (0.5 * viewHeightPx) / Math.tan(rad(fovDeg) / 2);
   // the metres per pixel are those at the centre, which depends on them: one correction pass is plenty at these distances
   let center = eye;
   let distance = 0;
   for (let pass = 0; pass < 2; pass++) {
-    distance = (distancePx * EARTH_M * Math.cos(rad(center.lat))) / (512 * 2 ** zoom);
-    const ground = distance * Math.sin(rad(pitch));
-    center = offsetBy(eye, ground * Math.sin(rad(bearing)), ground * Math.cos(rad(bearing)));
+    distance = cameraM(zoom, center.lat, viewHeightPx, fovDeg);
+    center = along(eye, bearing, distance * Math.sin(rad(pitch)));
   }
   return { center, elevation: eyeAlt - distance * Math.cos(rad(pitch)), zoom, bearing, pitch };
+}
+
+/**
+ * Where the eyes are when the walk starts: where the map's camera is, `height` metres above the ground at its centre. From
+ * further up than `maxHeight` they come down the line of sight, so that the same spot stays in the middle of the view.
+ */
+export function eyeOfCamera(center: LngLat, zoom: number, bearing: number, pitch: number, viewHeightPx: number, fovDeg: number, maxHeight: number) {
+  const distance = cameraM(zoom, center.lat, viewHeightPx, fovDeg);
+  const height = Math.min(maxHeight, distance * Math.cos(rad(pitch)));
+  return { pos: along(center, bearing, -height * Math.tan(rad(pitch))), height };
+}
+
+/** The reverse, for the way out: the map view whose camera is at the eyes, or behind them where the map cannot zoom that close. */
+export function viewFromEye(eye: LngLat, height: number, bearing: number, pitch: number, viewHeightPx: number, fovDeg: number, maxZoom: number) {
+  const center = along(eye, bearing, height * Math.tan(rad(pitch)));
+  const zoom = Math.log2(cameraM(0, center.lat, viewHeightPx, fovDeg) / (height / Math.cos(rad(pitch))));
+  return { center, zoom: Math.min(maxZoom, zoom), bearing, pitch };
 }
 
 /** How far ahead the camera's centre is wanted (m). The map fades the ground out from 2.5 to 5 times that distance. */
@@ -46,10 +68,11 @@ const LOOK_MIN_ZOOM = 15.6;
  * away, and planes set by hand (in pixels, as MapLibre counts them) still let the camera stand right in front of a wall.
  */
 export function walkView(height: number, lat: number, viewHeightPx: number, fovDeg: number) {
-  const distancePx = (0.5 * viewHeightPx) / Math.tan(rad(fovDeg) / 2);
-  const metres = (zoom: number) => (distancePx * EARTH_M * Math.cos(rad(lat))) / (512 * 2 ** zoom);
-  const zoom = Math.max(LOOK_MIN_ZOOM, Math.log2(metres(0) / LOOK_M));
-  const pxPerM = distancePx / metres(zoom);
+  const metres = (zoom: number) => cameraM(zoom, lat, viewHeightPx, fovDeg);
+  // from high up the centre has to be further away still, and only then the zoom goes lower
+  const lowest = LOOK_MIN_ZOOM - Math.log2(Math.max(1, height / 300));
+  const zoom = Math.max(lowest, Math.log2(metres(0) / Math.max(LOOK_M, 2 * height)));
+  const pxPerM = cameraPx(viewHeightPx, fovDeg) / metres(zoom);
   return { zoom, nearZ: Math.max(0.6, height / 60) * pxPerM, farZ: Math.max(6000, 10 * metres(zoom)) * pxPerM };
 }
 

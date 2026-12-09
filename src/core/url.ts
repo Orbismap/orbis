@@ -4,11 +4,16 @@
 // r=<car|bike|foot>~<lat>,<lng>,<name>~<lat>,<lng>,<name>… (the route shown in the route menu)
 // p=<lat>,<lng>,<name>,<region>[,<kind>]
 // (p = a searched place; name, region and kind are percent-encoded, so their commas do not split)
+// While walking (first person) the path is another one: #/walk/<lat>,<lng>,<height>m,<bearing>b,<pitch>p[,<fov>f]
+// (the eyes: where, how many metres above the ground, where they look; fov only when not the map's own)
 import type { FollowRef } from '../ext/types';
 
 export interface UrlView { lat: number; lng: number; zoom: number; bearing?: number; pitch?: number }
+export interface UrlWalk { lat: number; lng: number; height: number; bearing: number; pitch: number; fov?: number }
 export interface UrlState {
   view?: UrlView;
+  /** The walk mode's eyes; written instead of `view`. */
+  walk?: UrlWalk;
   /** The open detail menu: a layer id (k=flugzeuge); older links carry a Karte id. */
   detail?: string;
   layers?: string[];
@@ -55,6 +60,11 @@ export function parseHash(hash: string): UrlState {
       }
       out.view = view;
     }
+  }
+  const w = /^walk\/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)m,(-?\d+(?:\.\d+)?)b,(\d+(?:\.\d+)?)p(?:,(\d+(?:\.\d+)?)f)?$/.exec(path);
+  if (w) {
+    const [lat, lng, height, bearing, pitch] = w.slice(1, 6).map(Number) as [number, number, number, number, number];
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 360) out.walk = { lat, lng, height, bearing, pitch, ...(w[6] ? { fov: Number(w[6]) } : {}) };
   }
   const q = new URLSearchParams(query);
   const k = q.get('k');
@@ -122,7 +132,11 @@ export function parseHash(hash: string): UrlState {
 
 export function serializeHash(s: UrlState): string {
   let path = '';
-  if (s.view) {
+  if (s.walk) {
+    const w = s.walk;
+    path = `walk/${round(w.lat, 6)},${round(w.lng, 6)},${round(w.height, 1)}m,${Math.round(w.bearing)}b,${Math.round(w.pitch)}p`;
+    if (w.fov) path += `,${Math.round(w.fov)}f`;
+  } else if (s.view) {
     const v = s.view;
     path = `@${round(v.lat, 4)},${round(v.lng, 4)},${round(v.zoom, 2)}z`;
     if (v.bearing) path += `,${Math.round(v.bearing)}b`;

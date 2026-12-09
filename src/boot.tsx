@@ -26,6 +26,7 @@ import { startClock, watchRange } from './state/time';
 import { initUi } from './state/ui';
 import { startReplayFromUrl } from './state/replay';
 import { startUrlSync } from './state/url-sync';
+import { startWalkFromUrl } from './features/walk/from-url';
 import { startHistory } from './state/history';
 
 /**
@@ -41,6 +42,7 @@ export function bootOrbis(root: HTMLElement, opts: { adopt?: { map: MlMap; eleme
   initUi();
   startClock();
   watchRange();
+  startWalkFromUrl();
   startUrlSync();
   startReplayFromUrl();
   startHistory();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atHeight, distanceM, eyeCamera, floorAt, footprint, freeSpot, insideBuilding, offsetBy, walkTo, walkView, type Obstacles } from './geometry';
+import { atHeight, distanceM, eyeCamera, eyeOfCamera, viewFromEye, floorAt, footprint, freeSpot, insideBuilding, offsetBy, walkTo, walkView, type Obstacles } from './geometry';
 
 const origin = { lng: 13.4, lat: 52.5 };
 const at = (east: number, north: number) => offsetBy(origin, east, north);
@@ -66,6 +66,23 @@ describe('walkView', () => {
     expect(centreM(37, narrow.zoom)).toBeCloseTo(600, 0);
     expect(walkView(1.7, 52.5, 800, 97).zoom).toBe(15.6);
     expect(narrow.nearZ * (600 / (400 / Math.tan((37 * Math.PI) / 360)))).toBeCloseTo(0.6, 3);
+  });
+});
+
+describe('into the walk and out again', () => {
+  const view = [800, 36.87] as const;
+
+  it('starts where the map camera is, and leaves it there', () => {
+    const { pos, height } = eyeOfCamera(origin, 17, 30, 60, ...view, 2000);
+    const back = viewFromEye(pos, height, 30, 60, ...view, 19);
+    expect(back.zoom).toBeCloseTo(17, 3);
+    expect(distanceM(back.center, origin)).toBeLessThan(0.5);
+  });
+
+  it('comes down the line of sight from too far up', () => {
+    const { pos, height } = eyeOfCamera(origin, 10, 0, 45, ...view, 2000);
+    expect(height).toBe(2000);
+    expect(distanceM(pos, origin)).toBeCloseTo(2000, -1);
   });
 });
 

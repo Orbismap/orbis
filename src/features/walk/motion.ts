@@ -37,13 +37,15 @@ function fall(s: Vertical, floor: number, dt: number): Vertical {
 }
 
 const SPEED_MIN = 0.25;
-const SPEED_MAX = 4;
+const SPEED_MAX = 8;
 
-/** The speed factor after a turn of the wheel: up is faster. A notch of a mouse wheel is about a fifth; trackpads send many small steps. */
-export function wheelSpeed(speed: number, delta: number, inLines = false): number {
-  const px = Math.max(-100, Math.min(100, inLines ? delta * 33 : delta));
-  return Math.max(SPEED_MIN, Math.min(SPEED_MAX, speed * Math.exp(-px * 0.002)));
-}
+const clampSpeed = (speed: number) => Math.max(SPEED_MIN, Math.min(SPEED_MAX, speed));
+
+/** The speed factor after scrolling or dragging by `px`, positive is faster. A notch of a mouse wheel (100) is about a fifth. */
+export const nudgeSpeed = (speed: number, px: number): number => clampSpeed(speed * Math.exp(px * 0.002));
+
+/** The next of ¼, ½, 1, 2, 4, 8 up (1) or down (-1). */
+export const doubleSpeed = (speed: number, dir: 1 | -1): number => clampSpeed(2 ** (dir > 0 ? Math.floor(Math.log2(speed) + 0.01) + 1 : Math.ceil(Math.log2(speed) - 0.01) - 1));
 
 /** Says for each key press whether it is the second of a quick pair. */
 export function doubleTap() {

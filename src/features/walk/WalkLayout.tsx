@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { OrbisSwitcher } from '../../ui/hud/OrbisHud';
 import { walkFlying, walkFov, walkSpeed, walkStick } from '../../state/walk';
 import { Attribution } from '../attribution/Attribution';
-import { look, press, release, scrollSpeed, stepFov, stopWalk } from './controller';
+import { look, nudgeFov, press, release, scrollSpeed, stepFov, stepSpeed, stopWalk } from './controller';
 import './walk.css';
 
 /** Degrees per pixel. */
@@ -121,34 +121,90 @@ function Key({ code, label, glyph }: { code: string; label: string; glyph: strin
   );
 }
 
-/** The HUD while walking, in place of the Karten HUD: Mini-Hub on top left (CLAUDE.md), one hint, the way out. */
-export function WalkLayout() {
-  const [locked, setLocked] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+/** Wheel turns over `ref` as pixels, positive = up. Not passive: a pinch on a trackpad would otherwise zoom the page. */
+function useWheel(ref: { current: HTMLElement | null }, turn: (px: number) => void) {
   useEffect(() => {
-    const el = root.current!;
-    // not passive: a pinch on a trackpad would otherwise zoom the page
+    const el = ref.current!;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       // with Shift held, browsers turn the wheel sideways
-      scrollSpeed(e.deltaY || e.deltaX, e.deltaMode === 1);
+      const px = -(e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 33 : 1);
+      turn(Math.max(-100, Math.min(100, px)));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
-  const speed = walkSpeed.value;
+}
+
+/** A setting with − and +, which the wheel over it turns too, and a drag to the sides (`gain`: wheel pixels per dragged pixel). */
+function Stepper({ name, text, less, more, step, nudge, gain }: { name: string; text: string; less: string; more: string; step: (dir: 1 | -1) => void; nudge: (px: number) => void; gain: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dragged = useRef(false);
+  const stopDrag = useRef<(() => void) | undefined>(undefined);
+  useWheel(ref, nudge);
+  useEffect(() => () => stopDrag.current?.(), []);
+  /** Followed on the window until the button is let go: the drag goes on far outside this small control. */
+  const startDrag = (down: PointerEvent) => {
+    stopDrag.current?.();
+    // no text selection while the mouse travels over the page
+    down.preventDefault();
+    let x = down.clientX;
+    dragged.current = false;
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      // let go somewhere the page did not hear of it
+      if (!e.buttons) return stop();
+      if (!dragged.current && Math.abs(e.clientX - x) < 4) return;
+      dragged.current = true;
+      nudge((e.clientX - x) * gain);
+      x = e.clientX;
+    };
+    const up = (e: PointerEvent) => e.pointerId === down.pointerId && stop();
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    stopDrag.current = stop;
+  };
+  return (
+    <div
+      ref={ref}
+      class="walk-stepper"
+      role="group"
+      aria-label={name}
+      onPointerDown={startDrag}
+      // a drag that began and ended on a button is not a click on it
+      onClickCapture={(e) => {
+        if (dragged.current && e.detail) e.stopPropagation();
+        dragged.current = false;
+      }}
+    >
+      <button type="button" aria-label={less} onClick={() => step(-1)}>−</button>
+      <span>{text}</span>
+      <button type="button" aria-label={more} onClick={() => step(1)}>+</button>
+    </div>
+  );
+}
+
+/** The HUD while walking, in place of the Karten HUD: Mini-Hub on top left (CLAUDE.md), one hint, the way out. */
+export function WalkLayout() {
+  const [locked, setLocked] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // anywhere else the wheel sets the speed
+  useWheel(root, scrollSpeed);
   return (
     <div class="walk" ref={root}>
       <LookSurface onLock={setLocked} />
       <OrbisSwitcher project="map" />
       <button type="button" class="walk-exit" onClick={stopWalk}>Beenden</button>
       <div class="walk-view">
-        <div class="walk-fov" role="group" aria-label="Sichtfeld">
-          <button type="button" aria-label="Sichtfeld enger" onClick={() => stepFov(-1)}>−</button>
-          <span>Sichtfeld {Math.round(walkFov.value)}°</span>
-          <button type="button" aria-label="Sichtfeld weiter" onClick={() => stepFov(1)}>+</button>
-        </div>
-        {Math.abs(speed - 1) > 0.05 && <span class="walk-speed">Tempo {speed.toLocaleString('de-DE', { maximumFractionDigits: 1 })}×</span>}
+        <Stepper name="Sichtfeld" text={`Sichtfeld ${Math.round(walkFov.value)}°`} less="Sichtfeld enger" more="Sichtfeld weiter" step={stepFov} nudge={nudgeFov} gain={8} />
+        <Stepper name="Tempo" text={`Tempo ${walkSpeed.value.toLocaleString('de-DE', { maximumFractionDigits: 2 })}×`} less="Langsamer" more="Schneller" step={stepSpeed} nudge={scrollSpeed} gain={4} />
       </div>
       <p class="walk-hint">
         <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>{' '}

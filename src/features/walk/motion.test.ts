@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doubleTap, moveVertical, wheelSpeed, type Lift, type Vertical } from './motion';
+import { doubleSpeed, doubleTap, moveVertical, nudgeSpeed, type Lift, type Vertical } from './motion';
 
 const none: Lift = { up: false, down: false, fast: false };
 const standing: Vertical = { feet: 0, vy: 0, flying: false, grounded: true };
@@ -42,13 +42,20 @@ describe('moveVertical', () => {
   });
 });
 
-describe('wheelSpeed', () => {
-  it('gets faster scrolling up and slower scrolling down, within limits', () => {
-    expect(wheelSpeed(1, -100)).toBeCloseTo(1.22, 2);
-    expect(wheelSpeed(1, 100)).toBeCloseTo(0.82, 2);
-    expect(wheelSpeed(1, -3, true)).toBeCloseTo(wheelSpeed(1, -99), 5);
-    expect(wheelSpeed(4, -100)).toBe(4);
-    expect(wheelSpeed(0.25, 100)).toBe(0.25);
+describe('speed', () => {
+  it('grows and shrinks by scrolling, within limits', () => {
+    expect(nudgeSpeed(1, 100)).toBeCloseTo(1.22, 2);
+    expect(nudgeSpeed(1, -100)).toBeCloseTo(0.82, 2);
+    expect(nudgeSpeed(8, 100)).toBe(8);
+    expect(nudgeSpeed(0.25, -100)).toBe(0.25);
+  });
+
+  it('steps to the next double or half, also from in between', () => {
+    expect(doubleSpeed(1, 1)).toBe(2);
+    expect(doubleSpeed(1.22, 1)).toBe(2);
+    expect(doubleSpeed(1.22, -1)).toBe(1);
+    expect(doubleSpeed(0.5, -1)).toBe(0.25);
+    expect(doubleSpeed(8, 1)).toBe(8);
   });
 });
 

@@ -137,3 +137,12 @@ describe('derived Karte', () => {
     expect(activeKarte.value.id).toBe('wetter');
   });
 });
+
+describe('walk links', () => {
+  it('has its own path, which comes back as it went in', () => {
+    const walk = { lat: 54.090812, lng: 12.096634, height: 45.2, bearing: -24, pitch: 88, fov: 77 };
+    const hash = serializeHash({ walk, basemap: 'orbis-karte' });
+    expect(hash).toBe('#/walk/54.090812,12.096634,45.2m,-24b,88p,77f?b=orbis-karte');
+    expect(parseHash(hash)).toEqual({ walk, basemap: 'orbis-karte' });
+  });
+});
