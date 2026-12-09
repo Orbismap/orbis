@@ -8,6 +8,7 @@ import { isMobile, leftPanelOpen, leftView, searchOpen, settingsOpen, shortcutsO
 import { projection, setProjection } from '../state/view';
 import { togglePlay } from '../features/timeline/Transport';
 import { closeReplay, replayEvent, toggleReplay } from '../state/replay';
+import { closeStreetView, streetView } from '../state/streetview';
 
 const INTERACTIVE = 'input, textarea, select, [contenteditable="true"]';
 const OWN_ARROWS = '[role="slider"], [role="tab"], [role="radio"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="combobox"]';
@@ -47,8 +48,11 @@ export function startKeyboard(): () => void {
       leftPanelOpen.value = !leftPanelOpen.peek();
       return;
     }
+    // keys inside the street photo steer the photo; Escape closes it
+    if (streetView.peek() && e.key !== 'Escape' && (e.target as Element | null)?.closest?.('.sv')) return;
     if (e.key === 'Escape') {
-      if (replayEvent.peek()) closeReplay();
+      if (streetView.peek()) closeStreetView();
+      else if (replayEvent.peek()) closeReplay();
       else if (isMobile.peek()) {
         if (sheetPages.peek().length) goBack();
         else if (sheetDetent.peek() !== 'peek') sheetDetent.value = sheetDetent.peek() === 'full' ? 'half' : 'peek';

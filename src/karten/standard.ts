@@ -40,7 +40,7 @@ const THEMES: Record<string, KarteTheme[]> = {
     T('gebaeude', 'Gebäude', 'building', ['gebaeude3d', 'landmarks', 'innenplaene']),
     T('rohstoffe', 'Rohstoffe', 'mine', ['rohstoffe', 'oelgasleitungen']),
     T('wasser', 'Wasser', 'drop', ['wasserleitungen', 'wasserwerke', 'stauseen']),
-    T('kameras', 'Kameras', 'camera', ['webcams', 'ueberwachung', 'kennzeichen']),
+    T('kameras', 'Kameras', 'camera', ['strassenbilder', 'webcams', 'ueberwachung', 'kennzeichen']),
     T('medien', 'Medien', 'radio', ['radio']),
   ],
   erde: [
@@ -54,7 +54,7 @@ const THEMES: Record<string, KarteTheme[]> = {
     T('orte', 'Orte und Läden', 'pin', ['orte']),
     T('wahlen', 'Wahlen und Politik', 'vote', ['wahlen', 'wahlen-usa', 'us-kongress-geld']),
     T('proteste', 'Proteste', 'people', ['demos', 'us-proteste']),
-    T('kameras', 'Kameras', 'camera', ['ueberwachung', 'webcams', 'kennzeichen']),
+    T('kameras', 'Kameras', 'camera', ['ueberwachung', 'webcams', 'kennzeichen', 'strassenbilder']),
     T('medien', 'Medien', 'radio', ['radio']),
   ],
   zeitzeugen: [
