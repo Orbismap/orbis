@@ -21,6 +21,7 @@
     "@maplibre/vt-pbf": "^4.3.3",
     "@preact/signals": "^2.11.4",
     "earcut": "3.0.2",
+    "mapillary-js": "4.1.2",
     "maplibre-gl": "github:alexwohlbruck/maplibre-gl-js#v6.20.0-transit.1-terrain.2",
     "pbf": "^5.2.0",
     "pmtiles": "^4.5.0",
@@ -44,6 +45,9 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "patchedDependencies": {
+      "mapillary-js@4.1.2": "patches/mapillary-js@4.1.2.patch"
+    }
   }
 }

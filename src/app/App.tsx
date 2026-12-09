@@ -2,6 +2,7 @@ import { effect } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { WarningDialog } from '../features/boost/WarningDialog';
 import { Search } from '../features/search/Search';
+import { StreetView } from '../features/streetview/StreetView';
 import { Shortcuts } from '../features/shortcuts/Shortcuts';
 import { CursorTip } from '../features/legend/CursorTip';
 import { Toasts } from '../features/toasts/Toasts';
@@ -51,6 +52,7 @@ export function App() {
       {naviActive.value ? <NaviLayout /> : isMobile.value ? <MobileLayout /> : <DesktopLayout />}
       {searchOpen.value && !isMobile.value && !naviActive.value && <Search />}
       {shortcutsOpen.value && <Shortcuts />}
+      <StreetView />
       <WarningDialog />
       <Toasts />
       <TooltipLayer />

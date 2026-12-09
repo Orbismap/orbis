@@ -1,0 +1,88 @@
+@layer features {
+  .sv {
+    position: fixed;
+    z-index: calc(var(--z-sheet) + 1);
+    left: calc(var(--sv-left, 0px) + var(--s-4));
+    bottom: var(--s-4);
+    width: min(720px, calc(100vw - var(--sv-left, 0px) - 96px));
+    height: min(480px, 62vh);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+    border-radius: var(--r-panel);
+    pointer-events: auto;
+  }
+  /* below the Mini-Hub and the top bar, beside the side menu */
+  .sv[data-big] {
+    top: 72px;
+    right: var(--s-4);
+    width: auto;
+    height: auto;
+  }
+  [data-bp='mobile'] .sv {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: 48vh;
+    border-radius: var(--r-panel) var(--r-panel) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  [data-bp='mobile'] .sv[data-big] {
+    inset: 0;
+    height: auto;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    background: var(--ink-0);
+  }
+  .sv-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding: var(--s-1) var(--s-2) var(--s-1) var(--s-3);
+  }
+  .sv-badge {
+    min-width: 3.4em;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--g-fill);
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    font-weight: 650;
+    text-align: center;
+  }
+  .sv-badge[data-pano] {
+    background: #05c46b;
+    color: #04130b;
+  }
+  .sv-source {
+    margin-right: auto;
+    font-size: var(--fs-small);
+    color: var(--text-2);
+  }
+  .sv-body {
+    position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    background: #000;
+  }
+  /* the grid gives the canvas its size: mapillary.css sets `position: relative` on it and, being unlayered, wins over rules here */
+  .sv-canvas {
+    min-width: 0;
+    min-height: 0;
+  }
+  .sv-error {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: var(--s-4);
+    background: #000;
+    color: #fff;
+    text-align: center;
+  }
+}

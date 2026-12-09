@@ -1,0 +1,22 @@
+diff --git a/dist/mapillary.module.js b/dist/mapillary.module.js
+index 5ed38d1855617ba3e24938fe45330a861971ee94..86dd93447079b1fe7a2ecd44bd160bc5c953385c 100644
+--- a/dist/mapillary.module.js
++++ b/dist/mapillary.module.js
+@@ -46620,7 +46620,7 @@ class EdgeCalculatorDirections {
+ class EdgeCalculatorSettings {
+     constructor() {
+         this.sphericalMinDistance = 0.1;
+-        this.sphericalMaxDistance = 20;
++        this.sphericalMaxDistance = 50;
+         this.sphericalPreferredDistance = 5;
+         this.sphericalMaxItems = 4;
+         this.sphericalMaxStepTurnChange = Math.PI / 8;
+@@ -47567,7 +47567,7 @@ class Graph {
+         this._requiredNodeTiles = {};
+         this._requiredSpatialArea = {};
+         this._sequences = {};
+-        this._tileThreshold = 20;
++        this._tileThreshold = 50;
+     }
+     static register(spatialIndex) {
+         Graph._spatialIndex = spatialIndex;

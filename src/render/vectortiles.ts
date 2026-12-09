@@ -57,7 +57,10 @@ export interface VectorTileOptions {
   clusters?: { sourceLayer: string; count: ReadonlySignal<string>; maxZoom: number };
   /** Status note while no tile could be loaded. */
   errorNote?: string;
-  describe(feature: AnyFeature, part: VtPart): InspectCard;
+  /** Card of a clicked feature. Not needed with `activate`. */
+  describe?(feature: AnyFeature, part: VtPart): InspectCard;
+  /** A click does this instead of opening a card. */
+  activate?(feature: AnyFeature, part: VtPart, at: [lng: number, lat: number]): void;
 }
 
 const SLOT: Record<VtPart['kind'], SlotId> = { line: 'lines', circle: 'points', fill: 'areas', text: 'labels' };
@@ -203,6 +206,8 @@ export function vectorTileLayer(ctx: LayerContext, o: VectorTileOptions): LayerH
       click(feat, ll) {
         const part = partOf.get(feat.layer.id);
         if (!part) return;
+        if (o.activate) return o.activate(feat as unknown as AnyFeature, part, ll);
+        if (!o.describe) return;
         const card = o.describe(feat as unknown as AnyFeature, part);
         if (!card.location) card.location = feat.geometry.type === 'Point' ? (feat.geometry.coordinates.slice(0, 2) as [number, number]) : ll;
         lastCard = card;
