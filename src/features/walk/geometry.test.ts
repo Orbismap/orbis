@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { distanceM, eyeCamera, footprint, freeSpot, insideBuilding, offsetBy, walkTo, type Obstacles } from './geometry';
+import { atHeight, distanceM, eyeCamera, floorAt, footprint, freeSpot, insideBuilding, offsetBy, walkTo, walkView, type Obstacles } from './geometry';
 
 const origin = { lng: 13.4, lat: 52.5 };
 const at = (east: number, north: number) => offsetBy(origin, east, north);
@@ -38,6 +38,34 @@ describe('freeSpot', () => {
   it('leaves a free position alone and puts one inside a house outside', () => {
     expect(freeSpot(origin, house, R)).toEqual(origin);
     expect(insideBuilding(freeSpot(at(7, 0), house, R), house)).toBe(false);
+  });
+});
+
+describe('heights', () => {
+  const low: Obstacles = { buildings: [footprint([ring(5, -10, 15, 10)], 0, 12)!], trees: [] };
+
+  it('blocks below the roof, not above it or under what hangs overhead', () => {
+    expect(atHeight(low, 0, 1.8).buildings).toHaveLength(1);
+    expect(atHeight(low, 12, 13.8).buildings).toHaveLength(0);
+    const arch: Obstacles = { buildings: [footprint([ring(5, -10, 15, 10)], 4, 12)!], trees: [] };
+    expect(atHeight(arch, 0, 1.8).buildings).toHaveLength(0);
+  });
+
+  it('gives the roof as floor only to who is up there', () => {
+    expect(floorAt(at(10, 0), low, 20, 0)).toBe(12);
+    expect(floorAt(at(10, 0), low, 3, 0)).toBe(0);
+    expect(floorAt(origin, low, 20, 0)).toBe(0);
+  });
+});
+
+describe('walkView', () => {
+  const centreM = (fov: number, zoom: number) => (400 / Math.tan((fov * Math.PI) / 360)) * 40_075_016.686 * Math.cos((52.5 * Math.PI) / 180) / (512 * 2 ** zoom);
+
+  it('looks far ahead, as far as the lowest zoom allows, and clips just before the eye', () => {
+    const narrow = walkView(1.7, 52.5, 800, 37);
+    expect(centreM(37, narrow.zoom)).toBeCloseTo(600, 0);
+    expect(walkView(1.7, 52.5, 800, 97).zoom).toBe(15.6);
+    expect(narrow.nearZ * (600 / (400 / Math.tan((37 * Math.PI) / 360)))).toBeCloseTo(0.6, 3);
   });
 });
 

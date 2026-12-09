@@ -1,28 +1,35 @@
-// Walk mode: first person on the Erkunden map. The camera is a pair of eyes 1.7 m above the ground; MapLibre draws the
-// world as always (terrain, buildings, the 3D trees of the map), this file only moves the camera and stops it at walls
-// and trunks. Input: keys here, mouse and finger through `look` and the stick (WalkLayout.tsx).
+// Walk mode: first person on the Erkunden map. The camera is a pair of eyes 1.7 m above the feet; MapLibre draws the
+// world as always (terrain, buildings, the 3D trees of the map), this file only moves the camera, stops it at walls and
+// trunks and lets it jump, fly and stand on roofs. Input: keys here, mouse and finger through `look`, `press` and the
+// stick (WalkLayout.tsx).
 import { effect } from '@preact/signals';
 import type { Map as MlMap } from 'maplibre-gl';
 import { modeForBasemap } from '../../map/basemaps';
-import { MASKED_BUILDINGS_SOURCE_ID, OFM_BUILDINGS_SOURCE_ID } from '../../map/buildings-tilt';
+import { MASKED_BUILDINGS_SOURCE_ID, MIN_HEIGHT_M, OFM_BUILDINGS_SOURCE_ID, TILT_FULL_DEG } from '../../map/buildings-tilt';
 import { POI_LAYER_ID, poiDotsId } from '../../map/poi';
 import { mapEngine } from '../../state/ui';
 import { activeBasemap } from '../../state/view';
-import { walkActive, walkStick } from '../../state/walk';
+import { walkActive, walkFlying, walkFov, walkSpeed, walkStick } from '../../state/walk';
 import { toast } from '../../ui/toast';
-import { distanceM, eyeCamera, footprint, freeSpot, offsetBy, trunkRadius, walkTo, type Footprint, type Obstacles, type Trunk } from './geometry';
+import { atHeight, distanceM, eyeCamera, floorAt, footprint, freeSpot, offsetBy, trunkRadius, walkTo, walkView, type Footprint, type Obstacles, type Trunk } from './geometry';
+import { doubleTap, moveVertical, wheelSpeed, type Vertical } from './motion';
 
 const EYE_M = 1.7;
 const WALK_MS = 2.8;
 const RUN_MS = 9;
+const FLY_MS = 12;
+const FLY_FAST_MS = 40;
+const FLY_MAX_M = 400;
 /** How fast the speed follows the keys (1/s): about a quarter second to start and to stop. */
 const ACCEL = 10;
 const BODY_M = 0.6;
-/** The zoom of the walking camera: sets the level of detail, and the near plane about half a metre from the eye. */
-const ZOOM = 20.5;
-const MIN_PITCH = 45;
+// below this tilt the map flattens its buildings (buildings-tilt.ts)
+const MIN_PITCH = TILT_FULL_DEG;
 const MAX_PITCH = 115;
 const START_PITCH = 88;
+const FOV_STEP = 10;
+const FOV_MIN = 26;
+const FOV_MAX = 100;
 /** Obstacles this close (m) are checked; they are read again after this much walking (m). */
 const NEAR_M = 90;
 const RESCAN_M = 25;
@@ -38,8 +45,10 @@ const LEFT = ['KeyA'];
 const RIGHT = ['KeyD'];
 const TURN_LEFT = ['KeyQ', 'ArrowLeft'];
 const TURN_RIGHT = ['KeyE', 'ArrowRight'];
+const JUMP = ['Space'];
+const SHIFT = ['ShiftLeft', 'ShiftRight'];
 
-interface Walk { stop(): void; look(dBearing: number, dPitch: number): void }
+interface Walk { stop(): void; look(dBearing: number, dPitch: number): void; press(code: string): void; release(code: string): void }
 let current: Walk | undefined;
 
 export function startWalk(): void {
@@ -52,22 +61,33 @@ export function startWalk(): void {
 export const stopWalk = () => current?.stop();
 /** Turns the head, in degrees. */
 export const look = (dBearing: number, dPitch: number) => current?.look(dBearing, dPitch);
+/** A key, or an on-screen button that stands for one, goes down or up. */
+export const press = (code: string) => current?.press(code);
+export const release = (code: string) => current?.release(code);
+/** One step wider (1) or narrower (-1). */
+export const stepFov = (dir: 1 | -1) => void (walkFov.value = Math.max(FOV_MIN, Math.min(FOV_MAX, walkFov.peek() + dir * FOV_STEP)));
+export const scrollSpeed = (delta: number, inLines: boolean) => void (walkSpeed.value = wheelSpeed(walkSpeed.peek(), delta, inLines));
 
-function readObstacles(ml: MlMap, at: { lng: number; lat: number }): Obstacles {
+function readObstacles(ml: MlMap, at: { lng: number; lat: number }, ground: number): Obstacles {
   const buildings: Footprint[] = [];
   for (const id of BUILDING_SOURCES) {
     if (!ml.getSource(id)) continue;
     for (const f of ml.querySourceFeatures(id, { sourceLayer: 'building' })) {
       const p = f.properties ?? {};
-      // outlines that have parts, and parts that start above the head (gates, passages), are walked through
-      if (p.hide_3d || Number(p.render_min_height) > 2.5) continue;
+      // outlines that have parts are not drawn, their parts are
+      if (p.hide_3d) continue;
       const g = f.geometry;
       const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
       for (const rings of polys) {
         const fp = footprint(rings as number[][][]);
         if (!fp) continue;
         const closest = { lng: Math.max(fp.minX, Math.min(fp.maxX, at.lng)), lat: Math.max(fp.minY, Math.min(fp.maxY, at.lat)) };
-        if (distanceM(at, closest) <= NEAR_M) buildings.push(fp);
+        if (distanceM(at, closest) > NEAR_M) continue;
+        // the heights the map draws (buildings-tilt.ts), from the ground in the middle of the house
+        const base = ml.queryTerrainElevation([(fp.minX + fp.maxX) / 2, (fp.minY + fp.maxY) / 2]) ?? ground;
+        const from = Number(p.render_min_height) || 0;
+        const height = p.render_height === undefined ? 9 : Number(p.render_height) || 0;
+        buildings.push({ ...fp, bottom: from ? base + from : -Infinity, top: base + MIN_HEIGHT_M + height });
       }
     }
   }
@@ -76,20 +96,24 @@ function readObstacles(ml: MlMap, at: { lng: number; lat: number }): Obstacles {
     for (const f of ml.querySourceFeatures(TREES_SOURCE, { sourceLayer: 'trees' })) {
       if (f.geometry.type !== 'Point') continue;
       const [lng, lat] = f.geometry.coordinates as [number, number];
-      if (distanceM(at, { lng, lat }) <= NEAR_M) trees.push({ lng, lat, r: trunkRadius(Number(f.properties?.height) || undefined) });
+      const height = Number(f.properties?.height) || undefined;
+      if (distanceM(at, { lng, lat }) <= NEAR_M) trees.push({ lng, lat, r: trunkRadius(height), top: ground + (height ?? 9) });
     }
   }
   return { buildings, trees };
 }
 
 function begin(ml: MlMap, release: () => void): Walk {
-  const before = { zoom: ml.getZoom(), maxZoom: ml.getMaxZoom(), clamped: ml.getCenterClampedToGround() };
+  const before = { zoom: ml.getZoom(), maxZoom: ml.getMaxZoom(), clamped: ml.getCenterClampedToGround(), fov: ml.getVerticalFieldOfView(), nearFar: ml.getNearFarZ() };
   const center = ml.getCenter();
   let pos = { lng: center.lng, lat: center.lat };
   let bearing = ml.getBearing();
   let pitch = START_PITCH;
   let ground = ml.queryTerrainElevation(center) ?? 0;
+  let body: Vertical = { feet: ground, vy: 0, flying: false, grounded: true };
   let eye = ground + EYE_M;
+  let sprint = false;
+  const tapped = doubleTap();
   let velocity = { east: 0, north: 0 };
   let obstacles: Obstacles = { buildings: [], trees: [] };
   let scannedAt: { lng: number; lat: number } | undefined;
@@ -111,9 +135,9 @@ function begin(ml: MlMap, release: () => void): Walk {
 
   const scan = () => {
     scannedAt = pos;
-    obstacles = readObstacles(ml, pos);
-    // started on a roof: step outside, as long as the player has not walked yet
-    if (!moved && obstacles.buildings.length) pos = freeSpot(pos, obstacles, BODY_M);
+    obstacles = readObstacles(ml, pos, ground);
+    // started inside a house: step outside, as long as the player has not moved yet
+    if (!moved && obstacles.buildings.length) pos = freeSpot(pos, atHeight(obstacles, ground, ground + EYE_M), BODY_M);
   };
   /** New tiles: read again, once for a burst of them. */
   const onData = (e: { sourceId?: string }) => {
@@ -133,7 +157,9 @@ function begin(ml: MlMap, release: () => void): Walk {
     const fwd = held(FORWARD) - held(BACK) + walkStick.forward;
     const side = held(RIGHT) - held(LEFT) + walkStick.strafe;
     const len = Math.max(1, Math.hypot(fwd, side));
-    const speed = down.has('ShiftLeft') || down.has('ShiftRight') ? RUN_MS : WALK_MS;
+    // a double tap on forward sprints until forward is let go; on foot Shift runs as well (in flight it sinks)
+    sprint &&= !!held(FORWARD);
+    const speed = (body.flying ? (sprint ? FLY_FAST_MS : FLY_MS) : sprint || held(SHIFT) ? RUN_MS : WALK_MS) * walkSpeed.peek();
     const sin = Math.sin((bearing * Math.PI) / 180);
     const cos = Math.cos((bearing * Math.PI) / 180);
     const follow = 1 - Math.exp(-ACCEL * dt);
@@ -143,18 +169,25 @@ function begin(ml: MlMap, release: () => void): Walk {
     if (Math.hypot(velocity.east, velocity.north) > 0.05) {
       moved = true;
       if (!scannedAt || distanceM(pos, scannedAt) > RESCAN_M) scan();
-      pos = walkTo(pos, offsetBy(pos, velocity.east * dt, velocity.north * dt), obstacles, BODY_M);
+      pos = walkTo(pos, offsetBy(pos, velocity.east * dt, velocity.north * dt), atHeight(obstacles, body.feet, body.feet + EYE_M), BODY_M);
     } else velocity = { east: 0, north: 0 };
 
     ground = ml.queryTerrainElevation([pos.lng, pos.lat]) ?? ground;
-    // the eyes follow the ground softly: steps in the elevation model do not jerk the picture
-    eye += (ground + EYE_M - eye) * (1 - Math.exp(-8 * dt));
+    const lift = { up: !!held(JUMP), down: !!held(SHIFT), fast: sprint, scale: walkSpeed.peek() };
+    body = moveVertical(body, lift, floorAt(pos, obstacles, body.feet, ground), ground + FLY_MAX_M, dt);
+    walkFlying.value = body.flying;
+    // on foot the eyes follow softly (steps in the elevation model do not jerk the picture), in the air exactly
+    const target = body.feet + EYE_M;
+    eye = body.grounded && Math.abs(target - eye) < 1 ? eye + (target - eye) * (1 - Math.exp(-8 * dt)) : target;
 
     const height = ml.getContainer().clientHeight;
-    const key = [pos.lng.toFixed(7), pos.lat.toFixed(7), eye.toFixed(2), bearing.toFixed(2), pitch.toFixed(2), height].join();
+    const key = [pos.lng.toFixed(7), pos.lat.toFixed(7), eye.toFixed(2), bearing.toFixed(2), pitch.toFixed(2), height, walkFov.peek()].join();
     if (key === drawn) return; // standing still: no camera events, the map comes to rest
     drawn = key;
-    const camera = eyeCamera(pos, eye, bearing, pitch, ZOOM, height, ml.getVerticalFieldOfView());
+    if (Math.abs(ml.getVerticalFieldOfView() - walkFov.peek()) > 0.01) ml.setVerticalFieldOfView(walkFov.peek());
+    const { zoom, nearZ, farZ } = walkView(eye - ground, pos.lat, height, ml.getVerticalFieldOfView());
+    ml.setNearFarZ({ nearZ, farZ });
+    const camera = eyeCamera(pos, eye, bearing, pitch, zoom, height, ml.getVerticalFieldOfView());
     ml.jumpTo({ ...camera, padding: { top: 0, bottom: 0, left: 0, right: 0 } }, { walking: true });
   };
   scan();
@@ -167,7 +200,16 @@ function begin(ml: MlMap, release: () => void): Walk {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') return stop();
-    down.add(e.code);
+    if (!e.repeat) pressKey(e.code);
+  };
+  const pressKey = (code: string) => {
+    down.add(code);
+    const twice = tapped(code, performance.now());
+    if (code === 'Space') {
+      moved = true;
+      // as in Minecraft: twice jump takes off, twice again lets go
+      if (twice) body = { ...body, flying: !body.flying, vy: 0, grounded: false };
+    } else if (twice && FORWARD.includes(code)) sprint = true;
   };
   const onKeyUp = (e: KeyboardEvent) => down.delete(e.code);
   const onBlur = () => down.clear();
@@ -192,9 +234,12 @@ function begin(ml: MlMap, release: () => void): Walk {
     window.removeEventListener('blur', onBlur);
     if (document.pointerLockElement) document.exitPointerLock();
     walkStick.forward = walkStick.strafe = 0;
+    walkFlying.value = false;
     for (const id of hidden) if (ml.getLayer(id)) ml.setLayoutProperty(id, 'visibility', 'visible');
     // back to a view from above the spot
     ml.setCenterClampedToGround(before.clamped);
+    ml.setVerticalFieldOfView(before.fov);
+    ml.setNearFarZ(before.nearFar);
     ml.jumpTo({ center: [pos.lng, pos.lat], elevation: ground, zoom: Math.max(16, Math.min(18, before.zoom)), pitch: 60, bearing });
     ml.setMaxZoom(before.maxZoom);
     if (keyboardOn) ml.keyboard.enable();
@@ -204,6 +249,8 @@ function begin(ml: MlMap, release: () => void): Walk {
 
   return {
     stop,
+    press: pressKey,
+    release: (code) => void down.delete(code),
     look(dBearing, dPitch) {
       bearing += dBearing;
       pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitch + dPitch));

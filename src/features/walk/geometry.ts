@@ -3,8 +3,8 @@
 
 export interface LngLat { lng: number; lat: number }
 /** A building: outer ring first, then courtyards, each ring [lng, lat][]; with its bounding box for a quick reject. */
-export interface Footprint { rings: number[][][]; minX: number; minY: number; maxX: number; maxY: number }
-export interface Trunk { lng: number; lat: number; /** blocking radius in metres, without the player's body */ r: number }
+export interface Footprint { rings: number[][][]; minX: number; minY: number; maxX: number; maxY: number; /** underside and roof, metres above sea level */ bottom: number; top: number }
+export interface Trunk { lng: number; lat: number; /** blocking radius in metres, without the player's body */ r: number; top?: number }
 export interface Obstacles { buildings: Footprint[]; trees: Trunk[] }
 
 const M_PER_DEG_LAT = 110_574;
@@ -36,7 +36,24 @@ export function eyeCamera(eye: LngLat, eyeAlt: number, bearing: number, pitch: n
   return { center, elevation: eyeAlt - distance * Math.cos(rad(pitch)), zoom, bearing, pitch };
 }
 
-export function footprint(rings: number[][][]): Footprint | undefined {
+/** How far ahead the camera's centre is wanted (m). The map fades the ground out from 2.5 to 5 times that distance. */
+const LOOK_M = 600;
+/** Not further out than this zoom, or the map drops details such as road markings. */
+const LOOK_MIN_ZOOM = 15.6;
+
+/**
+ * Zoom and clip planes of the walking camera, `height` metres above the ground: a centre far ahead keeps the map's fade far
+ * away, and planes set by hand (in pixels, as MapLibre counts them) still let the camera stand right in front of a wall.
+ */
+export function walkView(height: number, lat: number, viewHeightPx: number, fovDeg: number) {
+  const distancePx = (0.5 * viewHeightPx) / Math.tan(rad(fovDeg) / 2);
+  const metres = (zoom: number) => (distancePx * EARTH_M * Math.cos(rad(lat))) / (512 * 2 ** zoom);
+  const zoom = Math.max(LOOK_MIN_ZOOM, Math.log2(metres(0) / LOOK_M));
+  const pxPerM = distancePx / metres(zoom);
+  return { zoom, nearZ: Math.max(0.6, height / 60) * pxPerM, farZ: Math.max(6000, 10 * metres(zoom)) * pxPerM };
+}
+
+export function footprint(rings: number[][][], bottom = -Infinity, top = Infinity): Footprint | undefined {
   const outer = rings[0];
   if (!outer || outer.length < 3) return undefined;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -46,7 +63,7 @@ export function footprint(rings: number[][][]): Footprint | undefined {
     if (y! < minY) minY = y!;
     if (y! > maxY) maxY = y!;
   }
-  return { rings, minX, minY, maxX, maxY };
+  return { rings, minX, minY, maxX, maxY, bottom, top };
 }
 
 /** Even-odd ray test of one ring. */
@@ -60,11 +77,24 @@ function inRing(x: number, y: number, ring: readonly number[][]): boolean {
   return inside;
 }
 
-/** Inside a building: in its outer ring and in none of its courtyards. */
-export function insideBuilding(p: LngLat, o: Obstacles): boolean {
-  return o.buildings.some((f) => p.lng >= f.minX && p.lng <= f.maxX && p.lat >= f.minY && p.lat <= f.maxY
-    && inRing(p.lng, p.lat, f.rings[0]!) && !f.rings.slice(1).some((hole) => inRing(p.lng, p.lat, hole)));
-}
+/** Inside the outline: in the outer ring and in none of the courtyards. */
+const covers = (f: Footprint, p: LngLat) => p.lng >= f.minX && p.lng <= f.maxX && p.lat >= f.minY && p.lat <= f.maxY
+  && inRing(p.lng, p.lat, f.rings[0]!) && !f.rings.slice(1).some((hole) => inRing(p.lng, p.lat, hole));
+
+export const insideBuilding = (p: LngLat, o: Obstacles): boolean => o.buildings.some((f) => covers(f, p));
+
+/** What is this much above the feet is stepped onto, not walked into. */
+export const STEP_M = 0.5;
+
+/** What stands in the way of a body from `feet` to `head`: not what it is above, nor what hangs over its head. */
+export const atHeight = (o: Obstacles, feet: number, head: number): Obstacles => ({
+  buildings: o.buildings.filter((f) => f.top > feet + STEP_M && f.bottom < head),
+  trees: o.trees.filter((t) => (t.top ?? Infinity) > feet + STEP_M),
+});
+
+/** What the feet can stand on at `p`: the ground, or the highest roof they are not below. */
+export const floorAt = (p: LngLat, o: Obstacles, feet: number, ground: number): number =>
+  o.buildings.reduce((floor, f) => (f.top > floor && f.top <= feet + STEP_M && covers(f, p) ? f.top : floor), ground);
 
 /** Moves a body of radius `r` out of every wall and trunk it overlaps. Worked out in metres around `p`. */
 function pushOut(p: LngLat, o: Obstacles, r: number): LngLat {

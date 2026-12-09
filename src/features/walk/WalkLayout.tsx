@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { OrbisSwitcher } from '../../ui/hud/OrbisHud';
-import { walkStick } from '../../state/walk';
+import { walkFlying, walkFov, walkSpeed, walkStick } from '../../state/walk';
 import { Attribution } from '../attribution/Attribution';
-import { look, stopWalk } from './controller';
+import { look, press, release, scrollSpeed, stepFov, stopWalk } from './controller';
 import './walk.css';
 
 /** Degrees per pixel. */
@@ -100,19 +100,71 @@ function Stick() {
   );
 }
 
+/** On-screen button for touch that works like holding a key: tap twice on up to fly. */
+function Key({ code, label, glyph }: { code: string; label: string; glyph: string }) {
+  const up = () => release(code);
+  return (
+    <button
+      type="button"
+      class="walk-key"
+      aria-label={label}
+      onPointerDown={(e) => {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        press(code);
+      }}
+      onPointerUp={up}
+      onPointerCancel={up}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {glyph}
+    </button>
+  );
+}
+
 /** The HUD while walking, in place of the Karten HUD: Mini-Hub on top left (CLAUDE.md), one hint, the way out. */
 export function WalkLayout() {
   const [locked, setLocked] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current!;
+    // not passive: a pinch on a trackpad would otherwise zoom the page
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      // with Shift held, browsers turn the wheel sideways
+      scrollSpeed(e.deltaY || e.deltaX, e.deltaMode === 1);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  const speed = walkSpeed.value;
   return (
-    <div class="walk">
+    <div class="walk" ref={root}>
       <LookSurface onLock={setLocked} />
       <OrbisSwitcher project="map" />
       <button type="button" class="walk-exit" onClick={stopWalk}>Beenden</button>
+      <div class="walk-view">
+        <div class="walk-fov" role="group" aria-label="Sichtfeld">
+          <button type="button" aria-label="Sichtfeld enger" onClick={() => stepFov(-1)}>−</button>
+          <span>Sichtfeld {Math.round(walkFov.value)}°</span>
+          <button type="button" aria-label="Sichtfeld weiter" onClick={() => stepFov(1)}>+</button>
+        </div>
+        {Math.abs(speed - 1) > 0.05 && <span class="walk-speed">Tempo {speed.toLocaleString('de-DE', { maximumFractionDigits: 1 })}×</span>}
+      </div>
       <p class="walk-hint">
-        <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> gehen · <kbd>Shift</kbd> rennen ·{' '}
+        <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>{' '}
+        {walkFlying.value ? (
+          <>fliegen (<kbd>W</kbd> 2× schnell) · <kbd>Leertaste</kbd> hoch · <kbd>Shift</kbd> runter · <kbd>Leertaste</kbd> 2× loslassen</>
+        ) : (
+          <>gehen · <kbd>Shift</kbd> rennen · <kbd>Leertaste</kbd> springen, 2× fliegen</>
+        )}{' '}
+        · <kbd>Mausrad</kbd> Tempo ·{' '}
         {locked ? <><kbd>Esc</kbd> Maus lösen</> : <>Klick: mit der Maus umsehen · <kbd>Esc</kbd> beenden</>}
       </p>
       <Stick />
+      <div class="walk-keys">
+        <Key code="Space" label={walkFlying.value ? 'Höher' : 'Springen, zweimal tippen zum Fliegen'} glyph="▲" />
+        {walkFlying.value && <Key code="ShiftLeft" label="Tiefer" glyph="▼" />}
+      </div>
       <div class="walk-attr"><Attribution /></div>
     </div>
   );

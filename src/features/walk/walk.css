@@ -28,6 +28,44 @@
     font-size: var(--fs-small);
     font-weight: 600;
   }
+  .walk > .walk-view {
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    right: calc(env(safe-area-inset-right, 0px) + 8px);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    pointer-events: none;
+    font-size: var(--fs-small);
+    color: var(--text-1);
+  }
+  .walk-fov,
+  .walk-speed {
+    background: var(--panel-bg);
+    backdrop-filter: var(--panel-blur);
+    -webkit-backdrop-filter: var(--panel-blur);
+    border: var(--panel-border);
+    border-radius: var(--r-round);
+  }
+  .walk-fov {
+    display: flex;
+    align-items: center;
+    pointer-events: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .walk-fov button {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: inherit;
+    font-size: 18px;
+  }
+  .walk-speed {
+    padding: 6px 12px;
+  }
   .walk > .walk-hint {
     position: absolute;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
@@ -42,7 +80,9 @@
     border: var(--panel-border);
     color: var(--text-2);
     font-size: var(--fs-small);
-    white-space: nowrap;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    text-align: center;
     pointer-events: none;
   }
   .walk-hint kbd {
@@ -77,10 +117,34 @@
     background: var(--text-2);
     pointer-events: none;
   }
-  /* touch: the stick instead of the key hints */
+  .walk > .walk-keys {
+    display: none;
+    position: absolute;
+    right: 24px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 44px);
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .walk-key {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--panel-bg);
+    border: var(--panel-border);
+    color: var(--text-1);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    pointer-events: auto;
+  }
+  /* touch: the stick and the buttons instead of the key hints */
   @media (pointer: coarse) {
     .walk-stick {
       display: block;
+    }
+    .walk > .walk-keys {
+      display: flex;
     }
     .walk > .walk-hint {
       display: none;
