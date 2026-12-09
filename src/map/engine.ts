@@ -225,7 +225,8 @@ export function createMapEngine(container: HTMLElement, init: EngineInit = {}): 
   // attached before the camera listeners below, so the clamped values are the ones that get written
   const limits = attachCameraLimits(ml, () => (writeThrottled(), pokeCameraFrame(ml)));
   ml.on('move', writeThrottled);
-  ml.on('moveend', () => writeThrottled.flush());
+  // the walking camera moves frame by frame: each of its moves ends at once, the throttle above is enough for those
+  ml.on('moveend', (e) => void ((e as { walking?: boolean }).walking || writeThrottled.flush()));
   ml.on('zoom', () => {
     const on = tunnelCoverAt(ml.getZoom(), { footprint: [], complete: false }) !== null;
     if (on === tunnelZoomOn) return;

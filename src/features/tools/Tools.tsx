@@ -9,6 +9,7 @@ import { tipProps } from '../../ui/tip-state';
 import { TiltGroup } from './Tilt';
 import { BasemapPicker } from '../basemap/BasemapPicker';
 import { OpenInMaps } from './OpenInMaps';
+import { WalkButton } from '../walk/WalkButton';
 import { goToMyLocation } from './my-location';
 import './tools.css';
 
@@ -82,6 +83,7 @@ export function ToolRail({ popoverUp, locate }: { popoverUp?: boolean; locate?: 
       </div>
       <TiltGroup />
       <Compass />
+      <WalkButton />
       <OpenInMaps popoverUp={popoverUp} />
     </div>
   );

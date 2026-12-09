@@ -18,6 +18,8 @@ import { DesktopLayout } from './Desktop';
 import { startKeyboard } from './keyboard';
 import { MapView } from './MapView';
 import { MobileLayout } from './Mobile';
+import { walkActive } from '../state/walk';
+import { WalkLayout } from '../features/walk/WalkLayout';
 import './app.css';
 
 // set before the first paint so CSS keyed on data-bp is right from the start
@@ -48,8 +50,8 @@ export function App() {
   return (
     <div class={startedWithMap ? 'app app--enter' : 'app'}>
       <MapView />
-      {/* Navigation (the app, or a trip started in Karten) replaces the Karten HUD */}
-      {naviActive.value ? <NaviLayout /> : isMobile.value ? <MobileLayout /> : <DesktopLayout />}
+      {/* walking and Navigation (the app, or a trip started in Karten) replace the Karten HUD */}
+      {walkActive.value ? <WalkLayout /> : naviActive.value ? <NaviLayout /> : isMobile.value ? <MobileLayout /> : <DesktopLayout />}
       {searchOpen.value && !isMobile.value && !naviActive.value && <Search />}
       {shortcutsOpen.value && <Shortcuts />}
       <StreetView />

@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { distanceM, eyeCamera, footprint, freeSpot, insideBuilding, offsetBy, walkTo, type Obstacles } from './geometry';
+
+const origin = { lng: 13.4, lat: 52.5 };
+const at = (east: number, north: number) => offsetBy(origin, east, north);
+const ring = (w: number, s: number, e: number, n: number) => [[w, s], [e, s], [e, n], [w, n], [w, s]].map(([x, y]) => [at(x!, y!).lng, at(x!, y!).lat]);
+/** A house from 5 to 15 m east, 20 m long north to south. */
+const house: Obstacles = { buildings: [footprint([ring(5, -10, 15, 10)])!], trees: [] };
+const R = 0.6;
+
+describe('walkTo', () => {
+  it('walks freely where nothing stands', () => {
+    expect(distanceM(walkTo(origin, at(0, 3), house, R), at(0, 3))).toBeLessThan(0.01);
+  });
+
+  it('stops a body radius before a wall, also on a long step', () => {
+    const p = walkTo(origin, at(30, 0), house, R);
+    expect(distanceM(p, at(5 - R, 0))).toBeLessThan(0.05);
+  });
+
+  it('slides along a wall that is hit at an angle', () => {
+    const p = walkTo(at(3, 0), at(9, 4), house, R);
+    expect(distanceM(p, at(5 - R, 4))).toBeLessThan(0.1);
+  });
+
+  it('keeps clear of a trunk', () => {
+    const tree: Obstacles = { buildings: [], trees: [{ ...at(0, 3), r: 0.3 }] };
+    const p = walkTo(origin, at(0.1, 3), tree, R);
+    expect(distanceM(p, at(0, 3))).toBeGreaterThan(0.3 + R - 0.05);
+  });
+
+  it('does not trap whoever is inside a building', () => {
+    expect(walkTo(at(10, 0), at(11, 0), house, R)).toEqual(at(11, 0));
+  });
+});
+
+describe('freeSpot', () => {
+  it('leaves a free position alone and puts one inside a house outside', () => {
+    expect(freeSpot(origin, house, R)).toEqual(origin);
+    expect(insideBuilding(freeSpot(at(7, 0), house, R), house)).toBe(false);
+  });
+});
+
+describe('eyeCamera', () => {
+  const height = 800, fov = 36.87, zoom = 20.5;
+  // what MapLibre does with it: the eye is `distance` behind the centre along the line of sight
+  const eyeOf = (c: ReturnType<typeof eyeCamera>) => {
+    const distance = ((0.5 * height) / Math.tan((fov * Math.PI) / 360)) * 40_075_016.686 * Math.cos((c.center.lat * Math.PI) / 180) / (512 * 2 ** c.zoom);
+    return { alt: c.elevation + distance * Math.cos((c.pitch * Math.PI) / 180), back: distance * Math.sin((c.pitch * Math.PI) / 180) };
+  };
+
+  it.each([50, 85, 90, 110])('puts the eye at its height and place at a tilt of %i°', (pitch) => {
+    const cam = eyeCamera(origin, 36.7, 90, pitch, zoom, height, fov);
+    const eye = eyeOf(cam);
+    expect(eye.alt).toBeCloseTo(36.7, 3);
+    expect(distanceM(origin, cam.center)).toBeCloseTo(eye.back, 1);
+  });
+});
