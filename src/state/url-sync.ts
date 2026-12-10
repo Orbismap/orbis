@@ -15,6 +15,7 @@ import { coordStop, routeMode, routeVisible, routeView, stops } from './routes';
 import { leftPanelOpen } from './ui';
 import { live, setTime, time } from './time';
 import { camera, projection, setCamera, setProjection } from './view';
+import { walkAt, walkWanted } from './walk';
 
 /** A link with a route: puts it in the planner and opens the route menu (once; the same route again does nothing). */
 function openRouteFromUrl(r: NonNullable<UrlState['route']>): void {
@@ -47,6 +48,11 @@ export function applyUrlState(u: UrlState): void {
       openDetail(activeKarte.peek().id, u.detail, 'Karte');
     }
     if (u.view) setCamera({ lng: u.view.lng, lat: u.view.lat, zoom: u.view.zoom, bearing: u.view.bearing ?? 0, pitch: u.view.pitch ?? 0 });
+    // the map shows the spot while it loads, then the walk takes over
+    if (u.walk) {
+      setCamera({ lng: u.walk.lng, lat: u.walk.lat, zoom: 17, bearing: u.walk.bearing, pitch: 60 });
+      walkWanted.value = u.walk;
+    }
     if (u.globe !== undefined) setProjection(u.globe ? 'globe' : 'mercator');
     if (u.sidebar !== undefined) leftPanelOpen.value = u.sidebar;
     // The link carries the basemap on show. Pin it for this session only when it differs from the
@@ -75,10 +81,12 @@ function routeInUrl(): UrlState['route'] {
 }
 
 export function currentUrlState(): UrlState {
-  const c = camera.value;
+  const walk = walkAt.value ?? walkWanted.value;
+  // the camera is not read while walking: it moves every frame
+  const c = walk ? undefined : camera.value;
   const layers = activeIds.value;
   return {
-    view: { lat: c.lat, lng: c.lng, zoom: c.zoom, bearing: c.bearing, pitch: c.pitch },
+    ...(c ? { view: { lat: c.lat, lng: c.lng, zoom: c.zoom, bearing: c.bearing, pitch: c.pitch } } : { walk: walk! }),
     // While a detail menu is open it is part of the visible state: the layer's page, else the Karte.
     detail: detailOpen.value ? (detailPage.value?.karteId === browsedKarte.value.id && hasLayer(detailPage.value.layerId) ? detailPage.value.layerId : browsedKarte.value.id) : undefined,
     layers: layers.length ? layers : undefined,
