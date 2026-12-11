@@ -1,7 +1,10 @@
 import type { JSX } from 'preact';
 
-/** The Orbis apps. One build serves all of them; the hostname (or `?mode=`) decides which one boots, see `src/entry.ts`. */
-export type ProjectId = 'map' | 'navi' | 'wetter' | 'bahn' | 'find';
+/**
+ * The Orbis apps. This build serves most of them; the hostname (or `?mode=`) decides which one boots, see `src/entry.ts`.
+ * Apps with their own repository and build (EXTERNAL) are always opened on their real host.
+ */
+export type ProjectId = 'map' | 'navi' | 'wetter' | 'bahn' | 'find' | 'solar';
 
 export interface Project {
   id: ProjectId;
@@ -41,13 +44,22 @@ export const PROJECTS: readonly Project[] = [
     name: 'Find',
     icon: () => svg(<path d="M16.5 3.5 3.5 9l5.5 2 2 5.5z" />),
   },
+  {
+    id: 'solar',
+    name: 'Sonnensystem',
+    icon: () => svg(<path d="M10 7.75a2.25 2.25 0 1 1 0 4.5 2.25 2.25 0 0 1 0-4.5zM2.5 10c0-2.2 3.36-4 7.5-4s7.5 1.8 7.5 4-3.36 4-7.5 4-7.5-1.8-7.5-4zM16.25 6.6a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8z" />),
+  },
 ];
 
 /** The subdomain of each app on the real hosts. */
-const HOSTS: Record<ProjectId, string> = { map: 'maps', navi: 'navi', wetter: 'wetter', bahn: 'bahn', find: 'find' };
+const HOSTS: Record<ProjectId, string> = { map: 'maps', navi: 'navi', wetter: 'wetter', bahn: 'bahn', find: 'find', solar: 'solar' };
+
+/** Apps built in their own repository (Orbismap/solarsystem): no `?mode=` here, always their real host. */
+const EXTERNAL: ReadonlySet<ProjectId> = new Set(['solar']);
 
 /** Address of another Orbis app: swaps the subdomain on the real hosts, uses `?mode=` everywhere else (local, previews). */
 export function projectUrl(id: ProjectId): string {
+  if (EXTERNAL.has(id)) return `https://${HOSTS[id]}.maltee.dev/`;
   const url = new URL(window.location.href);
   url.search = '';
   url.hash = '';
