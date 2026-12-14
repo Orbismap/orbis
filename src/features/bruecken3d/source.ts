@@ -10,6 +10,7 @@ import { attachHints } from './hint-attach';
 import { DECK_KERBS_M, roadWidths } from './roadwidths';
 import type { HintTile } from './hints';
 import { bridgeGroups, lineKey } from './groups';
+import { isStreetTrack, offRoad, type RoadDeck } from './streettracks';
 import { tileKey, tilesOfGroup, type Feature, type TileData } from './tiles';
 import { approachAt, bridgeNeeds, CLEARANCE, frameAt, LineIndex, waterIndex, type UnderLine, type WaterArea } from './under';
 
@@ -22,7 +23,7 @@ const MIN_TUNNEL_M = 25;
 
 
 type Kind = BridgeSample['kind'];
-interface LineGroup { cycle: boolean; kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][]; cls?: string }
+interface LineGroup { cycle: boolean; kind: Kind; layer: number; widthM: number; mid: BridgeSample['mid']; tunnel: boolean; pieces: LngLat[][]; cls?: string; /** tram tracks: they may lie on a road's deck (`streettracks.ts`) */ street: boolean }
 
 /** The kind, deck width and centre line pattern of a `transportation` feature, or null for what is not modelled (ferries, aerialways, subway tunnels, footway tunnels …). */
 /** `cls`: a road's drawing class (`render/roadnet.ts`) */
@@ -92,20 +93,24 @@ export interface Under { lines?: readonly UnderLine[]; water?: readonly WaterAre
 /** the bridges and tunnels of the features, joined and linked to each other and to the ground: all of them, with nothing yet of what lies under them */
 function linkedBridges(features: readonly Feature[], ground: ReadonlyMap<string, readonly LngLat[][]>, skipped: LngLat[][] = [], classes?: Map<BridgeSample, string>): BridgeSample[] {
   const groups = new Map<string, LineGroup>();
+  const roads: RoadDeck[] = [];
   for (const f of features) {
     const p = f.properties ?? {};
     const tunnel = p.brunnel === 'tunnel';
     const look = bridgeLook(p, tunnel);
     if (!look) { if (tunnel) skipped.push(...partsOf(f)); continue; }
     const layer = tunnel ? Math.min(-1, Math.round(Number(p.layer)) || -1) : Math.max(1, Math.round(Number(p.layer)) || 1);
-    const k = `${look.kind}|${layer}|${look.widthM}|${look.mid}|${tunnel}|${look.cycle ? 'c' : ''}`;
-    const g = groups.get(k) ?? { ...look, layer, tunnel, pieces: [] };
+    const street = !tunnel && isStreetTrack(p);
+    const k = `${look.kind}|${layer}|${look.widthM}|${look.mid}|${tunnel}|${look.cycle ? 'c' : ''}${street ? 't' : ''}`;
+    const g = groups.get(k) ?? { ...look, layer, tunnel, street, pieces: [] };
     groups.set(k, g);
-    g.pieces.push(...partsOf(f));
+    const parts = partsOf(f);
+    g.pieces.push(...parts);
+    if (look.kind === 'road' && !tunnel) for (const line of parts) roads.push({ line, half: look.widthM / 2, layer });
   }
   const all: BridgeSample[] = [];
   for (const g of groups.values()) {
-    for (const joined of joinPieces(g.pieces)) {
+    for (const joined of joinPieces(g.pieces).flatMap((l) => (g.street ? offRoad(l, g.layer, roads) : [l]))) {
       // the same line whatever tile it was read from or walked from: its points on the grid of 1e-7 degrees (the ends are keyed by it), the end that is
       // the smaller first
       const line = joined.map((c) => [Math.round(c[0] * 1e7) / 1e7, Math.round(c[1] * 1e7) / 1e7] as LngLat);
