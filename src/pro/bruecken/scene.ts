@@ -16,6 +16,7 @@ import type { ShapeGroup } from '../../ext/types';
 import { cutLevelAt, DIG_EDGE_M, hash64, PAD_RAMP_DROP_M, portalCut, ShapeSink, STAIRS_BLEND_M, STAIRS_LEN_M, type UnitBuilder } from './shapes';
 import { deckLines, tunnelLine, type Tail } from './lines';
 import { buildApron, type Way } from './aprons';
+import { AreaSheet } from './areas';
 import { buildFork, buildJunction, findJunctions, leftOf } from './junctions';
 import { buildArrow, buildDashes, buildSteps, buildStreet, buildZebra, KERB_W, kerbNear, LiftIndex, PATH_TOP, ROAD_TOP, streetLine, SurfaceIndex, type Lift } from './roads';
 import { buildForm } from './forms';
@@ -199,7 +200,7 @@ export function solveBridges(items: readonly BridgeSample[], origin: readonly [n
 export function buildScene(input: SceneInput, groundAt: GroundAt, cache = true): Scene {
 const t0 = performance.now();
 const { pal } = input;
-// with the streets on the stage the deck's slab is what shows beside the carriageway: sidewalk, not a second asphalt (without them the map's lines lie on it)
+// with the streets on the stage the deck's slab is what shows beside the carriageway: sidewalk, not a second asphalt 
 const deckPal: Palette = input.net ? { ...pal, slab: pal.path } : pal;
 const { toLocal, fromLocal } = localFrame(input.origin);
 const ground = groundAt(input.origin);
@@ -235,7 +236,7 @@ let streetPart: DeckMesh | null = null;
 
   pieces.forEach((pc, k) => {
     const { b } = pc;
-    const deck = buildDeck({ p: pc.p, s: pc.s, top: pc.z, ground: pc.ground, width: b.widthM, kind: b.kind, mid: b.mid, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, piers: stations[k], pierKind: b.kind === 'path' && (pc.wallL.some((w) => !w) || pc.wallR.some((w) => !w)) ? 'road' : b.kind, lines: true, pal: deckPal });
+    const deck = buildDeck({ p: pc.p, s: pc.s, top: pc.z, ground: pc.ground, width: b.widthM, kind: b.kind, left: pc.left, right: pc.right, wallL: pc.wallL, wallR: pc.wallR, piers: stations[k], pierKind: b.kind === 'path' && (pc.wallL.some((w) => !w) || pc.wallR.some((w) => !w)) ? 'road' : b.kind, pal: deckPal });
     if (deck) { parts.push(deck); stats.piers += deck.piers; }
     // the bridge out of the terrain: the terrain model holds the deck's ridge, the terrain is lowered under the deck to the ground the solver stands it on
     if ((pc.ridge ?? 0) >= DIG_MIN_M) {
@@ -277,7 +278,7 @@ let streetPart: DeckMesh | null = null;
         const line = linkLine(local, pc.z[i]!, other.pc.z[j]!, ground);
         if (line) {
           tail(k, { end, p: line.p, z: line.top });
-          ramps.push({ b, lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, lines: true, pal: deckPal }) });
+          ramps.push({ b, lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, solid: true, pal: deckPal }) });
           // a link that runs over the ground the terrain is raised to; one that spans a gap in the air (a viaduct with a short piece between) is not filled in
           if (line.top.every((z, k) => z - line.ground[k]! <= LINK_STRAIGHT_M + 0.5)) unitOf(b).bed(line.p, line.top, b.widthM / 2, line.ground);
         }
@@ -288,7 +289,7 @@ let streetPart: DeckMesh | null = null;
       if (line) unitOf(b).bed(line.p, line.top, b.widthM / 2, line.ground);
       if (line) {
         tail(k, { end, p: line.p, z: line.top });
-        ramps.push({ b, lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, mid: b.mid, solid: true, lines: true, pal: deckPal }) });
+        ramps.push({ b, lift: { p: line.p, z: line.top, half: b.widthM / 2 }, build: () => buildDeck({ ...line, width: b.widthM, kind: b.kind, solid: true, pal: deckPal }) });
       }
     }
   });
@@ -397,6 +398,8 @@ const STAIR_PIECE = 6;
 const WALL_NEAR_M = 0.2;
 /** a footway under a road lies this far under its asphalt (m): a little under the kerb */
 const UNDER_ROAD_M = 0.07;
+/** a measured carriageway is as high as the street's edge this far beside it (m) */
+const BESIDE_M = 8;
 /** two street ends are one joint within this (m), and at about this height (m) */
 const JOINT_M = 1.2;
 const JOINT_Z_M = 0.3;
@@ -610,6 +613,11 @@ function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], rampPieces
     return lowered ? { p: q, top: tp, ground: gg } : { p, top, ground: g };
   };
   out.upright = true;
+  // The measured carriageways of the ground: they take the place of the estimated streets, which are still worked out (the sheet has their heights, beside a
+  // street that of its edge) but not built where the sheet lies. What is painted there lies on it
+  const sheet = net.areas?.length ? new AreaSheet(net.areas.map((rings) => rings.map((r) => r.map(toLocal))), (x, y) => junctions.at(x, y, 0) ?? surfaces.at(x, y, BESIDE_M, -1, (id) => sameLevel(0)(id) && !streets[id]!.r.path)?.z ?? ground(x, y) + ROAD_TOP) : undefined;
+  sheet?.build(out, ground, KERB_W, pal);
+  const measured = (a: XY, b: XY) => !!sheet && [0, 0.5, 1].every((t) => sheet.has(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
   const kerbs = new Map<number, Rgb[]>();
   streets.forEach(({ p, top, g, carried, r, mouth }, id) => {
     const n = p.length;
@@ -626,11 +634,12 @@ function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], rampPieces
     if (kerbRgb) kerbs.set(id, kerbRgb);
     const caps = [!mouth[0] && free(p[0]!, top[0]!, id, r), !mouth[1] && free(p[n - 1]!, top[n - 1]!, id, r)] as const;
     const cut = junctions.cuts.get(id);
+    const skip = sheet && !r.path && r.level === 0 && !r.bridge ? measured : undefined;
     // a footway or cycle way ends at the kerb of a road it meets: two slabs at nearly one height would show through each other
-    if (!cut) buildStreet(out, { ...(r.path ? underRoads(p, top, g, id, r.level) : { p, top, ground: g }), half: r.width / 2, kerb: !r.path, surface, kerbRgb, caps }, pal);
+    if (!cut) buildStreet(out, { ...(r.path ? underRoads(p, top, g, id, r.level) : { p, top, ground: g }), half: r.width / 2, kerb: !r.path, surface, kerbRgb, caps, skip }, pal);
     else for (const part of leftOf(p, cut)) {
       const at = (v: readonly number[]) => part.from.map(({ i, u }) => (u === 0 ? v[i]! : v[i]! + (v[i + 1]! - v[i]!) * u));
-      buildStreet(out, { p: part.p, top: at(top), ground: at(g), half: r.width / 2, kerb: !r.path, surface, kerbRgb: kerbRgb && part.from.map(({ i, u }) => kerbRgb[u > 0.5 ? i + 1 : i]!), caps: [!part.cutStart && caps[0], !part.cutEnd && caps[1]] }, pal);
+      buildStreet(out, { p: part.p, top: at(top), ground: at(g), half: r.width / 2, kerb: !r.path, surface, kerbRgb: kerbRgb && part.from.map(({ i, u }) => kerbRgb[u > 0.5 ? i + 1 : i]!), caps: [!part.cutStart && caps[0], !part.cutEnd && caps[1]], skip }, pal);
     }
     stats.streets++;
     const centre = own.find((o) => o.id === id);
@@ -638,6 +647,8 @@ function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], rampPieces
   });
   for (const f of junctions.forks) buildFork(out, f, pal.road, pal.groundKerb);
   for (const j of junctions.list) {
+    const mid: XY = [0, 1].map((k) => j.ring.reduce((sum, q) => sum + q[k as 0 | 1], 0) / j.ring.length) as XY;
+    if (j.level === 0 && j.ring.every((q) => measured(mid, [(mid[0] + q[0]) / 2, (mid[1] + q[1]) / 2]))) continue;
     // the kerb in the colour of the widest road's there
     const st = streets[j.street]!, rgb = kerbs.get(j.street);
     let near = 0;
@@ -720,16 +731,16 @@ function buildStreets3d(net: RoadNetSample, pieces: readonly Piece[], rampPieces
   }
   // paint: on the highest street surface of its level at its place (a little beyond the edge for the ends of a stripe), else on the ground (a bridge: nowhere
   // the stage built no street); on a ramp it is the street's surface too
-  const paintAt = (level: number) => (x: number, y: number) => junctions.at(x, y, level) ?? surfaces.at(x, y, 0.5, -1, sameLevel(level))?.z ?? (level === 0 ? ground(x, y) + ROAD_TOP : decks.at(x, y, undefined, undefined, Math.min(2, level)) ?? ground(x, y) + ROAD_TOP);
+  const streetAt = (level: number) => (x: number, y: number) => junctions.at(x, y, level) ?? surfaces.at(x, y, 0.5, -1, sameLevel(level))?.z ?? (level === 0 ? ground(x, y) + ROAD_TOP : decks.at(x, y, undefined, undefined, Math.min(2, level)) ?? ground(x, y) + ROAD_TOP);
+  const paintAt = (level: number) => (x: number, y: number) => { const z = streetAt(level)(x, y); return level === 0 && sheet?.has(x, y) ? Math.max(z, sheet.z(x, y)) : z; };
   const built = (level: number) => (x: number, y: number) => surfaces.at(x, y, 0.5, -1, sameLevel(level)) !== undefined;
   /** the level a marking is painted for: 0 on the ground, the bridge's on a bridge, none for what is no bridge above ground */
   const levelOf = (m: { level: number; bridge: boolean }) => (m.bridge ? (m.level >= 1 ? m.level : -1) : m.level === 0 ? 0 : -1);
-  out.upright = true;
   for (const m of net.marks) {
     const lv = levelOf(m);
     if (lv < 0 || m.line.length < 2) continue;
-    // no centre line across a junction
-    buildDashes(out, m.line.map(toLocal), m.mid, paintAt(lv), pal, (x, y) => junctions.at(x, y, lv) !== undefined || (lv > 0 && !built(lv)(x, y)));
+    // no centre line across a junction, but what was measured there
+    buildDashes(out, m.line.map(toLocal), m.mid, paintAt(lv), pal, (x, y) => (junctions.at(x, y, lv) !== undefined && !(lv === 0 && sheet?.has(x, y))) || (lv > 0 && !built(lv)(x, y)));
   }
   for (const a of net.arrows) {
     const lv = levelOf(a);

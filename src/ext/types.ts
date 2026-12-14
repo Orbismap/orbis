@@ -244,11 +244,13 @@ export interface RoadNetSample {
   debug?: boolean;
   roads: { line: [number, number][]; cls: string; width: number; mid: '' | 'a' | 'b' | 'c' | 'd' | 's'; level: number; path: boolean; bridge: boolean; /** steps: what the hint tiles say of them */ hints?: StepHints }[];
   /** centre lines, already cut at junctions, crossings and arrows */
-  marks: { line: [number, number][]; mid: 'a' | 'b' | 'c' | 'd' | 's'; level: number; bridge: boolean }[];
+  marks: { line: [number, number][]; /** the pattern (`render/roadmarks.ts`) */ mid: 'a' | 'b' | 'c' | 'd' | 's' | 't' | 'y' | 'x' | 'g' | 'e' | 'u' | 'p'; level: number; bridge: boolean }[];
   /** lane arrows: `rot` in degrees clockwise from north; `kind` the directions ('s' straight on, 'l', 'r', 'ls', 'sr', 'lr', 'lsr'; none: 's') */
   arrows: { at: [number, number]; rot: number; level: number; bridge: boolean; kind?: string }[];
-  /** zebra crossings: the stripes, each a ring of four corners */
+  /** zebra crossings and hatched areas: the stripes, each a ring (not closed) */
   zebras: { stripes: [number, number][][]; level: number; bridge: boolean }[];
+  /** measured carriageways on the ground (rings, the first the outline): they lie over the streets, whose widths are estimates */
+  areas?: [number, number][][][];
 }
 
 /**

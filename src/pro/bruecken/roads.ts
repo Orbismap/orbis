@@ -3,9 +3,10 @@
 // stairs (and the lifts the ends of the steps stand on). The top of a street is the terrain's plus a little where it lies on the ground, and the height of the lift
 // (a ramp up to a bridge end, or the deck itself) where it runs along one (`LiftIndex`): a street is built whole, along its way, and meets the next at the same height.
 // Pure functions in local metres (x east, y north, z up, z = height above sea level as the terrain model gives it); no three.js, no map.
+import earcut from 'earcut';
 import type { StepHints } from '../../ext/types';
 import { arrowStrokes, HEAD_AHEAD, HEAD_BACK, HEAD_HALF, ICON_PX_PER_M, STROKE_W } from './arrows';
-import { densify, MID_PATTERN, MID_W, sideNormals, Soup, type Mid, type Palette, type Rgb, type XY } from './deck';
+import { densify, MARK_PATTERN, sideNormals, Soup, type Palette, type Rgb, type XY } from './deck';
 
 /** the top of a road's asphalt over the ground (as a bridge deck rests on it: profile.ts LIFT_M) and of a footway's (lower: a road crossing it lies on top; the foot of a flight of steps stands this high) */
 export const ROAD_TOP = 0.12;
@@ -154,6 +155,8 @@ export interface StreetInput {
   kerbRgb?: readonly Rgb[];
   /** a round end at the start / the end (default both): none where the street ends on another one (it would show as a disc on it): that end is flat and reaches OVERLAP beyond its point */
   caps?: readonly [boolean, boolean];
+  /** the pieces (from one point to the next) that are not built: something else lies there */
+  skip?: (a: XY, b: XY) => boolean;
 }
 
 /** The slab of one street: the surface, the kerb a step lower on both sides, the edges down into the ground, round ends. */
@@ -176,6 +179,7 @@ export function buildStreet(out: Soup, input: StreetInput, C: Palette): void {
   const sideRgb = (i: number): Rgb => scale(input.kerb ? kerbAt(i) : input.surface, 0.8);
   for (let i = 0; i < n - 1; i++) {
     const j = i + 1;
+    if (input.skip?.(input.p[i]!, input.p[j]!)) continue;
     const [zi, zj] = [top[i]!, top[j]!];
     const [ki, kj] = [zi - (input.kerb ? KERB_DROP : 0), zj - (input.kerb ? KERB_DROP : 0)];
     const [bi, bj] = [Math.min(ground[i]!, ki) - SKIRT, Math.min(ground[j]!, kj) - SKIRT];
@@ -222,8 +226,8 @@ export function buildStreet(out: Soup, input: StreetInput, C: Palette): void {
  * A dashed centre line on a surface, the dashes from the line's start as the flat markings lay them; `topAt` gives the surface's height. `skip` (place and heading
  * of a piece of a dash): a piece it holds is left out, the pattern stays where it is (a ramp's dashes are the line of the map's).
  */
-export function buildDashes(out: Soup, line: readonly XY[], mid: Exclude<Mid, ''>, topAt: (x: number, y: number) => number, C: Palette, skip?: (x: number, y: number, tx: number, ty: number) => boolean): void {
-  const [dash, gap] = MID_PATTERN[mid];
+export function buildDashes(out: Soup, line: readonly XY[], mid: keyof typeof MARK_PATTERN, topAt: (x: number, y: number) => number, C: Palette, skip?: (x: number, y: number, tx: number, ty: number) => boolean): void {
+  const [dash, gap, width] = MARK_PATTERN[mid];
   const { p, s } = densify(line, 2);
   const n = p.length;
   if (n < 2) return;
@@ -238,8 +242,8 @@ export function buildDashes(out: Soup, line: readonly XY[], mid: Exclude<Mid, ''
     const l = Math.hypot(dx, dy) || 1;
     return { x: p[i]![0] + dx * t, y: p[i]![1] + dy * t, tx: dx / l, ty: dy / l, i };
   };
-  const w = MID_W / 2;
-  for (let d0 = 0; d0 < total - 0.3; d0 += dash + gap) {
+  const w = width / 2;
+  for (let d0 = 0; d0 < total - Math.min(0.3, dash / 2); d0 += dash + gap) {
     const d1 = Math.min(total, d0 + dash);
     const a0 = point(d0);
     const stops = [a0];
@@ -294,13 +298,14 @@ export function buildArrow(out: Soup, at: XY, rot: number, topAt: (x: number, y:
   }
 }
 
-/** The stripes of a zebra crossing (each four corners) painted on the surface (`topAt`: its height at a place). */
+/** The stripes of a zebra crossing or a hatched area (each a ring) painted on the surface (`topAt`: its height at a place). */
 export function buildZebra(out: Soup, stripes: readonly (readonly XY[])[], topAt: (x: number, y: number) => number, C: Palette): void {
   const rgb = mix(C.road, C.mark, 0.8);
   for (const q of stripes) {
-    if (q.length < 4) continue;
+    if (q.length < 3) continue;
     const P = (c: XY) => [c[0], c[1], topAt(c[0], c[1]) + PAINT];
-    out.quad(P(q[0]!), P(q[1]!), P(q[2]!), P(q[3]!), rgb, UP);
+    const tris = q.length === 4 ? [0, 1, 2, 0, 2, 3] : earcut(q.flat());
+    for (let t = 0; t < tris.length; t += 3) out.tri(P(q[tris[t]!]!), P(q[tris[t + 1]!]!), P(q[tris[t + 2]!]!), rgb, UP);
   }
 }
 

@@ -110,27 +110,22 @@ describe('the lines of the Liebknechtbrücke', () => {
 describe('what the stage builds of a deck now (volumes only)', () => {
   const run = (o: object = {}) => {
     const { p, s } = densify([[0, 0], [90, 0]] as XY[]);
-    return buildDeck({ p, s, top: p.map(() => 10), ground: p.map(() => 0), width: 9, kind: 'road', mid: 'a', ...o });
+    return buildDeck({ p, s, top: p.map(() => 10), ground: p.map(() => 0), width: 9, kind: 'road', ...o });
   };
   /** the colours (one per vertex) of a mesh that are those of the given palette entry */
   const uses = (m: { col: Float32Array }, c: readonly number[]) => { for (let i = 0; i < m.col.length; i += 3) if (Math.abs(m.col[i]! - c[0]!) + Math.abs(m.col[i + 1]! - c[1]!) + Math.abs(m.col[i + 2]! - c[2]!) < 1e-6) return true; return false; };
 
-  it('has asphalt, kerb and centre line when the deck draws its own surface', () => {
+  it('has no asphalt, kerb or paint of its own: a slab, a little lower than the street that lies on it', () => {
     const m = run()!;
-    expect(uses(m, C.road) && uses(m, C.kerb) && uses(m, C.mark)).toBe(true);
-  });
-  it('has none of them with the lines of the map: a slab of concrete is under the road line instead, a little lower than the surface', () => {
-    const m = run({ lines: true })!;
     expect(uses(m, C.road) || uses(m, C.kerb) || uses(m, C.mark) || uses(m, C.path)).toBe(false);
     expect(uses(m, C.slab)).toBe(true);
     // no surface lies at the height the line is drawn at
     const tops = new Set<number>();
     for (let i = 2; i < m.pos.length; i += 3) tops.add(Math.round(m.pos[i]! * 100) / 100);
     expect(tops.has(9.9)).toBe(true);
-    expect(run()!.pos.length).toBeGreaterThan(m.pos.length);
   });
   it('a ramp is its walls only: no top at all', () => {
-    const m = run({ lines: true, solid: true, top: densify([[0, 0], [90, 0]] as XY[]).p.map(() => 3) })!;
+    const m = run({ solid: true, top: densify([[0, 0], [90, 0]] as XY[]).p.map(() => 3) })!;
     const flat = new Set<number>();
     for (let i = 0; i < m.pos.length; i += 9) { const z = [m.pos[i + 2]!, m.pos[i + 5]!, m.pos[i + 8]!]; if (z.every((v) => v === z[0])) flat.add(Math.round(z[0]! * 100) / 100); }
     // no horizontal triangle at the height of the road : the walls are the ramp
@@ -138,7 +133,7 @@ describe('what the stage builds of a deck now (volumes only)', () => {
     expect(flat.has(2.9)).toBe(false);
   });
   it('keeps what is a volume: piers, and builds no parapet', () => {
-    const m = run({ lines: true, h: 30, piers: [45], top: densify([[0, 0], [90, 0]] as XY[]).p.map(() => 30) })!;
+    const m = run({ h: 30, piers: [45], top: densify([[0, 0], [90, 0]] as XY[]).p.map(() => 30) })!;
     expect(m.piers).toBe(1);
     // parapets are gone (user's decision of 2026-12-03): nothing stands above the top of the deck
     let max = -Infinity;
@@ -147,7 +142,7 @@ describe('what the stage builds of a deck now (volumes only)', () => {
     expect(uses(m, C.pier)).toBe(true);
   });
   it('a railway keeps its ballast and track', () => {
-    const m = run({ lines: true, kind: 'rail' })!;
+    const m = run({ kind: 'rail' })!;
     expect(uses(m, C.ballast) && uses(m, C.rail)).toBe(true);
   });
   it('the Liebknechtbrücke scene has fewer triangles than the deck with its own surfaces, and no streets mesh without a network', () => {

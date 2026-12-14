@@ -1,6 +1,6 @@
-// The roads of the bridges as MapLibre draws them under Orbis Pro: the decks the extension has solved (`DeckLines`, `ext/types`) go to GeoJSON sources, and the
-// layers of the flat bridges (`strassenmarkierungen`) get a TWIN each, with the same paint and layout, the same filter, and `line-elevation-profile`.
-// The twin is derived from the layer it replaces (`deckTwin`), never written a second time: whatever the flat layer looks like, the twin looks like it.
+// What MapLibre draws of the bridges and tunnels under Orbis Pro, from the lines the extension has solved (`DeckLines`, `ext/types`): the roads in the tunnels and
+// the road names on the decks. (The streets on the decks are the stage's.) Each is a TWIN of a flat layer, with the same paint, layout and filter, and an elevation
+// profile; it is derived from that layer (`deckTwin`, `labelTwin`), never written a second time.
 // Pure: no map in here.
 import type { LayerSpecification } from 'maplibre-gl';
 import { lineProfile, profileHeightAt, type ProfileRun } from '../../ext/profile-codec';
@@ -14,22 +14,20 @@ type Coords = number[][][][];
 type Fc = { type: 'FeatureCollection'; features: { type: 'Feature'; geometry: { type: 'LineString'; coordinates: [number, number][] }; properties: Record<string, unknown> }[] };
 
 /**
- * The deck lines as the features of the two twin sources: roads (the carriageway and kerb of a road, the surface of a footway) and marks (the centre lines).
- * The properties are those of the flat sources (`render/roadnet.ts`: `cls`, `rank`, `w`, `mid`, `lv`, `pth`, `br`), so the layers of the flat bridges can be
- * used as they are; `elevation` is the profile in the fork's format.
+ * The tunnels among the solved lines as features of the twin source, with the properties of the flat source (`render/roadnet.ts`: `cls`, `rank`, `w`, `lv`, `pth`,
+ * `br`), so the layers of the flat tunnels can be used as they are; `elevation` is the profile in the fork's format. The bridges are not among them: the stage
+ * builds their streets.
  */
-export function deckFeatures(lines: DeckLines | null): { roads: Fc; marks: Fc } {
-  const roads: Fc['features'] = [], marks: Fc['features'] = [];
+export function tunnelFeatures(lines: DeckLines | null): Fc {
+  const features: Fc['features'] = [];
   for (const l of lines?.lines ?? []) {
+    if (l.level >= 0) continue;
     const profile = lineProfile(l.line, l.z);
     if (!profile) continue;
     const path = l.kind === 'path';
-    // `br`: on a bridge (the flat bridge layers read it); a tunnel (level -1) is not
-    const base = { lv: l.level, br: l.level >= 1 ? 1 : 0 };
-    roads.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, cls: l.cycle ? 'cycle' : path ? 'foot' : 'primary', rank: path ? 0 : 5, w: l.width, mid: '', ow: 0, pth: path ? 1 : 0, [ELEVATION_PROP]: profile } });
-    if (l.mid) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { ...base, mid: l.mid, [ELEVATION_PROP]: profile } });
+    features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.line }, properties: { lv: l.level, br: 0, cls: l.cycle ? 'cycle' : path ? 'foot' : 'primary', rank: path ? 0 : 5, w: l.width, mid: '', ow: 0, pth: path ? 1 : 0, [ELEVATION_PROP]: profile } });
   }
-  return { roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
+  return { type: 'FeatureCollection', features };
 }
 
 /**
@@ -37,12 +35,7 @@ export function deckFeatures(lines: DeckLines | null): { roads: Fc; marks: Fc } 
  * flat layer's with `.deck`. Null for a layer that is not a line, or that reads a source without a twin.
  */
 /** the layout every layer on the deck lines has: the profile of the feature, flat ends (a round cap would overhang the flat road at a bridge end), the joins as they were */
-export const deckLayout = (layout: unknown) => ({ ...(layout as object), 'line-cap': 'butt', 'line-elevation-profile': ELEVATION });
-
-/** A line layer written for the deck lines alone (the kerb of a bridge, whose flat copy is a fill): given the layout of every twin, so it cannot drift from them. */
-export function deckOnly(spec: LayerSpecification): LayerSpecification {
-  return { ...spec, layout: deckLayout(spec.layout) } as unknown as LayerSpecification;
-}
+const deckLayout = (layout: unknown) => ({ ...(layout as object), 'line-cap': 'butt', 'line-elevation-profile': ELEVATION });
 
 export function deckTwin(spec: LayerSpecification, sources: Readonly<Record<string, string>>, paint?: Readonly<Record<string, unknown>>): LayerSpecification | null {
   if (spec.type !== 'line') return null;

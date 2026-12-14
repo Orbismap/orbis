@@ -1,5 +1,6 @@
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { describe, expect, it } from 'vitest';
+import type { RoadNet } from '../../render/roadnet';
 import { metres, pxPerMetre16, roadNetSample, roadSignature } from './strassenmarkierungen';
 
 describe('Straßenmarkierungen rebuild', () => {
@@ -37,12 +38,14 @@ describe('Straßenmarkierungen scale', () => {
 
 describe('Straßen & Brücken: the network for the 3D stage', () => {
   const line = (x: number, lv = 0) => ({ type: 'Feature' as const, geometry: { type: 'LineString' as const, coordinates: [[x, 48], [x + 0.001, 48]] }, properties: { cls: 'minor', rank: 3, w: 5, ow: 0, mid: 'd' as const, lv, pth: 0, br: 0 } });
+  const none = { type: 'FeatureCollection' as const, features: [] };
   const net = {
+    kerbs: none, areas: none,
     roads: { type: 'FeatureCollection' as const, features: [line(2), line(5), line(2, -1)] },
     marks: { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'LineString' as const, coordinates: [[2, 48], [2.001, 48]] }, properties: { mid: 'd' as const, lv: 0, br: 0 } }] },
     arrows: { features: [{ geometry: { coordinates: [2.0005, 48] }, properties: { rot: 90, lv: 0, br: 0 } }] },
     zebras: { features: [{ geometry: { coordinates: [[[[2, 48], [2.0001, 48], [2.0001, 48.0001], [2, 48.0001], [2, 48]]]] }, properties: { lv: 0, br: 0 } }] },
-  };
+  } as unknown as RoadNet;
   it('takes what lies in the box, leaves out what is below ground, keeps four corners per stripe', () => {
     const s = roadNetSample(net, [1.9, 47.9, 2.1, 48.1], 'n1');
     expect(s.roads).toHaveLength(1);
@@ -53,7 +56,7 @@ describe('Straßen & Brücken: the network for the 3D stage', () => {
   });
   it('gives the steps the hint tiles list their tread count, incline and handrail, and no other road any', () => {
     const steps = { type: 'Feature' as const, geometry: { type: 'LineString' as const, coordinates: [[2, 48], [2.0001, 48]] }, properties: { cls: 'steps', rank: 9, w: 1.8, ow: 0, mid: '' as never, lv: 0, pth: 1, br: 0 } };
-    const withSteps = { ...net, roads: { type: 'FeatureCollection' as const, features: [line(2), steps] } };
+    const withSteps: RoadNet = { ...net, roads: { type: 'FeatureCollection' as const, features: [line(2), steps] } };
     const hints = [{ areas: [], lines: [], steps: [{ line: [[2, 48.000001], [2.0001, 48.000001]] as [number, number][], stepCount: 12, incline: 'up' as const, handrail: 'both' as const }] }];
     const s = roadNetSample(withSteps, [1.9, 47.9, 2.1, 48.1], 'n1', hints);
     expect(s.roads.find((r) => r.cls === 'steps')?.hints).toEqual({ stepCount: 12, incline: 'up', handrail: 'both' });

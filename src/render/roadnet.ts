@@ -4,6 +4,7 @@ import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polyg
 import { widthsBeside } from './roadbeside';
 import { hintMatcher, laneLines, turnsBefore, type Measured, type RoadHint } from './roadwidth';
 import { ROAD_COLOURS } from './roadcolours';
+import type { MarkKind } from './roadmarks';
 import { clipToSquares, closeSeams, ownSquares, type TileId } from './roadtiles';
 import { cutLine, junctionZones, localFrame, offsetLine, smooth, kerbStrips, lineLength, pathCrossings, pointAlong, snapNetwork, splitLine, takeFromStart, zebraStripes, type NetLine, type XY } from './roadgeom';
 
@@ -17,7 +18,17 @@ export interface RoadProps { cls: string; rank: number; w: number; ow: number; m
 export const PATH_CLASSES = ['foot', 'cycle', 'steps', 'ped'];
 export type RoadFC = FeatureCollection<LineString, RoadProps>;
 export type KerbFC = FeatureCollection<Polygon, { lv: number; c: string; br: number }>;
-export type MarkFC = FeatureCollection<LineString, { mid: Mid; lv: number; br: number }>;
+export type MarkFC = FeatureCollection<LineString, { mid: '' | MarkKind; lv: number; br: number }>;
+/** The road network as it is drawn, by the flat map and by the 3D streets alike. */
+export interface RoadNet {
+  roads: RoadFC; marks: MarkFC; kerbs: KerbFC;
+  arrows: FeatureCollection<Point, { rot: number; lv: number; br: number; k?: string }>;
+  zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }>;
+  /** measured carriageways (`roadsurvey.ts`): they lie over the streets, whose widths are estimates */
+  areas: FeatureCollection<MultiPolygon, Record<string, never>>;
+  /** the roads without the stretches a measured carriageway takes the place of, for the flat map (the 3D streets take their heights from the whole lines); none: `roads` */
+  bare?: RoadFC;
+}
 
 /**
  * Widths in metres, kerb to kerb (so with the parking lanes): the tiles hold no `width` and no `lanes`. Set from the median of the
@@ -124,7 +135,7 @@ export function mergeChains(runs: Run[]): Run[] {
   return lines.filter((l): l is Run => !!l);
 }
 
-export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: readonly RoadHint[] = []): { roads: RoadFC; marks: MarkFC; kerbs: KerbFC; arrows: FeatureCollection<Point, { rot: number; lv: number; br: number; k?: string }>; zebras: FeatureCollection<MultiPolygon, { lv: number; mid: number[]; br: number }> } {
+export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: readonly RoadHint[] = []): RoadNet {
   const fr = localFrame(lon0, lat0);
   // tiles overlap in their buffers: each keeps what lies in its own square (`roadtiles.ts`), the halves meet again at the border
   const squares = ownSquares(raw.flatMap((r) => (r.tile ? [r.tile] : [])));
@@ -355,7 +366,7 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: 
       for (const o of lay?.centres ?? [0]) arrowAt(i, s, o, r.oneway < 0);
     }
   });
-  const marks: Feature<LineString, { mid: Mid; lv: number; br: number }>[] = [];
+  const marks: MarkFC['features'] = [];
   lines.forEach(({ r: r0, pts, spec }, i) => {
     if (!spec.mid || r0.level < 0) return;
     const parts = cutLine(pts, zonesAll.get(i) ?? [], 3);
@@ -366,5 +377,5 @@ export function buildRoadNet(raw: RawRoad[], lon0: number, lat0: number, hints: 
       for (const part of parts) marks.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: (at ? offsetLine(part, at) : part).map(fr.from) }, properties: props });
     }
   });
-  return { arrows: { type: 'FeatureCollection', features: arrows }, zebras: { type: 'FeatureCollection', features: zebras }, kerbs: { type: 'FeatureCollection', features: kerbs }, roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
+  return { areas: { type: 'FeatureCollection', features: [] }, arrows: { type: 'FeatureCollection', features: arrows }, zebras: { type: 'FeatureCollection', features: zebras }, kerbs: { type: 'FeatureCollection', features: kerbs }, roads: { type: 'FeatureCollection', features: roads }, marks: { type: 'FeatureCollection', features: marks } };
 }

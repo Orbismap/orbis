@@ -56,7 +56,6 @@ import { ibiCameras, ohgoCameras, qldCameras, trafikverketCameras, npsCameras, w
 import { transitousTrips } from './transitous';
 import { autobahnItems } from './autobahn';
 import { overpassRoutes } from './oepnv';
-import { overpassRoadmarks } from './roadmark';
 import { overpassBuildings } from './gebaeude';
 import { roadNet } from './roadnet';
 import { gbfsStations } from './gbfs';
@@ -125,7 +124,6 @@ export const parsers = {
   overpassPipelines,
   blitzerdeMarkers,
   gbfsStations,
-  overpassRoadmarks,
   overpassBuildings,
   roadNet,
   overpassRoutes,
