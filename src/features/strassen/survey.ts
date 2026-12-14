@@ -1,4 +1,4 @@
-// The surveyed streets (`markings.pmtiles` of the bucket `orbis-osm`, zoom 14, built by tools/markings from the Berlin street survey): measured carriageway,
+// The surveyed streets (`strassen/berlin-2014.pmtiles` of the bucket `orbis-osm`, zoom 14, built by tools/markings from the Berlin street survey): measured carriageway,
 // painted lines, arrows, zebra bars and hatching. `render/roadsurvey.ts` puts them into the road network. Where the file is not there, or a place was not
 // surveyed, the network is as it was. In development: `?markings=/devdata/markings/berlin.pmtiles`.
 import { VectorTile } from '@mapbox/vector-tile';
@@ -10,6 +10,8 @@ import { NO_SURVEY, type SurveyTile } from '../../render/roadsurvey';
 import { archiveReader } from '../bruecken3d/hints';
 
 export const SURVEY_SET = 'markings';
+/** a survey is made once: the file has a fixed place, outside what the monthly planet build replaces */
+const SURVEY_KEY = 'strassen/berlin-2014.pmtiles';
 
 export function decodeSurvey(data: Uint8Array, x: number, y: number, z = 14): SurveyTile {
   const tile = new VectorTile(new PbfReader(data));
@@ -33,7 +35,7 @@ export function decodeSurvey(data: Uint8Array, x: number, y: number, z = 14): Su
 }
 
 export class SurveySource extends AreaTiles<SurveyTile> {
-  constructor(reader: TileReader = archiveReader(SURVEY_SET)) { super(reader, decodeSurvey, NO_SURVEY); }
+  constructor(reader: TileReader = archiveReader(SURVEY_SET, SURVEY_KEY)) { super(reader, decodeSurvey, NO_SURVEY); }
 
   /** what was surveyed in a box, as one */
   async inBox(box: Box): Promise<SurveyTile> {

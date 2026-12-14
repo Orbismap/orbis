@@ -5,7 +5,7 @@ Es gibt **ein** Straßennetz (`RoadNet`, `src/render/roadnet.ts`, gebaut im Work
 ```
 OpenFreeMap-Kacheln ─┐
 roads.pmtiles        ├─> buildRoadNet ─> withSurvey ─> RoadNet ─┬─> flache Karte (layers/verkehr/strassenmarkierungen.ts)
-markings.pmtiles     ┘   (Breiten,       (Vermessung            └─> 3D-Bühne mit Orbis Pro (pro/bruecken/scene.ts, buildStreets3d)
+strassen/berlin-2014 ┘   (Breiten,       (Vermessung            └─> 3D-Bühne mit Orbis Pro (pro/bruecken/scene.ts, buildStreets3d)
                           Spuren, Pfeile)  statt Schätzung)
 ```
 
@@ -38,7 +38,9 @@ node tools/markings/build.mjs --in <Ordner>
 ```
 
 Ergebnis `devdata/markings/berlin.pmtiles` (10,9 MB, nur Zoom 14). Ansehen mit `?markings=/devdata/markings/berlin.pmtiles` vor dem `#`. Im Betrieb liest die App
-`markings` aus dem Bucket `osm`; fehlt die Datei, ist alles wie ohne Vermessung. Quelle: Straßenbefahrung Berlin 2014 bis 2016 (dl-de/zero-2.0), ohne Mitte.
+`strassen/berlin-2014.pmtiles` aus dem Bucket `orbis-osm` (fester Pfad, nicht in `meta.json`: die schreibt der monatliche Planet-Lauf neu). Hochladen mit
+`wrangler r2 object put orbis-osm/strassen/berlin-2014.pmtiles --file devdata/markings/berlin.pmtiles --remote`; nach einer Änderung einen neuen Namen nehmen
+(CDN-Cache 24 h). Fehlt die Datei, ist alles wie ohne Vermessung. Quelle: Straßenbefahrung Berlin 2014 bis 2016 (dl-de/zero-2.0), ohne Mitte.
 
 Eine weitere Stadt braucht nur Kacheln mit denselben Schichten: `area`, `mark` (`k`), `arrow` (`k`, `rot`), `stripe`.
 
