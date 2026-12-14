@@ -198,6 +198,9 @@ Rohkachel wie `orbis-dem://` und formt sie, bevor MapLibre sie bekommt. Aus ist 
 ### Phase 4: Renderer (mit dem Fork)
 Aufteilung: **Was eine Linie ist, zeichnet MapLibre; was Volumen hat, zeichnet die Bühne.** Phase 4 ist in 4a (Brücken und Rampen) und 4b (Tunnel und Treppen) geteilt.
 
+> **Stand 2026-12-14:** Die Zwillinge für Fahrbahn, Kerb und Mittellinie der Brücken sind entfernt, die Bühne zeichnet alle Brückenstraßen. Zwillinge gibt es nur noch für
+> Tunnel und Straßennamen. Was heute gilt, steht in [STRASSEN.md](STRASSEN.md); die Absätze unten sind der Verlauf.
+
 #### Phase 4a: Brücken und Rampen ✓ (erledigt 2026-12-03, im Client; noch nicht im Browser gesehen)
 - **Profile aus dem Löser** (`pro/bruecken/lines.ts`): Jedes Brückenstück (Straße, Fußweg; Bahn nicht) wird samt den Rampen davor zu **einer** Linie: Rampe am Anfang
   (umgedreht), Deck, Rampe am Ende. Die Höhe an jedem Punkt ist die Oberfläche (`pc.z`, Rampe: `top`), absolut über NN im Datum des DGM. Der Punkt, an dem die Rampe

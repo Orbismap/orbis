@@ -132,7 +132,7 @@ export default defineLayer({
   sources: [{ name: 'OpenStreetMap-Mitwirkende, OpenFreeMap', url: 'https://www.openstreetmap.org/copyright', license: 'ODbL 1.0' }, { name: 'Geoportal Berlin, Straßenbefahrung 2014 (Markierungen in Berlin)', url: 'https://gdi.berlin.de/services/wfs/strassenbefahrung', license: 'dl-de/zero-2.0' }, DEM_SOURCE],
   legend: { type: 'classes', items: [
     { color: WHITE, label: 'Mittellinien (aus Spurzahl oder Straßenklasse)', shape: 'line' },
-    { color: WHITE, label: 'Zebrastreifen, Haltelinien, Pfeile (OpenStreetMap)', shape: 'line' },
+    { color: WHITE, label: 'Zebrastreifen, Haltelinien, Pfeile (OpenStreetMap, in Berlin vermessen)', shape: 'line' },
     { color: ASPHALT, label: 'Fahrbahn in echter Breite', shape: 'line' },
     { color: '#9097a3', label: 'Brücke: Pfeiler (Orbis Pro)', shape: 'square' },
     { color: STEPS, label: 'Treppen (mit Orbis Pro in 3D)', shape: 'line' },

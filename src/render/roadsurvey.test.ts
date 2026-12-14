@@ -34,6 +34,15 @@ describe('a survey in the road network', () => {
     expect(solid.flatMap((f) => f.geometry.coordinates).every((c) => Math.abs(metres(c)[0] - 50) > 5)).toBe(true);
     expect(r.areas.features).toHaveLength(2);
   });
+  it('keeps off a tunnel, but not off a street that runs over it', () => {
+    const tunnel = road({ level: -1, coords: [at(0, 0), at(100, 0)] });
+    const alone = net([tunnel], survey());
+    expect(alone.areas.features).toHaveLength(0);
+    expect(alone.marks.features.filter((f) => f.properties.mid === 's')).toHaveLength(0);
+    const over = net([tunnel, road()], survey());
+    expect(over.areas.features).toHaveLength(1);
+    expect(over.marks.features.filter((f) => f.properties.mid === 's')).toHaveLength(1);
+  });
   it('keeps a oneway arrow only where no arrow is painted near', () => {
     const roads = [road({ oneway: 1 })];
     const arrows = (s: SurveyTile) => net(roads, s).arrows.features.filter((f) => { const x = metres(f.geometry.coordinates)[0]; return x > 0 && x < 100; });
