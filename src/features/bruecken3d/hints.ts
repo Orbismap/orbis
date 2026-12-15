@@ -95,22 +95,22 @@ export type HintReader = TileReader;
 
 let reader: HintReader | undefined;
 
-/** an archive's address: a test's, in development (`?<set>=<url>`), else the current file of the bucket (undefined: none) */
-async function archiveUrl(set: string): Promise<string | undefined> {
+/** an archive's address: a test's, in development (`?<set>=<url>`), else `key` in the bucket, else the current file of the set (undefined: none) */
+async function archiveUrl(set: string, key?: string): Promise<string | undefined> {
   if (import.meta.env.DEV && typeof location !== 'undefined') {
     const own = new URLSearchParams(location.search).get(set);
     if (own) return own;
   }
-  const file = (await osmFiles())[set];
+  const file = key ?? (await osmFiles())[set];
   return file ? bucketUrl('osm', file) : undefined;
 }
 
 /**
- * A reader of the zoom-14 archive of a set. Whether the file is there is found out once: without an entry in meta.json, or when its header
+ * A reader of the zoom-14 archive of a set; `key`: a file that is not built with the planet (so `meta.json` does not name it), by its place in the bucket. Whether the file is there is found out once: without an entry in meta.json, or when its header
  * cannot be read (404, offline), `ready()` says false for good and nothing more is asked of the network.
  */
-export function archiveReader(set: string): TileReader {
-  const archive: Promise<PMTiles | undefined> = archiveUrl(set).then(async (url) => {
+export function archiveReader(set: string, key?: string): TileReader {
+  const archive: Promise<PMTiles | undefined> = archiveUrl(set, key).then(async (url) => {
     if (!url) return undefined;
     const pm = new PMTiles(url);
     await pm.getHeader();

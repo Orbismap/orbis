@@ -129,7 +129,7 @@ export const bridgesChannel: TracksPublisher<BridgeSample> = createTracksChannel
 /**
  * The footprints of the bridge groups by group id (`features/bruecken3d/footprint.ts`) and whether the groups of the view are all there (no group left out
  * because its tiles are missing): written by the bridge source (`features/bruecken3d/start.ts`), read to decide which flat bridges step aside once their deck
- * lines are drawn (`layers/verkehr/deck-cover.ts`).
+ * lines are drawn (`features/bruecken3d/deck-twin.ts`, `coverOf`).
  */
 export const bridgeGroupFootprints = signal<{ byGroup: ReadonlyMap<string, number[][][][]>; whole: boolean } | null>(null);
 
@@ -140,7 +140,7 @@ export const tunnelFootprints = signal<{ byId: ReadonlyMap<string, number[][][][
 export const deckLines = signal<DeckLines | null>(null);
 
 /**
- * Which flat bridges step aside: written once the deck lines are ON SCREEN (not before: no gap, no flicker), by the layer that draws them.
+ * Which bridges of the basemap step aside: written once the stage has the streets and the deck lines are ON SCREEN (not before: no gap, no flicker), by the layer that draws them.
  * `footprint`: the corridors of the covered groups; `complete`: every bridge of the view is covered, so whole layers may be muted instead of filtered.
  */
 export const bridgesCovered = signal<{ footprint: number[][][][]; complete: boolean } | null>(null);

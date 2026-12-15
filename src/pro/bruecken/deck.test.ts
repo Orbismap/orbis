@@ -49,12 +49,6 @@ describe('buildDeck', () => {
     expect(m.piers).toBe(0);
     expect(lowest(m.pos)).toBeLessThan(0);
   });
-  it('lays a centre line on a road that has one, none on a path', () => {
-    const plain = buildDeck(deck())!, marked = buildDeck(deck({ mid: 'a' }))!;
-    expect(marked.pos.length).toBeGreaterThan(plain.pos.length);
-    const path = buildDeck(deck({ kind: 'path', width: 3, mid: 'a' }))!, bare = buildDeck(deck({ kind: 'path', width: 3 }))!;
-    expect(path.pos.length).toBe(bare.pos.length);
-  });
   it('leaves the fascia out on a side where the deck meets the one beside it', () => {
     const both = buildDeck(deck({ kind: 'path', width: 3 }))!;
     const open = buildDeck(deck({ kind: 'path', width: 3, wallL: densify([[0, 0], [90, 0]] as XY[]).p.map(() => false) }))!;

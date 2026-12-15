@@ -7,11 +7,11 @@ export type XY = [number, number];
 export type BridgeKind = 'road' | 'path' | 'rail';
 /** the centre line pattern: dash and gap lengths in metres, as the flat road markings have them (layers/verkehr/strassenmarkierungen.ts) */
 export type Mid = '' | 'a' | 'b' | 'c' | 'd' | 's';
-/** dash and gap (m); `s` is one dash as long as any line */
-export const MID_PATTERN: Record<Exclude<Mid, ''>, [number, number]> = { a: [3, 6], b: [4, 8], c: [6, 12], d: [2, 6], s: [1e6, 0] };
-/** width of the centre line (m, as the flat road markings have it) and how far it lies over the surface */
-export const MID_W = 0.18;
-const MARK_LIFT = 0.03;
+/** the painted lines of the streets: dash, gap and width (m), the centre lines and those only surveys have (stop line, parking bay …); `render/roadmarks.ts` has the same table */
+export const MARK_PATTERN: Record<Exclude<Mid, ''> | 't' | 'y' | 'x' | 'g' | 'e' | 'u' | 'p', [number, number, number]> = {
+  a: [3, 6, 0.18], b: [4, 8, 0.18], c: [6, 12, 0.18], d: [2, 6, 0.18], s: [1e6, 0, 0.18],
+  t: [1e6, 0, 0.5], y: [0.5, 0.25, 0.5], x: [0.5, 0.25, 0.14], g: [1, 1, 0.14], e: [1e6, 0, 0.12], u: [1e6, 0, 0.25], p: [1e6, 0, 0.1],
+};
 export type Rgb = [number, number, number];
 const scale = (c: Rgb, k: number): Rgb => [c[0] * k, c[1] * k, c[2] * k];
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -178,8 +178,6 @@ export interface DeckInput {
   /** the width of the carriageway (rail: of the track bed) in metres */
   width: number;
   kind: BridgeKind;
-  /** the centre line on the surface; empty (or a path, a railway): none */
-  mid?: Mid;
   /** the half width on the left and on the right of the line at every point (default width / 2): wider where it meets the deck beside it */
   left?: readonly number[];
   right?: readonly number[];
@@ -188,12 +186,6 @@ export interface DeckInput {
   wallR?: readonly boolean[];
   /** a ramp: its sides are walls down to the ground and it has no underside */
   solid?: boolean;
-  /**
-   * MapLibre draws the road, kerb, footway and centre line of this deck as lines with a height profile (`lines.ts`): the stage builds the volume only. A
-   * deck keeps its slab, whose top lies LIDS_DROP under the surface the lines are drawn at; a ramp has no top at all (the terrain is shaped up to
-   * its road). A railway is not drawn by MapLibre, it keeps its ballast and track.
-   */
-  lines?: boolean;
   /** where piers stand (m along the line) */
   piers?: readonly number[];
   /** the kind the piers are built for (a footway joined to a road stands on the road's piers): `kind` by default */
@@ -244,7 +236,6 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
   const wallL = input.wallL ?? p.map(() => true), wallR = input.wallR ?? p.map(() => true);
   const thick = THICKNESS[kind];
   const C = input.pal ?? DEFAULT_PALETTE;
-  const surface = kind === 'rail' ? C.ballast : kind === 'path' ? C.path : C.road;
   const out = new Soup();
   const at = (i: number, off: number, z: number) => [p[i]![0] + nm[i]![0] * off, p[i]![1] + nm[i]![1] * off, z];
   const UP = [0, 0, 1], DOWN = [0, 0, -1];
@@ -253,27 +244,10 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     const j = i + 1;
     const [zi, zj] = [top[i]!, top[j]!];
     const out3 = [nm[i]![0], nm[i]![1], 0], in3 = [-nm[i]![0], -nm[i]![1], 0];
-    if (input.lines && kind !== 'rail') {
-      // the slab's top, nearly the asphalt's colour (where it shows between two carriageways it is not a light stripe), under the line that is the road (a ramp has none: it is walls round the terrain's bed)
-      if (!input.solid) out.quad(at(i, L[i]!, zi - LIDS_DROP), at(i, -R[i]!, zi - LIDS_DROP), at(j, -R[j]!, zj - LIDS_DROP), at(j, L[j]!, zj - LIDS_DROP), C.slab, UP);
-    } else if (kind === 'road' && w > 1.6) {
-      // the asphalt of the carriageway, the light kerb of a bridge on the sides that are the bridge's edge (as the flat road markings draw a bridge);
-      // where the deck was widened to meet the one beside it, that side has no kerb and the widening is road
-      const cw = w - 0.7;
-      const kerbL = wallL[i] && wallL[j], kerbR = wallR[i] && wallR[j];
-      const [li, lj, ri, rj] = [kerbL ? cw : L[i]!, kerbL ? cw : L[j]!, kerbR ? cw : R[i]!, kerbR ? cw : R[j]!];
-      out.quad(at(i, li, zi), at(i, -ri, zi), at(j, -rj, zj), at(j, lj, zj), surface, UP);
-      // the kerb, and beyond it (a deck filled out to its mapped area) a sidewalk up to the edge
-      const kerbTo = (h: number) => Math.min(h, w);
-      if (kerbL) {
-        out.quad(at(i, kerbTo(L[i]!), zi), at(i, cw, zi), at(j, cw, zj), at(j, kerbTo(L[j]!), zj), C.kerb, UP);
-        if (L[i]! > w + 0.05 || L[j]! > w + 0.05) out.quad(at(i, Math.max(w, L[i]!), zi), at(i, w, zi), at(j, w, zj), at(j, Math.max(w, L[j]!), zj), C.path, UP);
-      }
-      if (kerbR) {
-        out.quad(at(i, -cw, zi), at(i, -kerbTo(R[i]!), zi), at(j, -kerbTo(R[j]!), zj), at(j, -cw, zj), C.kerb, UP);
-        if (R[i]! > w + 0.05 || R[j]! > w + 0.05) out.quad(at(i, -w, zi), at(i, -Math.max(w, R[i]!), zi), at(j, -Math.max(w, R[j]!), zj), at(j, -w, zj), C.path, UP);
-      }
-    } else out.quad(at(i, L[i]!, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, L[j]!, zj), surface, UP);
+    // the slab's top, nearly the asphalt's colour, a little under the street that lies on it (`roads.ts`); a ramp has none: it is walls round the terrain's bed.
+    // A railway has no street: its ballast is the top
+    if (kind === 'rail') out.quad(at(i, L[i]!, zi), at(i, -R[i]!, zi), at(j, -R[j]!, zj), at(j, L[j]!, zj), C.ballast, UP);
+    else if (!input.solid) out.quad(at(i, L[i]!, zi - LIDS_DROP), at(i, -R[i]!, zi - LIDS_DROP), at(j, -R[j]!, zj - LIDS_DROP), at(j, L[j]!, zj - LIDS_DROP), C.slab, UP);
     if (input.solid) {
       // a ramp: walls down into the ground
       const gi = Math.min(ground[i]!, zi) - 0.4, gj = Math.min(ground[j]!, zj) - 0.4;
@@ -288,7 +262,7 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
     }
   }
 
-  // markings: a ribbon from `from` to `to` (m along) at an offset from the line
+  // a ribbon from `from` to `to` (m along) at an offset from the line
   const along = sampler(p, s, top, nm);
   const ribbon = (from: number, to: number, off: number, half: number, lift: number, rgb: Rgb) => {
     const stops = [from, ...s.filter((d) => d > from && d < to), to].map(along);
@@ -298,20 +272,7 @@ export function buildDeck(input: DeckInput): DeckMesh | null {
       out.quad(pt(a, off + half), pt(a, off - half), pt(b, off - half), pt(b, off + half), rgb, UP);
     }
   };
-  if (input.lines && kind !== 'rail') {
-    // nothing is laid on the slab: the lines of the map are the road
-  } else if (kind === 'road') {
-    // the centre line where the road has one (the flat road markings draw no edge lines: neither does the deck)
-    if (input.mid) {
-      const [dash, gap] = MID_PATTERN[input.mid];
-      if (!gap) ribbon(0, length, 0, MID_W / 2, MARK_LIFT, C.mark); // solid
-      else {
-        const count = Math.floor((length + gap) / (dash + gap));
-        const first = (length - (count * dash + (count - 1) * gap)) / 2;
-        for (let k = 0; k < count; k++) ribbon(first + k * (dash + gap), first + k * (dash + gap) + dash, 0, MID_W / 2, MARK_LIFT, C.mark);
-      }
-    }
-  } else if (kind === 'rail') {
+  if (kind === 'rail') {
     // the track: sleepers every 2.4 m (a band, at this scale) and two rails
     ribbon(0, length, 0, 1.3, 0.08, C.sleeper);
     for (const sg of [1, -1]) ribbon(0, length, sg * 0.75, 0.05, 0.2, C.rail);

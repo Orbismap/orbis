@@ -1,4 +1,4 @@
-// The layer with Orbis Pro's deck lines: twins derived from the flat bridge layers, nothing at all while the 3D option is off.
+// The layer with Orbis Pro: the stage draws the bridges, the map the tunnels on their lines; nothing at all of it while Pro is off.
 import { signal } from '@preact/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bridgeGroupFootprints, bridgesCovered, deckLines, roadsChannel, tunnelFootprints, tunnelsCovered } from '../../ext/channels';
@@ -72,129 +72,49 @@ describe('the layer with 3D bridges off (no Orbis Pro)', () => {
   });
 });
 
-describe('the layer with Orbis Pro on (3D always) and deck lines there', () => {
-  it('has a twin of every flat bridge line layer, the same paint, filter and zoom range, with the profile, above the stage; and a kerb under the surface', () => {
+describe('the bridges with Orbis Pro on', () => {
+  const FOOT = { byGroup: new Map([['g', [[[[13, 52], [13.1, 52], [13.1, 52.1], [13, 52]]]]]]), whole: true };
+  afterEach(() => { roadsChannel.reset(); vi.useRealTimers(); });
+
+  it('have no twin: the stage draws their streets, the map only tunnels', () => {
     const r = rig();
     deckLines.value = DECK;
-    const flat = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!;
-    const twin = (id: string) => r.layers.find((l) => l.id === `strassenmarkierungen.${id}.deck`)!;
-    for (const id of ['net.b.surf', 'net.c.surf', 'net.b.mid-a', 'net.c.mid-d']) {
-      expect(twin(id), id).toBeDefined();
-      expect(twin(id).paint).toEqual(flat(id).paint);
-      expect(twin(id).filter).toEqual(flat(id).filter);
-      expect(twin(id).minzoom).toBe(flat(id).minzoom);
-      expect(twin(id).layout).toEqual({ ...flat(id).layout, 'line-cap': 'butt', 'line-elevation-profile': ['get', 'elevation'] });
-    }
-    expect(twin('net.b.surf').source).toBe('strassenmarkierungen.deck-roads');
-    expect(twin('net.b.mid-a').source).toBe('strassenmarkierungen.deck-marks');
-    // no twin of what is not a line (the arrows, the zebras) or of the ground roads; the flat kerb polygon stays a fill
-    expect(twin('oneway')).toBeUndefined();
-    expect(twin('zebra.derived')).toBeUndefined();
-    expect(flat('net.b.case').type).toBe('fill');
-    expect(twin('net.g.surf')).toBeUndefined();
-    // the kerb of the bridge, as a line, drawn before its surface
-    const order = r.layers.map((l) => l.id);
-    expect(order.indexOf('strassenmarkierungen.net.b.case.deck')).toBeGreaterThan(-1);
-    expect(order.indexOf('strassenmarkierungen.net.b.case.deck')).toBeLessThan(order.indexOf('strassenmarkierungen.net.b.surf.deck'));
-    // above the stage (the first layer above the marker of the points slot), not under it
-    expect(order.indexOf('strassenmarkierungen.net.b.surf.deck')).toBeGreaterThan(order.indexOf('slot:points'));
-    expect(order.indexOf('strassenmarkierungen.net.b.surf.deck')).toBeLessThan(order.indexOf('label-above'));
-    // the flat layers themselves are where they were: none of them was added to the labels slot
+    expect(r.layers.filter((l) => l.id.endsWith('.deck')).map((l) => l.id)).toEqual(['strassenmarkierungen.net.t.case.deck', 'strassenmarkierungen.net.t.surf.deck']);
+    expect((r.sources.get('strassenmarkierungen.deck-roads') as { features: unknown[] }).features).toEqual([]);
     r.handle.destroy();
   });
-  it('puts the lines on the sources, and steps the flat bridges aside only once they are drawn', () => {
+  it('stay flat while the stage has the decks but not yet the streets, on the basemap too, and step aside once it has both', () => {
     const r = rig();
-    bridgeGroupFootprints.value = { byGroup: new Map([['g', [[[[13, 52], [13.1, 52], [13.1, 52.1], [13, 52]]]]]]), whole: true };
+    const filter = (id: string) => JSON.stringify(r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!.filter);
+    const own = filter('net.b.surf');
+    bridgeGroupFootprints.value = FOOT;
     vi.useFakeTimers();
     deckLines.value = DECK;
-    const roads = r.sources.get('strassenmarkierungen.deck-roads') as { features: { properties: Record<string, unknown> }[] };
-    expect(roads.features).toHaveLength(1);
-    expect(typeof roads.features[0]!.properties.elevation).toBe('string');
-    // the sources have their data (the fake says so at once): two frames later the cover is there, not before
+    vi.advanceTimersByTime(40);
+    expect(bridgesCovered.value).toBeNull();
+    expect(filter('net.b.surf')).toBe(own);
+    const release = roadsChannel.present();
+    expect(bridgesCovered.value).toMatchObject({ complete: true });
+    for (const id of ['net.b.surf', 'net.c.surf', 'net.b.mid-a', 'oneway.raised']) expect(filter(id), id).toContain('["!=",["get","br"],1]');
+    // the kerb polygons of the bridges go whole
+    expect(filter('net.b.case')).toContain('-9');
+    release();
+    expect(bridgesCovered.value).toBeNull();
+    expect(filter('net.b.surf')).toBe(own);
+    r.handle.destroy();
+  });
+  it('step aside on the basemap only once the lines are drawn, and come back with the lines gone', () => {
+    const r = rig();
+    const release = roadsChannel.present();
+    bridgeGroupFootprints.value = FOOT;
+    vi.useFakeTimers();
+    deckLines.value = DECK;
     expect(bridgesCovered.value).toBeNull();
     vi.advanceTimersByTime(40);
     expect(bridgesCovered.value).toMatchObject({ complete: true });
-    // the flat bridge layers leave the deck's corridors out
-    expect(JSON.stringify(r.layers.find((l) => l.id === 'strassenmarkierungen.net.b.surf')!.filter)).toContain('within');
-    // the lines go: the twins and the cover go, the flat bridges are back
     deckLines.value = null;
     expect(bridgesCovered.value).toBeNull();
     expect(r.layers.some((l) => l.id.endsWith('.deck'))).toBe(false);
-    expect([...r.sources.keys()].some((s) => s.includes('deck'))).toBe(false);
-    expect(JSON.stringify(r.layers.find((l) => l.id === 'strassenmarkierungen.net.b.surf')!.filter)).not.toContain('within');
-    vi.useRealTimers();
-    r.handle.destroy();
-  });
-});
-
-
-describe('every layer on the deck lines', () => {
-  it('has the profile of its feature and flat ends, hand-built kerbs included (none is drawn flat on the ground, none has a round cap)', () => {
-    const r = rig();
-    deckLines.value = DECK;
-    const decks = r.layers.filter((l) => l.id.endsWith('.deck'));
-    expect(decks.length).toBeGreaterThan(8);
-    expect(decks.some((l) => l.id.endsWith('net.c.case.deck')) && decks.some((l) => l.id.endsWith('net.b.case.deck'))).toBe(true);
-    for (const l of decks) {
-      expect(l.layout!['line-elevation-profile'], l.id).toEqual(['get', 'elevation']);
-      expect(l.layout!['line-cap'], l.id).toBe('butt');
-    }
-    r.handle.destroy();
-  });
-});
-
-describe('the deck twins and the streets of the stage', () => {
-  const SURFACES = ['net.b.case.deck', 'net.c.case.deck', 'net.b.surf.deck', 'net.c.surf.deck', 'net.b.mid-a.deck', 'net.c.mid-d.deck'];
-  const muted = (log: string[]) => log.filter((l) => l.startsWith('mute ')).map((l) => l.slice(5).replace('strassenmarkierungen.', ''));
-  afterEach(() => { roadsChannel.reset(); });
-
-  it('mute the kerb, the surface and the centre lines of the decks while the stage has built the streets, and keep labels, steps and tunnels; they draw again when it has not', () => {
-    const r = rig();
-    deckLines.value = DECK;
-    // no streets on the stage: the twins draw as ever
-    expect(roadsChannel.presented.value).toBe(false);
-    expect(muted(r.log)).toEqual([]);
-    const release = roadsChannel.present();
-    expect(roadsChannel.presented.value).toBe(true);
-    for (const id of SURFACES) expect(muted(r.log), id).toContain(id);
-    // nothing else is muted by it: the tunnel twins stay
-    expect(muted(r.log).filter((id) => id.includes('steps') || id.includes('.t.') || id.includes('label'))).toEqual([]);
-    release();
-    expect(roadsChannel.presented.value).toBe(false);
-    for (const id of SURFACES) expect(r.log, id).toContain(`unmute strassenmarkierungen.${id}`);
-    r.handle.destroy();
-  });
-  it('leave the flat bridge layers without any br feature while the stage has the streets, inside the decks\' corridors or not; the footprint logic is back when it has not', () => {
-    const r = rig();
-    bridgeGroupFootprints.value = { byGroup: new Map([['g', [[[[13, 52], [13.1, 52], [13.1, 52.1], [13, 52]]]]]]), whole: true };
-    vi.useFakeTimers();
-    deckLines.value = DECK;
-    vi.advanceTimersByTime(40);
-    const filter = (id: string) => JSON.stringify(r.layers.find((l) => l.id === `strassenmarkierungen.${id}`)!.filter);
-    expect(filter('net.b.surf')).toContain('within');
-    expect(filter('net.b.surf')).not.toContain('["!=",["get","br"],1]');
-    const release = roadsChannel.present();
-    for (const id of ['net.b.surf', 'net.c.surf', 'net.b.mid-a']) {
-      expect(filter(id), id).toContain('["!=",["get","br"],1]');
-      expect(filter(id), id).not.toContain('within');
-    }
-    // the kerb polygons of the bridges go whole
-    expect(filter('net.b.case')).toContain('-9');
-    // the arrows and zebras leave out br features and level 0
-    expect(filter('oneway')).toContain('["!=",["get","br"],1]');
-    expect(filter('oneway')).toContain('["!=",["get","lv"],0]');
-    release();
-    expect(filter('net.b.surf')).toContain('within');
-    expect(filter('net.b.surf')).not.toContain('["!=",["get","br"],1]');
-    vi.useRealTimers();
-    r.handle.destroy();
-  });
-  it('mute the twins that come when the stage already has the streets', () => {
-    const r = rig();
-    const release = roadsChannel.present();
-    expect(muted(r.log)).toEqual([]);
-    deckLines.value = DECK;
-    for (const id of SURFACES) expect(muted(r.log), id).toContain(id);
     release();
     r.handle.destroy();
   });
@@ -246,6 +166,17 @@ describe('tunnels with the lines there', () => {
     expect(r.log).toContain('unmute strassenmarkierungen.net.t.surf');
     expect(JSON.stringify(r.layers.find((l) => l.id === 'strassenmarkierungen.net.t.surf')!.filter)).not.toContain('within');
     vi.useRealTimers();
+    r.handle.destroy();
+  });
+});
+
+describe('the measured carriageways', () => {
+  it('lie over the estimated streets of the ground, under the paint and the bridges', () => {
+    const r = rig();
+    const at = (id: string) => r.layers.findIndex((l) => l.id === `strassenmarkierungen.${id}`);
+    const order = ['net.paths', 'net.g.surf', 'net.areas.case', 'net.areas.surf', 'net.g.mid-t', 'oneway', 'net.b.surf', 'oneway.raised'].map(at);
+    expect(order.every((x) => x >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
     r.handle.destroy();
   });
 });

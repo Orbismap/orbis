@@ -3,39 +3,23 @@ import { describe, expect, it } from 'vitest';
 import { decodeProfile, toGrid } from '../../ext/profile-codec';
 import type { DeckLine, DeckLines } from '../../ext/types';
 import { afterDrawn, DRAWN_TIMEOUT_MS, type DrawnHooks } from './deck-draw';
-import { coverOf, coverOfTunnels, deckFeatures, deckRuns, deckTwin, densifyLine, ELEVATION_PROP, labelFeatures, labelProfile, labelTwin } from './deck-twin';
+import { coverOf, coverOfTunnels, deckRuns, deckTwin, densifyLine, ELEVATION_PROP, labelFeatures, labelProfile, labelTwin, tunnelFeatures } from './deck-twin';
 
 const line = (o: Partial<DeckLine> = {}): DeckLine => ({ id: 'p1', group: 'g1', line: [[13.4, 52.5], [13.4003, 52.5], [13.4006, 52.5]], z: [30, 32, 34], kind: 'road', width: 7, mid: 'a', level: 1, ...o });
 const lines = (...l: DeckLine[]): DeckLines => ({ lines: l, groups: [...new Set(l.map((x) => x.group))], tunnels: [] });
 
-describe('deckFeatures', () => {
-  it('has a road feature per line with the properties of the flat roads, and the profile that is the line with its heights', () => {
-    const { roads } = deckFeatures(lines(line()));
-    expect(roads.features).toHaveLength(1);
-    const f = roads.features[0]!;
-    expect(f.properties).toMatchObject({ lv: 1, br: 1, w: 7, pth: 0, cls: 'primary', mid: '' });
+describe('tunnelFeatures', () => {
+  it('has a tunnel as level -1 off the bridges, with the profile that is the line with its heights', () => {
+    const fc = tunnelFeatures(lines(line({ id: 't', level: -1, mid: '', z: [100, 98, 96] })));
+    expect(fc.features).toHaveLength(1);
+    const f = fc.features[0]!;
+    expect(f.properties).toMatchObject({ lv: -1, br: 0, pth: 0, cls: 'primary', w: 7 });
     const run = decodeProfile(f.properties[ELEVATION_PROP] as string)[0]!;
-    run.points.forEach((p, i) => { expect(toGrid(p.lng)).toBe(toGrid(f.geometry.coordinates[i]![0])); expect(p.z).toBeCloseTo([30, 32, 34][i]!, 1); });
+    run.points.forEach((p, i) => { expect(toGrid(p.lng)).toBe(toGrid(f.geometry.coordinates[i]![0])); expect(p.z).toBeCloseTo([100, 98, 96][i]!, 1); });
   });
-  it('a footway is a path of the footway colour class, a centre line only where the road has one', () => {
-    const { roads, marks } = deckFeatures(lines(line({ kind: 'path', width: 2, mid: '' }), line({ id: 'p2', mid: 'b' })));
-    expect(roads.features[0]!.properties).toMatchObject({ pth: 1, cls: 'foot', w: 2 });
-    expect(marks.features).toHaveLength(1);
-    expect(marks.features[0]!.properties).toMatchObject({ mid: 'b', lv: 1 });
-    expect(marks.features[0]!.properties[ELEVATION_PROP]).toBe(roads.features[1]!.properties[ELEVATION_PROP]);
-  });
-  it('a cycle way is a path of the cycle colour class, so the deck draws it as the flat layer does', () => {
-    const { roads } = deckFeatures(lines(line({ kind: 'path', width: 2, mid: '', cycle: true })));
-    expect(roads.features[0]!.properties).toMatchObject({ pth: 1, cls: 'cycle' });
-  });
-  it('is empty without lines', () => {
-    expect(deckFeatures(null).roads.features).toEqual([]);
-  });
-  it('has a tunnel as level -1 off the bridges, with its profile', () => {
-    const { roads, marks } = deckFeatures(lines(line({ id: 't', level: -1, mid: '', z: [100, 98, 96] })));
-    expect(roads.features[0]!.properties).toMatchObject({ lv: -1, br: 0, pth: 0, cls: 'primary' });
-    expect(marks.features).toHaveLength(0);
-    expect(decodeProfile(roads.features[0]!.properties[ELEVATION_PROP] as string)[0]!.points.map((p) => p.z)).toEqual([100, 98, 96]);
+  it('leaves the bridges to the stage, and is empty without lines', () => {
+    expect(tunnelFeatures(lines(line())).features).toEqual([]);
+    expect(tunnelFeatures(null).features).toEqual([]);
   });
   it('lets only decks carry the heights of a bridge label', () => {
     expect(deckRuns(lines(line({ id: 'b' }), line({ id: 't', level: -1 })))).toHaveLength(1);
